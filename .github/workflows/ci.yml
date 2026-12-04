@@ -1,9 +1,10 @@
-name: Foundation CI
+name: Jianqu Admin CI and release package
 on:
   push:
-    branches: [main]
+    branches: [dev, test, prod]
   pull_request:
-    branches: [main]
+    branches: [dev, test, prod]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -31,3 +32,27 @@ jobs:
       - name: Real admin browser smoke
         if: runner.os == 'Linux'
         run: pnpm test:browser
+      - name: Assemble and verify immutable Linux release
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/jianqu-bundle"
+          mkdir -p "$bundle/apps"
+          pnpm --filter @starter/api deploy --legacy --prod "$bundle/apps/api"
+          node scripts/package-release.mjs "$bundle" "$GITHUB_SHA"
+          tar -C "$bundle" -czf "$RUNNER_TEMP/jianqu-admin-$GITHUB_SHA.tar.gz" .
+          mkdir "$RUNNER_TEMP/jianqu-relocated"
+          tar -C "$RUNNER_TEMP/jianqu-relocated" -xzf "$RUNNER_TEMP/jianqu-admin-$GITHUB_SHA.tar.gz"
+          node scripts/verify-release.mjs "$RUNNER_TEMP/jianqu-relocated"
+          cd "$RUNNER_TEMP"
+          sha256sum "jianqu-admin-$GITHUB_SHA.tar.gz" > SHA256SUMS
+      - name: Upload verified release candidate
+        if: runner.os == 'Linux' && github.event_name != 'pull_request' && (github.ref_name == 'test' || github.ref_name == 'prod')
+        uses: actions/upload-artifact@v4
+        with:
+          name: jianqu-admin-${{ github.ref_name }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/jianqu-admin-${{ github.sha }}.tar.gz
+            ${{ runner.temp }}/SHA256SUMS
+          if-no-files-found: error

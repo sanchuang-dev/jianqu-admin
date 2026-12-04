@@ -62,6 +62,8 @@ describe('runtime diagnostics', () => {
     expect(first.process.cpuPercent).toBeNull()
     expect(first.environment).toBe('test')
     expect(first.runtime.buildId).toBe('test-build')
+    expect(first.runtime.appVersion).toBe(config.appVersion)
+    expect(first.deploymentEnvironment).toBeNull()
     expect(first.runtime.nodeVersion).toBe(process.version)
     expect(first.process.rssBytes).toBeGreaterThan(0)
     expect(first.system.memoryTotalBytes).toBeGreaterThan(0)
