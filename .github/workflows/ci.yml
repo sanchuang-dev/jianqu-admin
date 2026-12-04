@@ -97,6 +97,7 @@ jobs:
         if: github.ref_name == 'test'
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
           SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
           SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
@@ -106,6 +107,7 @@ jobs:
         if: github.ref_name == 'prod'
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           SSH_HOST: ${{ secrets.BT_PROD_SSH_HOST }}
           SSH_USER: ${{ secrets.BT_PROD_SSH_USER }}
           SSH_PORT: ${{ secrets.BT_PROD_SSH_PORT }}
