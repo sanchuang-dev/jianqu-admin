@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,7 +19,7 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
     if (!process.env.STARTER_TEST_DIR) throw new Error('Use isolated test runner')
     const dir = mkdtempSync(join(process.env.STARTER_TEST_DIR, 'rental-'))
     const path = join(dir, 'rental.sqlite')
-    const env = { NODE_ENV: 'test', DATABASE_PATH: path, DEVICE_API_ENV: 'TEST', DEVICE_DB_ID: randomUUID(), DEVICE_PAIRING_KEY: randomBytes(32).toString('hex') }
+    const env = { NODE_ENV: 'production', TRUSTED_ORIGINS: 'https://admin.example.com', RENTAL_TEST_SIMULATED: '1', DATABASE_PATH: path, DEVICE_API_ENV: 'TEST', DEVICE_DB_ID: randomUUID(), DEVICE_PAIRING_KEY: randomBytes(32).toString('hex') }
     const config = loadConfig(env)
     let db = await openDatabase(config)
     let server: ReturnType<typeof serve> | undefined
@@ -79,9 +79,22 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       orderId = order.orderId
       expect(order).toMatchObject({ amountCents: 18000, currency: 'CNY', orderState: 'open', paymentState: 'pending', fulfillmentState: 'pending', planVersion: 1, deviceId })
       expect(order.payment).toMatchObject({ channel: 'simulated_test', simulated: true, state: 'pending', codeUrl: null })
+      const disabledApp = createApp(db, loadConfig({ ...env, RENTAL_TEST_SIMULATED: '0' }))
+      const disabledCreate = await disabledApp.request('/device/v1/rental-orders', {
+        method: 'POST', headers: { ...deviceAuth(), 'content-type': 'application/json' },
+        body: JSON.stringify({ planId: plan.planId, idempotencyKey: randomUUID() }),
+      })
+      expect(disabledCreate.status).toBe(404)
+      expect((await disabledCreate.json()).error.code).toBe('payment_channel_disabled')
+      const disabledConfirm = await disabledApp.request('/device/v1/payment-intents/' + order.payment!.intentId + '/simulate', { method: 'POST', headers: deviceAuth() })
+      expect(disabledConfirm.status).toBe(404)
+      expect((await disabledConfirm.json()).error.code).toBe('payment_channel_disabled')
+      expect((await request('/device/v1/payment-intents/' + order.payment!.intentId + '/simulate', 'POST', { ...deviceAuth(), 'X-Jianqu-Environment': 'PROD' })).status).toBe(409)
       const repeated = await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: key })
       expect(repeated.status).toBe(200)
       expect(rentalOrderSchema.parse(await repeated.json()).orderId).toBe(orderId)
+      const mismatchedKey = await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: randomUUID(), idempotencyKey: key })
+      expect(mismatchedKey.status).toBe(409)
       expect(rentalOrderListSchema.parse(await (await request('/rental/orders?search=RENT-01', 'GET', auth())).json()).total).toBe(1)
       expect((await request('/rental/plans', 'POST', auth(), { code: 'TEST-MONTH', name: '重复', termMonths: 1, amountCents: 1 })).status).toBe(409)
 
@@ -132,6 +145,20 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       expect((await db.execute({ sql: 'SELECT count(*) AS n FROM rental_leases WHERE order_id=?', args: [concurrentOrder.orderId] })).rows[0]?.n).toBe(1)
       expect((await db.execute({ sql: 'SELECT count(*) AS n FROM lease_grants WHERE order_id=?', args: [concurrentOrder.orderId] })).rows[0]?.n).toBe(1)
 
+      const expiring = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(expiring.expiresAt)
+      try {
+        const reads = await Promise.all([
+          request('/device/v1/rental-orders/' + expiring.orderId, 'GET', deviceAuth()),
+          request('/device/v1/rental-orders/' + expiring.orderId, 'GET', deviceAuth()),
+          request('/device/v1/admission', 'GET', deviceAuth()),
+        ])
+        expect(reads.map(r => r.status)).toEqual([200, 200, 200])
+        for (const response of reads.slice(0, 2)) {
+          expect(rentalOrderSchema.parse(await response.json())).toMatchObject({ orderState: 'closed', paymentState: 'pending', payment: { state: 'cancelled' } })
+        }
+      } finally { clock.mockRestore() }
+
       await db.execute('DROP TRIGGER rental_lease_immutable')
       const expiredNow = Date.now()
       await db.execute({ sql: 'UPDATE rental_leases SET starts_at=?, ends_at=?', args: [expiredNow - 2000, expiredNow - 1000] })
@@ -163,6 +190,7 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
     const dir = mkdtempSync(join(process.env.STARTER_TEST_DIR, 'rental-prod-'))
     const path = join(dir, 'prod.sqlite')
     const config = loadConfig({ NODE_ENV: 'production', DATABASE_PATH: path, TRUSTED_ORIGINS: 'https://admin.example.com', DEVICE_API_ENV: 'PROD', DEVICE_DB_ID: randomUUID(), DEVICE_PAIRING_KEY: randomBytes(32).toString('hex') })
+    expect(() => loadConfig({ NODE_ENV: 'production', DATABASE_PATH: path, TRUSTED_ORIGINS: 'https://admin.example.com', DEVICE_API_ENV: 'PROD', DEVICE_DB_ID: randomUUID(), RENTAL_TEST_SIMULATED: '1' })).toThrow(/isolated TEST/)
     const db = await openDatabase(config)
     const app = createApp(db, config)
     const origin = 'https://admin.example.com'
@@ -190,6 +218,9 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       const result = await app.request('/device/v1/rental-orders', { method: 'POST', headers: { ...test, Authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ planId, idempotencyKey: randomUUID() }) })
       expect(result.status).toBe(404)
       expect((await result.json()).error.code).toBe('payment_channel_disabled')
+      const simulated = await app.request('/device/v1/payment-intents/' + randomUUID() + '/simulate', { method: 'POST', headers: { ...test, Authorization: 'Bearer ' + token } })
+      expect(simulated.status).toBe(404)
+      expect((await simulated.json()).error.code).toBe('payment_channel_disabled')
     } finally { db.close() }
   }, 30000)
 })
