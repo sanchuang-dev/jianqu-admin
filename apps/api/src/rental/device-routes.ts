@@ -6,7 +6,7 @@ import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { authenticatedDevice } from '../devices/identity-service.js'
-import { cancelDeviceOrder, createDeviceOrder, deviceOrderView, orderForDevice, readDeviceOrder, settlePayment } from './service.js'
+import { cancelDeviceOrder, createDeviceOrder, readDeviceOrder, settlePayment } from './service.js'
 import { rentalPlans } from '../db/schema.js'
 
 const uuid = z.uuid()
@@ -45,9 +45,9 @@ export function rentalDeviceRoutes(db: Database, config: Config) {
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
     const result = await createDeviceOrder(db, config, actor.deviceId, parsed.data, c.get('requestId'))
     if (!result.ok) return fail(c, result.code)
-    const row = await orderForDevice(db, result.value.orderId, actor.deviceId)
+    const row = await readDeviceOrder(db, result.value.orderId, actor.deviceId, actor)
     if (!row) return fail(c, 'not_found')
-    return c.json(await deviceOrderView(db, row, actor), result.value.created ? 201 : 200)
+    return c.json(row, result.value.created ? 201 : 200)
   })
 
   routes.get('/rental-orders/:id', async c => {
