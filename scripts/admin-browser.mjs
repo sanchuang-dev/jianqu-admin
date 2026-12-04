@@ -1,6 +1,7 @@
 import { chromium, expect } from '@playwright/test'
 import { checkAccountsBrowser } from './accounts-browser.mjs'
 import { checkAuditBrowser } from './audit-browser.mjs'
+import { checkDevicesBrowser } from './devices-browser.mjs'
 
 export async function checkAdminBrowser(origin, password) {
   const browser = await chromium.launch({ channel: process.env.STARTER_BROWSER_CHANNEL || undefined, headless: true })
@@ -50,6 +51,7 @@ export async function checkAdminBrowser(origin, password) {
     await expect(page.getByRole('tab', { name: '工作台', exact: true })).toBeVisible()
     await checkAccountsBrowser(page, origin, password)
     await checkAuditBrowser(page, origin)
+    await checkDevicesBrowser(page, origin, password)
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole('button', { name: '打开导航菜单' }).click()
     await page.getByRole('menuitem', { name: '工作台' }).click()

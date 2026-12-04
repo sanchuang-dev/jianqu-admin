@@ -16,6 +16,7 @@ import { FeedbackPreviewPage } from '../pages/FeedbackPreviewPage'
 import { errorMessage } from '../shared/api'
 import { RequestPageError, shouldPresentError } from '../shared/feedback'
 
+const DevicesPage = lazy(() => import('../features/devices/DevicesPage').then(module => ({ default: module.DevicesPage })))
 const AccountsPage = lazy(() => import('../features/accounts/AccountsPage').then(module => ({ default: module.AccountsPage })))
 const ProfilePage = lazy(() => import('../features/accounts/ProfilePage').then(module => ({ default: module.ProfilePage })))
 const RuntimePage = lazy(() => import('../features/system/RuntimePage').then(module => ({ default: module.RuntimePage })))
@@ -53,6 +54,7 @@ export function App() {
   return <AdminAuthProvider value={{ session: value, busy: signOut.isPending, error: shouldPresentError(signOut.error) ? errorMessage(signOut.error) : null, onLogout: async () => { await signOut.mutateAsync(value.csrfToken).catch(() => undefined) } }}>
     <Routes><Route element={<AppShell key={value.user.id} />}>
       <Route index element={<OverviewPage session={value} />} />
+      <Route path="devices" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><DevicesPage session={value} /></Suspense>} />
       <Route path="records" element={<RecordsPage session={value} />} />
       <Route path="components/data-panel" element={<DataPanelPreviewPage />} />
       <Route path="components/charts" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><ChartPreviewPage /></Suspense>} />
