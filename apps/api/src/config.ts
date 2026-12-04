@@ -15,6 +15,7 @@ const envSchema = z.object({
   DEVICE_DB_ID: z.uuid().optional(),
   DEVICE_PAIRING_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+  RENTAL_ORDER_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
 })
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const parsed = envSchema.parse(env)
@@ -38,6 +39,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   if (parsed.DEVICE_PAIRING_KEY && !deviceBinding) throw new Error('Device pairing requires database binding')
   const devicePairingKey = parsed.DEVICE_PAIRING_KEY ?? null
   const metadata = z.object({ version: z.string().optional() }).parse(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')))
-  return { deviceBinding, devicePairingKey, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000 }
+  return { deviceBinding, devicePairingKey, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000, rentalOrderTtlMs: parsed.RENTAL_ORDER_TTL_MINUTES * 60000 }
 }
 export type Config = ReturnType<typeof loadConfig>

@@ -11,6 +11,8 @@ import { recordRoutes } from './records/routes.js'
 import { systemRoutes } from './system/routes.js'
 import { deviceIdentityRoutes, deviceEnvironmentGuard } from './devices/identity-routes.js'
 import { deviceRoutes } from './devices/routes.js'
+import { rentalAdminRoutes } from './rental/routes.js'
+import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
@@ -29,7 +31,10 @@ export function createApp(database: Client, config: Config = loadConfig({})) {
   app.use('*', bodyLimit({ maxSize: 16384, onError: c => fail(c, 'body_too_large') }))
   app.use('*',async(c,next)=>{
     const parts = c.req.path.split('/'), action = parts[3]
-    const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' || (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')))
+    const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
+      (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
+      c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') ||
+      c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/'))
     await run(exclusive,next)
   })
   app.onError((_error, c) => {
@@ -49,6 +54,8 @@ export function createApp(database: Client, config: Config = loadConfig({})) {
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
+  app.route('/device/v1', rentalDeviceRoutes(db,config))
   app.route('/devices', deviceRoutes(db, config))
+  app.route('/rental', rentalAdminRoutes(db, config))
   return app
 }

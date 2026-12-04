@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { serve } from '@hono/node-server'
+import {
+  deviceAdmissionSchema, deviceEnrollSchema, devicePairingSchema, rentalLeaseListSchema,
+  rentalOrderListSchema, rentalOrderSchema, rentalPlanPublicListSchema, sessionSchema,
+} from '@starter/contracts'
+import { loadConfig } from '../src/config.js'
+import { openDatabase, databaseFor } from '../src/db/client.js'
+import { bootstrapAdmin } from '../src/auth/bootstrap.js'
+import { createApp } from '../src/app.js'
+
+type Session = { origin: string; cookie: string; 'x-csrf-token': string }
+
+describe('RENT-01 real HTTP rental lifecycle', () => {
+  it('prices server-side, creates idempotent orders, settles once, renews, expires and survives restart', async () => {
+    if (!process.env.STARTER_TEST_DIR) throw new Error('Use isolated test runner')
+    const dir = mkdtempSync(join(process.env.STARTER_TEST_DIR, 'rental-'))
+    const path = join(dir, 'rental.sqlite')
+    const env = { NODE_ENV: 'test', DATABASE_PATH: path, DEVICE_API_ENV: 'TEST', DEVICE_DB_ID: randomUUID(), DEVICE_PAIRING_KEY: randomBytes(32).toString('hex') }
+    const config = loadConfig(env)
+    let db = await openDatabase(config)
+    let server: ReturnType<typeof serve> | undefined
+    let origin = ''
+    async function start() {
+      const app = createApp(db, config)
+      server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+      if (!server.listening) await new Promise<void>(resolve => server!.once('listening', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('HTTP listener missing')
+      origin = 'http://127.0.0.1:' + address.port
+    }
+    async function stop() {
+      if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()))
+      server = undefined
+      db.close()
+    }
+    const trusted = config.trustedOrigins[0]!
+    const request = (p: string, method = 'GET', headers: Record<string, string> = {}, body?: unknown) =>
+      fetch(origin + p, { method, headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'manual' })
+    const test = { 'X-Jianqu-Environment': 'TEST' }
+    let admin: Session
+    let token = ''
+    let deviceId = ''
+    const auth = (): Record<string, string> => ({ origin: admin.origin, cookie: admin.cookie, 'x-csrf-token': admin['x-csrf-token'] })
+    const deviceAuth = (): Record<string, string> => ({ ...test, Authorization: 'Bearer ' + token })
+    let orderId = ''
+    let firstLeaseEnd = 0
+    try {
+      const password = 'test-only-' + randomUUID()
+      await bootstrapAdmin(databaseFor(db), { username: 'rental-admin', password })
+      await start()
+      const login = await request('/auth/login', 'POST', { origin: trusted }, { username: 'rental-admin', password })
+      expect(login.status).toBe(200)
+      admin = { origin: trusted, cookie: login.headers.get('set-cookie')!.split(';')[0]!, 'x-csrf-token': sessionSchema.parse(await login.json()).csrfToken }
+
+      const device = await request('/devices', 'POST', auth(), { assetCode: 'RENT-01', displayName: '租赁测试设备' })
+      expect(device.status).toBe(201)
+      deviceId = (await device.json() as { deviceId: string }).deviceId
+      const pairing = devicePairingSchema.parse(await (await request('/devices/' + deviceId + '/pairing-code', 'POST', auth())).json())
+      const enrollment = await request('/device/v1/enroll', 'POST', { ...test, 'content-type': 'application/json' }, { pairingCode: pairing.pairingCode, installationId: randomUUID() })
+      expect(enrollment.status).toBe(201)
+      token = deviceEnrollSchema.parse(await enrollment.json()).deviceToken
+
+      const draft = await request('/rental/plans', 'POST', auth(), { code: 'TEST-MONTH', name: '测试月租', termMonths: 1, amountCents: 18000 })
+      expect(draft.status).toBe(201)
+      const plan = await (draft.json() as Promise<{ planId: string; status: string; version: number; testOnly: boolean }>)
+      expect(plan).toMatchObject({ status: 'draft', version: 1, testOnly: true })
+      expect((await (await request('/device/v1/rental-plans', 'GET', deviceAuth())).json() as { plans: unknown[] }).plans).toHaveLength(0)
+      expect((await request('/rental/plans/' + plan.planId + '/status', 'PUT', auth(), { status: 'published' })).status).toBe(200)
+      expect(rentalPlanPublicListSchema.parse(await (await request('/device/v1/rental-plans', 'GET', deviceAuth())).json()).plans[0]).toMatchObject({ planId: plan.planId, amountCents: 18000, testOnly: true })
+
+      const key = randomUUID()
+      const created = await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: key })
+      expect(created.status).toBe(201)
+      const order = rentalOrderSchema.parse(await created.json())
+      orderId = order.orderId
+      expect(order).toMatchObject({ amountCents: 18000, currency: 'CNY', orderState: 'open', paymentState: 'pending', fulfillmentState: 'pending', planVersion: 1, deviceId })
+      expect(order.payment).toMatchObject({ channel: 'simulated_test', simulated: true, state: 'pending', codeUrl: null })
+      const repeated = await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: key })
+      expect(repeated.status).toBe(200)
+      expect(rentalOrderSchema.parse(await repeated.json()).orderId).toBe(orderId)
+      expect(rentalOrderListSchema.parse(await (await request('/rental/orders?search=RENT-01', 'GET', auth())).json()).total).toBe(1)
+      expect((await request('/rental/plans', 'POST', auth(), { code: 'TEST-MONTH', name: '重复', termMonths: 1, amountCents: 1 })).status).toBe(409)
+
+      const paid = await request('/device/v1/payment-intents/' + order.payment!.intentId + '/simulate', 'POST', deviceAuth())
+      expect(paid.status).toBe(200)
+      const fulfilled = rentalOrderSchema.parse(await paid.json())
+      expect(fulfilled).toMatchObject({ orderState: 'closed', paymentState: 'paid', fulfillmentState: 'fulfilled' })
+      expect(fulfilled.lease!.endsAt - fulfilled.lease!.startsAt).toBe(30 * 24 * 60 * 60 * 1000)
+      firstLeaseEnd = fulfilled.lease!.endsAt
+      const admission = deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth())).json())
+      expect(admission).toMatchObject({ accessState: 'ACTIVE', leaseExpiresAt: firstLeaseEnd })
+      expect(deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth())).json()).revision).toBeGreaterThan(1)
+
+      const duplicate = await request('/device/v1/payment-intents/' + order.payment!.intentId + '/simulate', 'POST', deviceAuth())
+      expect(duplicate.status).toBe(200)
+      expect((await db.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(1)
+      expect((await db.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(1)
+
+      const renewal = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
+      const renewed = rentalOrderSchema.parse(await (await request('/device/v1/payment-intents/' + renewal.payment!.intentId + '/simulate', 'POST', deviceAuth())).json())
+      expect(renewed.lease!.startsAt).toBe(firstLeaseEnd)
+      expect(renewed.lease!.endsAt).toBe(firstLeaseEnd + 30 * 24 * 60 * 60 * 1000)
+
+      const cancelled = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
+      expect((await request('/device/v1/rental-orders/' + cancelled.orderId + '/cancel', 'POST', deviceAuth())).status).toBe(200)
+      const late = rentalOrderSchema.parse(await (await request('/device/v1/payment-intents/' + cancelled.payment!.intentId + '/simulate', 'POST', deviceAuth())).json())
+      expect(late).toMatchObject({ orderState: 'cancelled', paymentState: 'paid', fulfillmentState: 'failed' })
+      expect(late.lease).toBeNull()
+      expect((await db.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(2)
+
+      const toClose = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
+      const closed = await request('/rental/orders/' + toClose.orderId + '/close', 'POST', auth())
+      expect(closed.status).toBe(200)
+      expect(rentalOrderSchema.parse(await closed.json())).toMatchObject({ orderState: 'closed', paymentState: 'pending' })
+      expect(rentalOrderSchema.parse(await (await request('/device/v1/payment-intents/' + toClose.payment!.intentId + '/simulate', 'POST', deviceAuth())).json())).toMatchObject({ paymentState: 'paid', fulfillmentState: 'failed' })
+
+      const edit = await request('/rental/plans/' + plan.planId, 'PUT', auth(), { name: '测试月租', termMonths: 1, amountCents: 20000 })
+      expect(edit.status).toBe(200)
+      expect((await edit.json() as { version: number }).version).toBe(2)
+      const snapshotted = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + orderId, 'GET', deviceAuth())).json())
+      expect(snapshotted.amountCents).toBe(18000)
+      const priced = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
+      expect(priced.amountCents).toBe(20000)
+
+      const concurrentOrder = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
+      const results = await Promise.all([1, 2].map(() => request('/device/v1/payment-intents/' + concurrentOrder.payment!.intentId + '/simulate', 'POST', deviceAuth())))
+      expect(results.map(result => result.status)).toEqual([200, 200])
+      expect((await db.execute({ sql: 'SELECT count(*) AS n FROM rental_leases WHERE order_id=?', args: [concurrentOrder.orderId] })).rows[0]?.n).toBe(1)
+      expect((await db.execute({ sql: 'SELECT count(*) AS n FROM lease_grants WHERE order_id=?', args: [concurrentOrder.orderId] })).rows[0]?.n).toBe(1)
+
+      await db.execute('DROP TRIGGER rental_lease_immutable')
+      const expiredNow = Date.now()
+      await db.execute({ sql: 'UPDATE rental_leases SET starts_at=?, ends_at=?', args: [expiredNow - 2000, expiredNow - 1000] })
+      const expired = deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth())).json())
+      expect(expired.accessState).toBe('EXPIRED')
+      const afterExpiry = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
+      const before = Date.now()
+      const fresh = rentalOrderSchema.parse(await (await request('/device/v1/payment-intents/' + afterExpiry.payment!.intentId + '/simulate', 'POST', deviceAuth())).json())
+      expect(fresh.lease!.startsAt).toBeGreaterThanOrEqual(before)
+      expect((await request('/device/v1/admission', 'GET', deviceAuth())).status).toBe(200)
+
+      const leases = rentalLeaseListSchema.parse(await (await request('/rental/leases?search=RENT-01', 'GET', auth())).json())
+      expect(leases.total).toBeGreaterThanOrEqual(4)
+      expect(leases.rows[0]).toHaveProperty('state')
+
+      await stop()
+      db = await openDatabase(config)
+      await start()
+      const persisted = deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth())).json())
+      expect(persisted).toMatchObject({ accessState: 'ACTIVE', deviceId })
+      expect((await request('/device/v1/rental-orders/' + orderId, 'GET', deviceAuth())).status).toBe(200)
+    } finally {
+      await stop().catch(() => undefined)
+    }
+  }, 60000)
+
+  it('refuses the simulated channel in PROD and operator plan writes', async () => {
+    if (!process.env.STARTER_TEST_DIR) throw new Error('Use isolated test runner')
+    const dir = mkdtempSync(join(process.env.STARTER_TEST_DIR, 'rental-prod-'))
+    const path = join(dir, 'prod.sqlite')
+    const config = loadConfig({ NODE_ENV: 'production', DATABASE_PATH: path, TRUSTED_ORIGINS: 'https://admin.example.com', DEVICE_API_ENV: 'PROD', DEVICE_DB_ID: randomUUID(), DEVICE_PAIRING_KEY: randomBytes(32).toString('hex') })
+    const db = await openDatabase(config)
+    const app = createApp(db, config)
+    const origin = 'https://admin.example.com'
+    const test = { 'X-Jianqu-Environment': 'PROD' }
+    try {
+      const password = 'test-only-' + randomUUID()
+      await bootstrapAdmin(databaseFor(db), { username: 'prod-admin', password })
+      const login = await app.request('/auth/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'prod-admin', password }) })
+      const admin = { origin, cookie: login.headers.get('set-cookie')!.split(';')[0]!, 'x-csrf-token': sessionSchema.parse(await login.json()).csrfToken }
+      const device = await app.request('/devices', { method: 'POST', headers: { ...admin, 'content-type': 'application/json' }, body: JSON.stringify({ assetCode: 'PROD-01', displayName: 'Prod' }) })
+      const deviceId = (await device.json() as { deviceId: string }).deviceId
+      const pairing = devicePairingSchema.parse(await (await app.request('/devices/' + deviceId + '/pairing-code', { method: 'POST', headers: admin })).json())
+      const enrollment = await app.request('/device/v1/enroll', { method: 'POST', headers: { ...test, 'content-type': 'application/json' }, body: JSON.stringify({ pairingCode: pairing.pairingCode, installationId: randomUUID() }) })
+      const token = deviceEnrollSchema.parse(await enrollment.json()).deviceToken
+      const plan = await app.request('/rental/plans', { method: 'POST', headers: { ...admin, 'content-type': 'application/json' }, body: JSON.stringify({ code: 'PROD-MONTH', name: '生产月租', termMonths: 1, amountCents: 18000 }) })
+      const planId = (await plan.json() as { planId: string }).planId
+      await app.request('/rental/plans/' + planId + '/status', { method: 'PUT', headers: { ...admin, 'content-type': 'application/json' }, body: JSON.stringify({ status: 'published' }) })
+      const result = await app.request('/device/v1/rental-orders', { method: 'POST', headers: { ...test, Authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ planId, idempotencyKey: randomUUID() }) })
+      expect(result.status).toBe(404)
+      expect((await result.json()).error.code).toBe('payment_channel_disabled')
+    } finally { db.close() }
+  }, 30000)
+})

@@ -86,10 +86,21 @@ export async function enroll(db:Database, config:NonNullable<Config['deviceBindi
     return ok({deviceId:device.id,deviceToken:token,environment:config.environment,serverTime:now})
   },{behavior:'immediate'})
 }
-export async function admission(db:Database,config:NonNullable<Config['deviceBinding']>,token:string) {
-  const [row]=await db.select({deviceId:devices.id,status:devices.status,revision:devices.revision,revokedAt:deviceCredentials.revokedAt,serverTime:sql<number>`cast(unixepoch('subsec')*1000 as integer)`}).from(deviceCredentials).innerJoin(devices,eq(devices.id,deviceCredentials.deviceId)).where(eq(deviceCredentials.tokenHash,hash(token))).limit(1)
+export type AuthenticatedDevice = { deviceId: string; assetCode: string; displayName: string; status: 'enabled'|'disabled'; revision: number }
+/** Resolve a bearer token to the device. The same statement samples serverTime
+ * and the device facts so no caller can mix them with a different snapshot. */
+export async function authenticatedDevice(db:Database,token:string):Promise<Result<AuthenticatedDevice&{serverTime:number}>> {
+  const [row]=await db.select({deviceId:devices.id,assetCode:devices.assetCode,displayName:devices.displayName,status:devices.status,revision:devices.revision,revokedAt:deviceCredentials.revokedAt,serverTime:sql<number>`cast(unixepoch('subsec')*1000 as integer)`}).from(deviceCredentials).innerJoin(devices,eq(devices.id,deviceCredentials.deviceId)).where(eq(deviceCredentials.tokenHash,hash(token))).limit(1)
   if(!row)return deny('device_credential_invalid')
   if(row.status==='disabled')return deny('device_disabled')
   if(row.revokedAt!==null)return deny('device_credential_revoked')
-  return ok({deviceId:row.deviceId,environment:config.environment,accessState:'NOT_RENTED' as const,leaseExpiresAt:null,revision:row.revision,serverTime:row.serverTime})
+  return ok({deviceId:row.deviceId,assetCode:row.assetCode,displayName:row.displayName,status:row.status,revision:row.revision,serverTime:row.serverTime})
+}
+export async function admission(db:Database,config:NonNullable<Config['deviceBinding']>,token:string) {
+  const [row]=await db.select({deviceId:devices.id,status:devices.status,revision:devices.revision,revokedAt:deviceCredentials.revokedAt,serverTime:sql<number>`cast(unixepoch('subsec')*1000 as integer)`,leaseExpiresAt:sql<number|null>`(select max(ends_at) from rental_leases where device_id=devices.id)`}).from(deviceCredentials).innerJoin(devices,eq(devices.id,deviceCredentials.deviceId)).where(eq(deviceCredentials.tokenHash,hash(token))).limit(1)
+  if(!row)return deny('device_credential_invalid')
+  if(row.status==='disabled')return deny('device_disabled')
+  if(row.revokedAt!==null)return deny('device_credential_revoked')
+  const accessState=row.leaseExpiresAt===null?'NOT_RENTED' as const:row.leaseExpiresAt>row.serverTime?'ACTIVE' as const:'EXPIRED' as const
+  return ok({deviceId:row.deviceId,environment:config.environment,accessState,leaseExpiresAt:row.leaseExpiresAt,revision:row.revision,serverTime:row.serverTime})
 }

@@ -18,7 +18,7 @@ const filters: PanelFilter<AuditFilters>[] = [
   { key: 'resourceId', label: '资源 ID', kind: 'text', placeholder: '完整 UUID', advanced: true },
   { key: 'requestId', label: '请求编号', kind: 'text', placeholder: '完整 UUID', advanced: true },
 ]
-const resourceLabels = { account: '账户', record: '记录', device: '设备' } as const
+const resourceLabels = { account: '账户', record: '记录', device: '设备', rental_plan: '租赁套餐', rental_order: '租赁订单', lease: '设备租约' } as const
 const outcomeColors = { success: 'success', denied: 'warning', failed: 'error' } as const
 const date = (value: number) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 function Outcome({ value }: { value: AuditEvent['outcome'] }) {
@@ -32,7 +32,7 @@ function summary(row: AuditEvent) {
 }
 const columns: PanelColumn<AuditEvent, never>[] = [
   { key: 'occurredAt', title: '操作时间', dataIndex: 'occurredAt', width: 178, render: date },
-  { key: 'actorUsername', title: '操作人', width: 160, render: (_, row) => <Space orientation="vertical" size={0}><Typography.Text>{row.actorUsername ?? (row.action === 'device.enroll' ? '设备' : '—')}</Typography.Text><Typography.Text type="secondary">{row.actorRole ? roleLabels[row.actorRole] : '—'}</Typography.Text></Space> },
+  { key: 'actorUsername', title: '操作人', width: 160, render: (_, row) => <Space orientation="vertical" size={0}><Typography.Text>{row.actorUsername ?? (row.actorRole ? '—' : '设备')}</Typography.Text><Typography.Text type="secondary">{row.actorRole ? roleLabels[row.actorRole] : '—'}</Typography.Text></Space> },
   { key: 'action', title: '动作', width: 140, hideable: false, render: (_, row) => auditActionLabels[row.action] },
   { key: 'resource', title: '资源', width: 180, render: (_, row) => <Space orientation="vertical" size={0}><Typography.Text>{resourceLabels[row.resourceType]}</Typography.Text><Typography.Text type="secondary" ellipsis={{ tooltip: row.resourceId }} style={{ maxWidth: 156 }}>{row.resourceId ?? '—'}</Typography.Text></Space> },
   { key: 'outcome', title: '结果', width: 88, hideable: false, render: (_, row) => <Outcome value={row.outcome} /> },
@@ -69,7 +69,7 @@ export function AuditPage({ session }: { session: Session }) {
       }}
       columns={columns} data={{ rows: list.data?.rows ?? [], total: list.data?.total ?? 0, loading: list.isFetching, error: list.isError && shouldPresentError(list.error) ? new Error(errorMessage(list.error)) : undefined }}
       errorTitle={requestFailureTitle(list.error)} onRefresh={() => void list.refetch()} pageSizeOptions={[10, 20, 50, 100]}
-      renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{auditActionLabels[row.action]}</Typography.Text><Outcome value={row.outcome} /></Space><Typography.Text>{row.actorUsername ?? (row.action === 'device.enroll' ? '设备' : '—')} · {resourceLabels[row.resourceType]}</Typography.Text><Typography.Text type="secondary">{date(row.occurredAt)}</Typography.Text></Space>}
+      renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{auditActionLabels[row.action]}</Typography.Text><Outcome value={row.outcome} /></Space><Typography.Text>{row.actorUsername ?? (row.actorRole ? '—' : '设备')} · {resourceLabels[row.resourceType]}</Typography.Text><Typography.Text type="secondary">{date(row.occurredAt)}</Typography.Text></Space>}
       rowActions={row => [{ key: 'detail', label: '详情', onClick: () => setDetail(row) }]} />}
     <Modal title="操作详情" open={detail !== null} onCancel={() => setDetail(null)} footer={<Button onClick={() => setDetail(null)}>关闭</Button>}>
       {detail && <Descriptions column={1} size="small" items={[

@@ -83,7 +83,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -97,3 +97,87 @@ export const auditEvents = sqliteTable('audit_events', {
   index('audit_events_resource').on(table.resourceId, table.occurredAt, table.id),
   index('audit_events_request').on(table.requestId),
 ])
+
+export const rentalPlans = sqliteTable('rental_plans', {
+  id: text('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  name: text('name').notNull(),
+  termMonths: integer('term_months').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency', { enum: ['CNY'] }).notNull().default('CNY'),
+  status: text('status', { enum: ['draft','published','retired'] }).notNull().default('draft'),
+  version: integer('version').notNull().default(1),
+  testOnly: integer('test_only', { mode: 'boolean' }).notNull().default(true),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [index('rental_plans_status_created').on(table.status, table.createdAt, table.id)])
+
+export const rentalOrders = sqliteTable('rental_orders', {
+  id: text('id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  planId: text('plan_id').notNull().references(() => rentalPlans.id),
+  planVersion: integer('plan_version').notNull(),
+  planName: text('plan_name').notNull(),
+  termMonths: integer('term_months').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency', { enum: ['CNY'] }).notNull(),
+  idempotencyKey: text('idempotency_key').notNull(),
+  orderState: text('order_state', { enum: ['open','cancelled','closed'] }).notNull(),
+  paymentState: text('payment_state', { enum: ['pending','paid'] }).notNull(),
+  fulfillmentState: text('fulfillment_state', { enum: ['pending','fulfilled','failed'] }).notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+  paidAt: integer('paid_at'),
+  fulfilledAt: integer('fulfilled_at'),
+  closedAt: integer('closed_at'),
+}, table => [
+  uniqueIndex('rental_orders_idempotency').on(table.deviceId, table.idempotencyKey),
+  index('rental_orders_device_created').on(table.deviceId, table.createdAt, table.id),
+  index('rental_orders_state_created').on(table.orderState, table.createdAt, table.id),
+  index('rental_orders_payment_created').on(table.paymentState, table.createdAt, table.id),
+])
+
+export const paymentIntents = sqliteTable('payment_intents', {
+  id: text('id').primaryKey(),
+  orderId: text('order_id').notNull().references(() => rentalOrders.id),
+  channel: text('channel', { enum: ['simulated_test'] }).notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency', { enum: ['CNY'] }).notNull(),
+  state: text('state', { enum: ['pending','succeeded','cancelled'] }).notNull(),
+  codeUrl: text('code_url'),
+  createdAt: integer('created_at').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  succeededAt: integer('succeeded_at'),
+}, table => [
+  uniqueIndex('payment_intents_payable').on(table.orderId).where(sql`${table.state} = 'pending'`),
+  index('payment_intents_order_created').on(table.orderId, table.createdAt, table.id),
+])
+
+export const paymentEvents = sqliteTable('payment_events', {
+  id: text('id').primaryKey(),
+  intentId: text('intent_id').notNull().references(() => paymentIntents.id),
+  eventKey: text('event_key').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  outcome: text('outcome', { enum: ['confirmed','duplicate','late','mismatch'] }).notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [uniqueIndex('payment_events_key').on(table.intentId, table.eventKey)])
+
+export const rentalLeases = sqliteTable('rental_leases', {
+  id: text('id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  orderId: text('order_id').notNull().unique().references(() => rentalOrders.id),
+  startsAt: integer('starts_at').notNull(),
+  endsAt: integer('ends_at').notNull(),
+  termMonths: integer('term_months').notNull(),
+  termPolicy: text('term_policy', { enum: ['test_30_day_month'] }).notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('rental_leases_device_end').on(table.deviceId, table.endsAt, table.id)])
+
+export const leaseGrants = sqliteTable('lease_grants', {
+  id: text('id').primaryKey(),
+  leaseId: text('lease_id').notNull().unique().references(() => rentalLeases.id),
+  orderId: text('order_id').notNull().unique().references(() => rentalOrders.id),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  createdAt: integer('created_at').notNull(),
+})
