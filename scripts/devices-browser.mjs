@@ -31,7 +31,12 @@ export async function checkDevicesBrowser(page, origin, password) {
   await expect(editDialog).toBeVisible()
   await expect(editDialog.getByLabel('运营编号', { exact: true })).toBeDisabled()
   await editDialog.getByLabel('设备名称', { exact: true }).fill('设备已编辑')
-  await editDialog.getByRole('button', { name: /^保\s*存$/ }).click()
+  try {
+    await editDialog.getByRole('button', { name: '保存', exact: true }).click()
+  } catch (error) {
+    console.error('Device editor diagnostic:', await page.getByRole('dialog').ariaSnapshot())
+    throw error
+  }
   await expect(editDialog).toBeHidden()
   await page.reload()
   await expect(row.getByText('设备已编辑', { exact: true })).toBeVisible()
@@ -106,7 +111,6 @@ export async function checkDevicesBrowser(page, origin, password) {
     const denied = await operator.request.put(origin + '/api/devices/' + device.deviceId + '/status', { headers: { origin, 'x-csrf-token': auth.csrfToken }, data: { status: 'disabled' } })
     expect(denied.status()).toBe(403)
     await opDialog.getByRole('button', { name: /^关\s*闭$/ }).filter({ hasText: /关\s*闭/ }).click()
-    await expect(opDialog).toBeHidden()
     await expect(opDialog).toBeHidden()
     await opRow.getByRole('button', { name: /^编\s*辑$/ }).click()
     await expect(operator.getByRole('dialog', { name: '编辑设备' })).toBeVisible()
