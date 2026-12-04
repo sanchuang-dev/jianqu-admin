@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -133,16 +133,26 @@ describe('service foundation with a real file database', () => {
   })
   it('returns generic credential failure and persists per-account rate limits', async () => {
     await bootstrapAdmin(databaseFor(client), { username: 'admin', password })
-    const wrong = await request('/auth/login', 'POST', { username: 'admin', password: 'wrong' })
-    const unknown = await request('/auth/login', 'POST', { username: 'unknown', password: 'wrong' })
-    expect(wrong.status).toBe(401)
-    expect(unknown.status).toBe(401)
-    expect(errorSchema.parse(await wrong.json()).error.code).toBe(errorSchema.parse(await unknown.json()).error.code)
-    for (let i = 0; i < 7; i++) expect((await request('/auth/login', 'POST', { username: 'admin', password: 'wrong' })).status).toBe(401)
-    client.close()
-    client = await openDatabase(config)
-    app = createApp(client, config)
-    expect((await request('/auth/login', 'POST', { username: 'admin', password })).status).toBe(429)
+    // A real wall-clock quarter-hour rollover can reset the fixed-window counter
+    // during the test (especially across a database reopen). Exercise both
+    // sides of that boundary deterministically, keeping real DB and HTTP.
+    const windowMs = 15 * 60 * 1000
+    const windowStart = Math.floor(Date.now() / windowMs) * windowMs
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(windowStart + 1000)
+    try {
+      const wrong = await request('/auth/login', 'POST', { username: 'admin', password: 'wrong' })
+      const unknown = await request('/auth/login', 'POST', { username: 'unknown', password: 'wrong' })
+      expect(wrong.status).toBe(401)
+      expect(unknown.status).toBe(401)
+      expect(errorSchema.parse(await wrong.json()).error.code).toBe(errorSchema.parse(await unknown.json()).error.code)
+      for (let i = 0; i < 7; i++) expect((await request('/auth/login', 'POST', { username: 'admin', password: 'wrong' })).status).toBe(401)
+      client.close()
+      client = await openDatabase(config)
+      app = createApp(client, config)
+      expect((await request('/auth/login', 'POST', { username: 'admin', password })).status).toBe(429)
+      clock.mockReturnValue(windowStart + windowMs)
+      expect((await request('/auth/login', 'POST', { username: 'admin', password })).status).toBe(200)
+    } finally { clock.mockRestore() }
   })
 })
 describe('configuration', () => {
