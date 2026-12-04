@@ -13,6 +13,6 @@ export function OverviewPage({ session }: { session: Session }) {
     <Card title="服务状态" loading={health.isPending} extra={<Button onClick={() => void health.refetch()}>刷新</Button>}>
       {health.isError ? <RequestAlert error={health.error} /> : health.data && <Alert type="success" title="API 和数据库正常" showIcon />}
     </Card>
-    <Card title="开始工作"><Button type="primary" onClick={() => navigate('/records')}>进入记录管理</Button></Card>
+    <Card title="开始工作"><Button type="primary" onClick={() => navigate('/devices')}>进入设备管理</Button></Card>
   </Space></div></div>
 }

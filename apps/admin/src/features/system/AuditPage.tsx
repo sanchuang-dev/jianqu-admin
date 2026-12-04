@@ -58,7 +58,7 @@ export function AuditPage({ session }: { session: Session }) {
   if (list.error instanceof ApiError && list.error.code === 'forbidden') return <RequestPageError error={list.error} onBack={() => navigate('/')} />
   return <div className="page">
     <PageHeader title="操作日志" description="追溯已接入审计的业务操作与执行结果（本地时区）" />
-    <PageInfoAlert title="审计范围" description="账户管理、记录增删改、个人资料与密码修改；不包含登录尝试、匿名请求或完整运行日志。摘要仅记录允许的目标状态，不是完整前后差异。" />
+    <PageInfoAlert title="审计范围" description="设备登记、编辑与启停，账户管理、记录增删改、个人资料与密码修改；不包含登录尝试、匿名请求或完整运行日志。摘要仅记录允许的目标状态，不是完整前后差异。" />
     {!parsed ? <RequestPageError error={new ApiError(400, 'invalid_input')} title="筛选条件无效" onRetry={() => setParams({}, { replace: true })} /> :
     <DataPanel<AuditEvent, AuditFilters, never> id="operation-audit" label="操作日志列表" rowKey={row => row.id}
       query={query} initialFilters={initialAuditFilters} filters={filters}
