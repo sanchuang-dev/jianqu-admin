@@ -13,6 +13,7 @@ const envSchema = z.object({
   TRUSTED_ORIGINS: z.string().optional(),
   DEVICE_API_ENV: z.enum(['TEST','PROD']).optional(),
   DEVICE_DB_ID: z.uuid().optional(),
+  DEVICE_PAIRING_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
 })
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
@@ -34,7 +35,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('Device deployment requires a dedicated absolute database and compatible runtime environment')
   }
   const deviceBinding = parsed.DEVICE_API_ENV && parsed.DEVICE_DB_ID ? { environment: parsed.DEVICE_API_ENV, deploymentId: parsed.DEVICE_DB_ID } : null
+  if (parsed.DEVICE_PAIRING_KEY && !deviceBinding) throw new Error('Device pairing requires database binding')
+  const devicePairingKey = parsed.DEVICE_PAIRING_KEY ?? null
   const metadata = z.object({ version: z.string().optional() }).parse(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')))
-  return { deviceBinding, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000 }
+  return { deviceBinding, devicePairingKey, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000 }
 }
 export type Config = ReturnType<typeof loadConfig>

@@ -5,22 +5,33 @@ import { sql } from 'drizzle-orm'
 import type { Client } from '@libsql/client'
 import { healthSchema } from '@starter/contracts'
 import { databaseFor } from './db/client.js'
+import { connectionGate } from './db/connection-gate.js'
 import { authRoutes } from './auth/routes.js'
 import { recordRoutes } from './records/routes.js'
 import { systemRoutes } from './system/routes.js'
+import { deviceIdentityRoutes, deviceEnvironmentGuard } from './devices/identity-routes.js'
 import { deviceRoutes } from './devices/routes.js'
 import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
+const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
 export function createApp(database: Client, config: Config = loadConfig({})) {
   const db = databaseFor(database)
   const app = new Hono<Env>()
+  const run = gates.get(database) ?? connectionGate()
+  gates.set(database, run)
   app.use('*', async (c, next) => {
     c.set('requestId', randomUUID())
     c.header('X-Request-Id', c.get('requestId'))
     await next()
   })
+  app.use('/device/v1/*', deviceEnvironmentGuard(config))
   app.use('*', bodyLimit({ maxSize: 16384, onError: c => fail(c, 'body_too_large') }))
+  app.use('*',async(c,next)=>{
+    const parts = c.req.path.split('/'), action = parts[3]
+    const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' || (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')))
+    await run(exclusive,next)
+  })
   app.onError((_error, c) => {
     process.stderr.write(JSON.stringify({ event: 'request.failed', requestId: c.get('requestId') }) + '\n')
     return fail(c, 'internal_error')
@@ -37,6 +48,7 @@ export function createApp(database: Client, config: Config = loadConfig({})) {
   app.route('/records', recordRoutes(db, config))
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
+  app.route('/device/v1', deviceIdentityRoutes(db,config))
   app.route('/devices', deviceRoutes(db, config))
   return app
 }

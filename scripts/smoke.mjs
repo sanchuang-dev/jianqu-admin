@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { resolve, join } from 'node:path'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -14,6 +14,8 @@ const directory = mkdtempSync(join(tmpdir(), 'starter-smoke-'))
 const origin = 'http://127.0.0.1:' + ports.admin
 const password = 'smoke-only-' + randomUUID()
 const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: String(ports.api), DATABASE_PATH: join(directory, 'smoke.sqlite'), TRUSTED_ORIGINS: [origin, ...(ports.web === undefined ? [] : ['http://127.0.0.1:' + ports.web])].join(','), SESSION_TTL_HOURS: '24' }
+// Browser acceptance exercises the dedicated isolated TEST environment, never the real dev database.
+if (process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
 const processes = []
 async function assertFree(port) {
   const server = createServer()
@@ -24,7 +26,7 @@ async function assertFree(port) {
 }
 function start(name, cwd, entry, args = []) {
   const child = spawn(process.execPath, [resolve(root, cwd, entry), ...args], {
-    cwd: resolve(root, cwd), stdio: ['ignore', 'pipe', 'pipe'], env,
+    cwd: resolve(root, cwd), stdio: ['ignore', 'pipe', 'pipe'], env: name.startsWith('api') ? env : { ...env, NODE_ENV: 'development' },
   })
   const record = { name, child, output: '', failure: undefined }
   for (const stream of [child.stdout, child.stderr]) {
@@ -69,7 +71,7 @@ try {
     import { bootstrapAdmin } from './apps/api/dist/auth/bootstrap.js'
     import { users } from './apps/api/dist/db/schema.js'
     import { hashPassword } from './apps/api/dist/auth/security.js'
-    import { randomUUID } from 'node:crypto'
+    import { randomUUID, randomBytes } from 'node:crypto'
     const client = await openDatabase(loadConfig())
     try {
       const password = readFileSync(0, 'utf8')
@@ -114,7 +116,20 @@ try {
   assert.equal((await request('/auth/logout', 'POST', undefined, headers)).status, 204)
   assert.equal((await request('/records', 'GET', undefined, headers)).status, 401)
   console.log('PASS process restart preserves session and record; logout revokes session')
-  if (process.argv.includes('--browser')) {
+  if (process.argv.includes('--pairing-only')) {
+    const { chromium, expect } = await import('@playwright/test')
+    const { checkPairingBrowser } = await import('./pairing-browser.mjs')
+    const browser = await chromium.launch({channel:process.env.STARTER_BROWSER_CHANNEL||undefined,headless:true})
+    try {
+      const page=await browser.newPage({viewport:{width:1440,height:900}})
+      await page.goto(origin+'/devices')
+      await page.getByLabel('用户名').fill('smoke-admin')
+      await page.getByLabel('密码',{exact:true}).fill(password)
+      await page.getByRole('button',{name:'登录',exact:true}).click()
+      await expect(page.getByRole('heading',{name:'设备管理'})).toBeVisible()
+      await checkPairingBrowser(page,origin)
+    } finally {await browser.close()}
+  } else if (process.argv.includes('--browser')) {
     const { checkAdminBrowser } = await import('./admin-browser.mjs')
     await checkAdminBrowser(origin, password)
   }

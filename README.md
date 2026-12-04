@@ -46,7 +46,7 @@ The explicit command creates 24 sample records, enough for pagination. Re-runnin
 
 ## Device identity foundation
 
-DEVICE-01C.1 introduces dedicated database binding and durable pairing/credential state. For isolated device environments, configure DEVICE_API_ENV (TEST or PROD), DEVICE_DB_ID (stable deployment UUID), and an absolute DATABASE_PATH for a new dedicated database. Ordinary development remains unbound; never reuse its DB for TEST. See [device contract](docs/DEVICE-API-V1.md) and [restore safeguards](docs/DATABASE-MAINTENANCE.md). No device wire endpoint or live pairing is enabled by this foundation alone.
+DEVICE-01C.1 introduces dedicated database binding and durable pairing/credential state. For isolated device environments, configure DEVICE_API_ENV (TEST or PROD), DEVICE_DB_ID (stable deployment UUID), and an absolute DATABASE_PATH for a new dedicated database. Ordinary development remains unbound; never reuse its DB for TEST. See [device contract](docs/DEVICE-API-V1.md) and [restore safeguards](docs/DATABASE-MAINTENANCE.md). Device wire API and pairing require an additional DEVICE_PAIRING_KEY (environment-specific random 32 bytes encoded as 64 hex characters). Keep it outside Git and logs. Without it the device endpoints are disabled. No live HTTPS deployment is included. Direct peer IP is used for enrollment limits; until ingress is explicitly configured and verified, proxied callers conservatively share the peer bucket. Never trust arbitrary forwarded IP headers. The local libSQL client rejects ordinary calls during interactive transactions; the connection gate coordinates those requests without weakening database transaction boundaries.
 
 ## Operation audit
 

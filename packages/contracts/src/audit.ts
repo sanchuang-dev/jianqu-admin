@@ -4,13 +4,13 @@ import { roleSchema } from './identity.js'
 export const auditActionSchema = z.enum([
   'account.create', 'account.edit', 'account.status', 'account.password_reset',
   'record.create', 'record.update', 'record.delete', 'profile.update', 'profile.password_change',
-  'device.create', 'device.edit', 'device.status',
+  'device.create', 'device.edit', 'device.status', 'device.pairing_code', 'device.revoke', 'device.enroll',
 ])
 export const auditActionLabels = {
   'account.create': '创建账户', 'account.edit': '编辑账户', 'account.status': '账户启停',
   'account.password_reset': '重置密码', 'record.create': '创建记录', 'record.update': '编辑记录',
   'record.delete': '删除记录', 'profile.update': '修改个人资料', 'profile.password_change': '修改个人密码',
-  'device.create': '登记设备', 'device.edit': '编辑设备', 'device.status': '设备启停',
+  'device.create': '登记设备', 'device.edit': '编辑设备', 'device.status': '设备启停', 'device.pairing_code': '签发配对码', 'device.revoke': '撤销设备配对', 'device.enroll': '设备注册',
 } as const
 export const auditOutcomeSchema = z.enum(['success', 'denied', 'failed'])
 export const auditOutcomeLabels = { success: '成功', denied: '拒绝', failed: '失败' } as const
