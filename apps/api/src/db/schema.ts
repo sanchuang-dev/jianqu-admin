@@ -29,6 +29,16 @@ export const records = sqliteTable('records', {
   updatedAt: integer('updated_at').notNull(),
 })
 
+export const devices = sqliteTable('devices', {
+  id: text('id').primaryKey(),
+  assetCode: text('asset_code').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  status: text('status', { enum: ['enabled', 'disabled'] }).notNull().default('enabled'),
+  revision: integer('revision').notNull().default(1),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [index('devices_status_created').on(table.status, table.createdAt, table.id)])
+
 export const auditEvents = sqliteTable('audit_events', {
   id: text('id').primaryKey(),
   occurredAt: integer('occurred_at').notNull(),
@@ -36,7 +46,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),

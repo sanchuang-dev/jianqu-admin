@@ -1,6 +1,7 @@
 import {
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
+  deviceSchema, deviceListSchema, type DeviceCreate, type DeviceEdit, type DeviceStatus, type DeviceListQuery,
   type FieldError, type RecordInput, type Session, accountSchema, accountListSchema, type AccountListQuery, type AccountCreate, type AccountEdit, type Profile, type PasswordChange,
 } from '@starter/contracts'
 
@@ -130,6 +131,11 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     updateProfile: (body: Profile, csrf: string) => request('/auth/profile', sessionSchema, { method: 'PUT', body, csrf }),
     changePassword: (body: PasswordChange, csrf: string) => request('/auth/password', null, { method: 'PUT', body, csrf }),
     logout: (csrf: string) => request('/auth/logout', null, { method: 'POST', csrf }),
+    listDevices: (query: DeviceListQuery, signal?: AbortSignal) => request('/devices?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), deviceListSchema, { signal }),
+    getDevice: (id: string, signal?: AbortSignal) => request('/devices/' + encodeURIComponent(id), deviceSchema, { signal }),
+    createDevice: (body: DeviceCreate, csrf: string) => request('/devices', deviceSchema, { method: 'POST', body, csrf }),
+    editDevice: (id: string, body: DeviceEdit, csrf: string) => request('/devices/' + encodeURIComponent(id), deviceSchema, { method: 'PUT', body, csrf }),
+    setDeviceStatus: (id: string, status: DeviceStatus, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/status', deviceSchema, { method: 'PUT', body: { status }, csrf }),
     listRecords: (page: number, pageSize: number, signal?: AbortSignal) => request('/records?page=' + page + '&pageSize=' + pageSize, recordListSchema, { signal }),
     saveRecord: (body: RecordInput, csrf: string, id?: string) => request(id ? '/records/' + encodeURIComponent(id) : '/records', recordSchema, { method: id ? 'PUT' : 'POST', body, csrf }),
     deleteRecord: (id: string, csrf: string) => request('/records/' + encodeURIComponent(id), null, { method: 'DELETE', csrf }),
