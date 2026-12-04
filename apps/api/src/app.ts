@@ -8,6 +8,7 @@ import { databaseFor } from './db/client.js'
 import { authRoutes } from './auth/routes.js'
 import { recordRoutes } from './records/routes.js'
 import { systemRoutes } from './system/routes.js'
+import { deviceRoutes } from './devices/routes.js'
 import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
@@ -36,5 +37,6 @@ export function createApp(database: Client, config: Config = loadConfig({})) {
   app.route('/records', recordRoutes(db, config))
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
+  app.route('/devices', deviceRoutes(db, config))
   return app
 }

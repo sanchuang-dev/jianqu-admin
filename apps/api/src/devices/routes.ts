@@ -1,0 +1,98 @@
+import { Hono } from 'hono'
+import { randomUUID } from 'node:crypto'
+import { and, count, desc, eq, or, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { deviceSchema, deviceCreateSchema, deviceEditSchema, deviceStatusInputSchema, deviceListQuerySchema, deviceListSchema } from '@starter/contracts'
+import { actorGuard, readSession, validWrite } from '../auth/session.js'
+import { devices } from '../db/schema.js'
+import type { Database } from '../db/client.js'
+import type { Config } from '../config.js'
+import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import { auditFailures, auditSuccess } from '../audit/service.js'
+
+const publicDevice = ({ id, ...row }: typeof devices.$inferSelect) => deviceSchema.parse({ deviceId: id, ...row })
+const uuid = z.uuid()
+function duplicateCode(error: unknown) {
+  for (let e = error, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
+    if (e.message.includes('UNIQUE constraint failed: devices.asset_code')) return true
+  }
+  return false
+}
+
+export function deviceRoutes(db: Database, config: Config) {
+  const routes = new Hono<Env>()
+  routes.post('/', auditFailures(db, 'device.create', 'device', 'none'))
+  routes.put('/:id', auditFailures(db, 'device.edit', 'device', 'param'))
+  routes.put('/:id/status', auditFailures(db, 'device.status', 'device', 'param'))
+  routes.use('*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const actor = await readSession(c, db)
+    if (!actor) return fail(c, 'unauthenticated')
+    if (c.req.method !== 'GET' && !validWrite(c, config, actor.token)) return fail(c, 'csrf_denied')
+    await next()
+  })
+  routes.get('/', async c => {
+    const parsed = deviceListQuerySchema.safeParse(c.req.query())
+    if (!parsed.success) return invalidInput(c, parsed.error.issues)
+    const { page, pageSize, search, status } = parsed.data
+    const pattern = '%' + (search ?? '').replace(/[\\%_]/g, char => '\\' + char) + '%'
+    const where = and(search ? or(sql`${devices.assetCode} like ${pattern} escape '\\'`, sql`${devices.displayName} like ${pattern} escape '\\'`) : undefined, status ? eq(devices.status, status) : undefined)
+    const [[total], rows] = await db.batch([
+      db.select({ total: count() }).from(devices).where(where),
+      db.select().from(devices).where(where).orderBy(desc(devices.createdAt), desc(devices.id)).limit(pageSize).offset((page - 1) * pageSize),
+    ])
+    return c.json(deviceListSchema.parse({ total: total?.total ?? 0, rows: rows.map(publicDevice) }))
+  })
+  routes.get('/:id', async c => {
+    const id = uuid.safeParse(c.req.param('id'))
+    if (!id.success) return fail(c, 'invalid_input')
+    const row = await db.query.devices.findFirst({ where: eq(devices.id, id.data) })
+    return row ? c.json(publicDevice(row)) : fail(c, 'not_found')
+  })
+  routes.post('/', async c => {
+    const parsed = deviceCreateSchema.safeParse(await jsonInput(c))
+    if (!parsed.success) return invalidInput(c, parsed.error.issues)
+    const actor = await readSession(c, db)
+    if (!actor) return fail(c, 'unauthenticated')
+    const id = randomUUID(), now = Date.now()
+    const row = { id, ...parsed.data, status: 'enabled' as const, revision: 1, createdAt: now, updatedAt: now }
+    try {
+      const [result] = await db.batch([
+        db.run(sql`insert into devices (id,asset_code,display_name,status,revision,created_at,updated_at) select ${id},${row.assetCode},${row.displayName},${row.status},1,${now},${now} where ${actorGuard(actor)}`),
+        auditSuccess(db, c, actor, { action: 'device.create', resourceType: 'device', resourceId: id }, { enabled: true }),
+      ])
+      return result.rowsAffected ? c.json(publicDevice(row), 201) : fail(c, 'forbidden')
+    } catch (error) { if (duplicateCode(error)) return fail(c, 'conflict'); throw error }
+  })
+  routes.put('/:id', async c => {
+    const id = uuid.safeParse(c.req.param('id'))
+    if (!id.success) return fail(c, 'invalid_input')
+    const parsed = deviceEditSchema.safeParse(await jsonInput(c))
+    if (!parsed.success) return invalidInput(c, parsed.error.issues)
+    const actor = await readSession(c, db)
+    if (!actor) return fail(c, 'unauthenticated')
+    const [[row]] = await db.batch([
+      db.update(devices).set({ ...parsed.data, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor))).returning(),
+      auditSuccess(db, c, actor, { action: 'device.edit', resourceType: 'device', resourceId: id.data }),
+    ])
+    if (!row && !await readSession(c, db)) return fail(c, 'unauthenticated')
+    return row ? c.json(publicDevice(row)) : fail(c, 'not_found')
+  })
+  routes.put('/:id/status', async c => {
+    const actor = await readSession(c, db)
+    if (!actor) return fail(c, 'unauthenticated')
+    if (actor.user.role !== 'admin') return fail(c, 'forbidden')
+    const id = uuid.safeParse(c.req.param('id'))
+    if (!id.success) return fail(c, 'invalid_input')
+    const parsed = deviceStatusInputSchema.safeParse(await jsonInput(c))
+    if (!parsed.success) return invalidInput(c, parsed.error.issues)
+    // DEVICE-01C must extend this transaction to revoke credentials and unused pairing codes.
+    const [[row]] = await db.batch([
+      db.update(devices).set({ status: parsed.data.status, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor))).returning(),
+      auditSuccess(db, c, actor, { action: 'device.status', resourceType: 'device', resourceId: id.data }, { enabled: parsed.data.status === 'enabled' }),
+    ])
+    if (!row && !await readSession(c, db)) return fail(c, 'unauthenticated')
+    return row ? c.json(publicDevice(row)) : fail(c, 'not_found')
+  })
+  return routes
+}

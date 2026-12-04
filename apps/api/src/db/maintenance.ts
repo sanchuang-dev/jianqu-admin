@@ -73,6 +73,9 @@ function verifyLineage(db: DatabaseSync): number {
     const lf = sql.replace(/\r\n/g, '\n')
     const hashes = [digest(sql), digest(lf), digest(lf.replace(/\n/g, '\r\n'))]
     if (row.created_at !== entry.when || !hashes.includes(String(row.hash))) throw new Error('Database migration history differs from this application')
+    if (entry.tag === '0004_device_registry' && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='devices'").get()) {
+      throw new Error('Required application table missing: devices')
+    }
     if (entry.tag === '0003_operation_audit' && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='audit_events'").get()) {
       throw new Error('Required application table missing: audit_events')
     }
