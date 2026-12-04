@@ -8,7 +8,7 @@ import { auditEvents } from '../db/schema.js'
 import type { Env } from '../http.js'
 import { readSession, type VerifiedSession } from '../auth/session.js'
 
-type Subject = { action: AuditAction; resourceType: 'account' | 'record' | 'device'; resourceId: string | null }
+type Subject = { action: AuditAction; resourceType: 'account' | 'record' | 'device' | 'rental_plan' | 'rental_order' | 'lease'; resourceId: string | null }
 function safeId(value: string | undefined | null) {
   const result = z.uuid().safeParse(value)
   return result.success ? result.data : null
