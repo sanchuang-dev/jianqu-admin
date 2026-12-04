@@ -172,6 +172,13 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       await bootstrapAdmin(databaseFor(db), { username: 'prod-admin', password })
       const login = await app.request('/auth/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'prod-admin', password }) })
       const admin = { origin, cookie: login.headers.get('set-cookie')!.split(';')[0]!, 'x-csrf-token': sessionSchema.parse(await login.json()).csrfToken }
+      const operatorPassword = 'test-only-' + randomUUID()
+      const account = await app.request('/accounts', { method: 'POST', headers: { ...admin, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'prod-operator', password: operatorPassword, role: 'operator', nickname: null, avatarUrl: null }) })
+      expect(account.status).toBe(201)
+      const operatorLogin = await app.request('/auth/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ username: 'prod-operator', password: operatorPassword }) })
+      const operator = { origin, cookie: operatorLogin.headers.get('set-cookie')!.split(';')[0]!, 'x-csrf-token': sessionSchema.parse(await operatorLogin.json()).csrfToken }
+      const denied = await app.request('/rental/plans', { method: 'POST', headers: { ...operator, 'content-type': 'application/json' }, body: JSON.stringify({ code: 'OP-DENIED', name: '越权', termMonths: 1, amountCents: 1 }) })
+      expect(denied.status).toBe(403)
       const device = await app.request('/devices', { method: 'POST', headers: { ...admin, 'content-type': 'application/json' }, body: JSON.stringify({ assetCode: 'PROD-01', displayName: 'Prod' }) })
       const deviceId = (await device.json() as { deviceId: string }).deviceId
       const pairing = devicePairingSchema.parse(await (await app.request('/devices/' + deviceId + '/pairing-code', { method: 'POST', headers: admin })).json())
