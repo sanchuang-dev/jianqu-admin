@@ -1,0 +1,76 @@
+name: BCM host preflight (read only)
+on:
+  push:
+    branches: [feat/bcm-host-preflight]
+    paths: ['.github/workflows/bcm-host-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.ref == 'refs/heads/feat/bcm-host-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [proto, prod]
+    steps:
+      - name: Inspect authorized host without modifying it
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          SSH_HOST: ${{ matrix.target == 'proto' && secrets.PROTO_SERVER_A_HOST || secrets.BT_PROD_SSH_HOST }}
+          SSH_USER: ${{ matrix.target == 'proto' && secrets.PROTO_SERVER_A_USER || secrets.BT_PROD_SSH_USER }}
+          SSH_PORT: ${{ matrix.target == 'proto' && secrets.PROTO_SERVER_A_PORT || secrets.BT_PROD_SSH_PORT }}
+          SSHPASS: ${{ matrix.target == 'proto' && secrets.PROTO_SERVER_A_PASSWORD || secrets.BT_PROD_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for v in SSH_HOST SSH_USER SSH_PORT SSHPASS; do
+            [[ -n "${!v}" ]] || { echo "::error::Missing authorized secret $v"; exit 1; }
+          done
+          case "$TARGET" in
+            proto) expected='SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw'; domain=bcm-admin.proto.3cgroup.cn ;;
+            prod) expected='SHA256:wes08oYjJSHXxJ5hsJu5v5VzM78UaREuitW/MAn1Uvc'; domain=bcm-admin.3cgroup.cn ;;
+            *) exit 1 ;;
+          esac
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass >/dev/null
+          known="$(mktemp)"
+          trap 'rm -f "$known"' EXIT
+          ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
+          actual="$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')"
+          [[ "$actual" == "$expected" ]] || { echo "::error::SSH host identity mismatch"; exit 1; }
+          sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -eu
+          printf 'SSH_OK uid=%s arch=%s\n' "$(id -u)" "$(uname -m)"
+          . /etc/os-release; printf 'OS=%s\n' "$ID $VERSION_ID"
+          printf 'MEMORY_MIB='; awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo
+          df -Pm / /srv /www 2>/dev/null | awk 'NR==1 || !seen[$1]++' || true
+          for cmd in docker node pm2 caddy nginx systemctl python3; do
+            if command -v "$cmd" >/dev/null 2>&1; then
+              printf 'COMMAND %s %s\n' "$cmd" "$(command -v "$cmd")"
+            fi
+          done
+          if command -v docker >/dev/null 2>&1; then docker version --format 'DOCKER_SERVER={{.Server.Version}}' 2>/dev/null || true; fi
+          if command -v node >/dev/null 2>&1; then node --version; fi
+          for p in /www/server/nodejs /etc/caddy /srv/proto /www/server/panel/vhost/nginx /www/bcm /srv/bcm; do
+            if test -d "$p"; then printf 'DIRECTORY %s\n' "$p"; fi
+          done
+          for p in /etc/caddy/Caddyfile /www/server/nginx/conf/nginx.conf; do
+            if test -f "$p"; then printf 'CONFIG %s\n' "$p"; fi
+          done
+          systemctl is-active caddy nginx docker 2>/dev/null || true
+          if command -v ss >/dev/null 2>&1; then
+            printf 'TCP_LISTEN_PORTS='
+            ss -Hlt | awk '{n=split($4,a,":"); print a[n]}' | sort -nu | paste -sd, -
+          fi
+          for p in /www/server/nodejs/*/bin/node /opt/node*/bin/node; do
+            if test -x "$p"; then printf 'NODE %s ' "$p"; "$p" --version; fi
+          done
+          REMOTE
+          if getent ahostsv4 "$domain" >/dev/null; then
+            echo DNS_PRESENT=yes
+            curl -sS --connect-timeout 5 --max-time 10 -o /dev/null -w 'HTTPS_STATUS=%{http_code}\n' "https://$domain/" || true
+          else
+            echo DNS_PRESENT=no
+          fi
