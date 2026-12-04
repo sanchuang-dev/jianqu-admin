@@ -23,7 +23,7 @@ ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
 test "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" = "$fingerprint"
 opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1)
 remote() { sshpass -e ssh -T "${opts[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$@"; }
-tip() { git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$target" | cut -f1; }
+tip() { gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$target" --jq .object.sha; }
 test "$(tip)" = "$sha"
 stage="$(remote "umask 077; mktemp -d '$base/incoming/.incoming.XXXXXXXX'")"
 [[ "$stage" =~ ^$base/incoming/\.incoming\.[a-zA-Z0-9]+$ ]]
