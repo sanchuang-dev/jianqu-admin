@@ -1,4 +1,4 @@
-name: BCM Proto HTTPS ingress and BT certificate inspection
+name: BCM Baota HTTPS initialization
 on:
   push:
     branches: [feat/bcm-host-preflight]
@@ -9,142 +9,12 @@ concurrency:
   group: bcm-host-initialization
   cancel-in-progress: false
 jobs:
-  proto:
+  prod:
     if: github.repository == 'sanchuang-dev/jianqu-admin' && github.ref == 'refs/heads/feat/bcm-host-preflight'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
-      - name: Connect and add isolated Caddy site
-        shell: bash
-        env:
-          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
-          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
-          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
-          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
-        run: |
-          set -euo pipefail
-          [[ -n "$SSH_HOST" && -n "$SSH_USER" && "$SSH_PORT" =~ ^[0-9]+$ && -n "$SSHPASS" ]]
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
-          known="$(mktemp)"
-          trap 'rm -f "$known"' EXIT
-          ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
-          [[ "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" == 'SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw' ]]
-          sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
-          set -euo pipefail
-          test "$(id -u)" = 0
-          test "$(cat /srv/bcm/.managed-by-jianqu-admin)" = 'sanchuang-dev/jianqu-admin:TEST'
-          main=/etc/caddy/Caddyfile
-          site=/etc/caddy/bcm.caddy
-          exec 9>/srv/bcm/config/ingress.lock
-          flock -n 9
-          test -f "$main" && test ! -L "$main"
-          caddy validate --config "$main" --adapter caddyfile >/dev/null 2>&1
-          if test -e "$site"; then
-            test -f "$site" && test ! -L "$site"
-            grep -Fxq '# managed by sanchuang-dev/jianqu-admin BCM' "$site"
-          else
-            if grep -Eq 'bcm-(admin|api)\.proto\.3cgroup\.cn' "$main"; then
-              echo 'Existing BCM route requires review'; exit 1
-            fi
-          fi
-          backup="$(mktemp -d /srv/bcm/config/caddy-before.XXXXXX)"
-          chmod 700 "$backup"
-          cp -p "$main" "$backup/Caddyfile"
-          if test -f "$site"; then cp -p "$site" "$backup/bcm.caddy"; fi
-          candidate="$(mktemp /etc/caddy/.bcm-main.XXXXXX)"
-          newsite="$(mktemp /etc/caddy/.bcm-site.XXXXXX)"
-          cleanup() { rm -f "$candidate" "$newsite"; }
-          trap cleanup EXIT
-          cat > "$newsite" <<'CADDY'
-          # managed by sanchuang-dev/jianqu-admin BCM
-          bcm-admin.proto.3cgroup.cn {
-            encode gzip
-            handle /api/device/* {
-              respond 404
-            }
-            handle_path /api/* {
-              reverse_proxy 127.0.0.1:18082
-            }
-            handle {
-              root * /srv/bcm/current/apps/admin/dist
-              header /build-meta.json Cache-Control "no-store"
-              try_files {path} /index.html
-              file_server
-            }
-          }
-
-          bcm-api.proto.3cgroup.cn {
-            @enroll {
-              method POST
-              path /api/device/v1/enroll
-            }
-            @admission {
-              method GET
-              path /api/device/v1/admission
-            }
-            handle @enroll {
-              uri strip_prefix /api
-              reverse_proxy 127.0.0.1:18082
-            }
-            handle @admission {
-              uri strip_prefix /api
-              reverse_proxy 127.0.0.1:18082
-            }
-            handle {
-              respond 404
-            }
-          }
-          CADDY
-          chmod 644 "$newsite"
-          cp "$main" "$candidate"
-          if ! grep -Fxq 'import /etc/caddy/bcm.caddy' "$candidate"; then
-            printf '\n# BCM site (managed by jianqu-admin)\nimport /etc/caddy/bcm.caddy\n' >> "$candidate"
-          fi
-          # Validate using the candidate site without replacing any live site or main file.
-          sed "s|^import /etc/caddy/bcm.caddy$|import $newsite|" "$candidate" > "$candidate.validate"
-          if ! caddy validate --config "$candidate.validate" --adapter caddyfile >/dev/null 2>&1; then
-            rm -f "$candidate.validate"; echo 'BCM candidate failed Caddy validation'; exit 1
-          fi
-          rm -f "$candidate.validate"
-          cmp -s "$main" "$backup/Caddyfile" || { echo 'Shared Caddy config changed; abort'; exit 1; }
-          if test -f "$backup/bcm.caddy"; then cmp -s "$site" "$backup/bcm.caddy"; else test ! -e "$site"; fi
-          chmod --reference="$main" "$candidate"
-          chown --reference="$main" "$candidate"
-          mv -f "$newsite" "$site"
-          mv -f "$candidate" "$main"
-          if ! caddy validate --config "$main" --adapter caddyfile >/dev/null 2>&1 || ! systemctl reload caddy; then
-            cp -p "$backup/Caddyfile" "$main"
-            if test -f "$backup/bcm.caddy"; then cp -p "$backup/bcm.caddy" "$site"; else rm -f "$site"; fi
-            systemctl reload caddy
-            echo 'BCM Caddy reload failed; previous configuration restored'; exit 1
-          fi
-          systemctl is-active --quiet caddy
-          echo 'BCM_CADDY_CONFIG_ACTIVE=yes'
-          REMOTE
-          for domain in bcm-admin.proto.3cgroup.cn bcm-api.proto.3cgroup.cn; do
-            ok=no
-            for i in $(seq 1 24); do
-              if status="$(curl -sS --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' "https://$domain/" 2>/dev/null)" && [[ "$status" =~ ^[1-5][0-9][0-9]$ ]]; then
-                echo "BCM_TLS_VALID=$domain HTTP=$status"; ok=yes; break
-              fi
-              sleep 5
-            done
-            [[ "$ok" == yes ]] || { echo "::error::TLS unavailable for $domain"; exit 1; }
-          done
-          status="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://bcm-api.proto.3cgroup.cn/api/auth/session)"
-          [[ "$status" == 404 ]]
-          echo 'DEVICE_INGRESS_DENIES_STAFF=yes'
-          for domain in proto.3cgroup.cn local-life.proto.3cgroup.cn; do
-            curl -fsSL --connect-timeout 6 --max-time 15 "https://$domain/" -o /dev/null
-            echo "EXISTING_SITE_HEALTHY=$domain"
-          done
-  prod-inspect:
-    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.ref == 'refs/heads/feat/bcm-host-preflight'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Inspect Baota supported ACME entry point without issuing or changing configuration
+      - name: Add BCM-only Nginx vhost and issue certificate with existing Baota ACME
         shell: bash
         env:
           SSH_HOST: ${{ secrets.BT_PROD_SSH_HOST }}
@@ -160,24 +30,168 @@ jobs:
           trap 'rm -f "$known"' EXIT
           ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
           [[ "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" == 'SHA256:wes08oYjJSHXxJ5hsJu5v5VzM78UaREuitW/MAn1Uvc' ]]
-          sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
-          set -eu
-          cd /www/server/panel
-          python3 - <<'PY'
-          import ast
-          from pathlib import Path
-          p=Path('class/acme_v2.py')
-          s=p.read_text()
-          t=ast.parse(s)
-          for n in ast.walk(t):
-              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(x in n.name.lower() for x in ('cert', 'apply', 'renew', 'order', 'verify', 'main')):
-                  print('ACME_FUNCTION', n.name, 'args='+','.join(a.arg for a in n.args.args), 'line='+str(n.lineno))
-          for n in t.body:
-              if isinstance(n, ast.If) and '__main__' in ast.unparse(n.test):
-                  print('ACME_MAIN_BEGIN')
-                  print('\n'.join(s.splitlines()[n.lineno-1:n.end_lineno])[:6500])
-                  print('ACME_MAIN_END')
-          PY
-          for cmd in certbot lego acme.sh; do command -v "$cmd" || true; done
-          for p in /www/server/panel/script/acme.py /www/server/panel/class/acme_v2.py /www/server/panel/pyenv/bin/certbot /www/server/panel/pyenv/bin/pip /usr/bin/apt-get /usr/bin/dnf /usr/bin/yum; do test ! -e "$p" || echo "AVAILABLE=$p"; done
+          opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1 -p "$SSH_PORT")
+          remote() { sshpass -e ssh -T "${opts[@]}" "$SSH_USER@$SSH_HOST" "$@"; }
+          remote 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          test "$(id -u)" = 0
+          test "$(cat /www/bcm/.managed-by-jianqu-admin)" = 'sanchuang-dev/jianqu-admin:PROD'
+          nginx=/www/server/nginx/sbin/nginx
+          conf=/www/server/panel/vhost/nginx/bcm-admin.3cgroup.cn.conf
+          exec 9>/www/bcm/config/ingress.lock
+          flock -n 9
+          "$nginx" -t >/dev/null 2>&1
+          if test -e "$conf"; then
+            test -f "$conf" && test ! -L "$conf"
+            grep -Fxq '# managed by sanchuang-dev/jianqu-admin BCM' "$conf"
+          else
+            # Refuse to introduce duplicate server names in another site's file.
+            if grep -lE 'server_name[^;]*bcm-(admin|api)\.3cgroup\.cn' /www/server/panel/vhost/nginx/*.conf | grep -q .; then
+              echo 'BCM server_name already exists; abort'; exit 1
+            fi
+          fi
+          install -d -m 0755 /www/bcm/acme /www/bcm/acme/.well-known /www/bcm/acme/.well-known/acme-challenge
+          printf 'bcm-acme-preflight\n' > /www/bcm/acme/.well-known/acme-challenge/bcm-preflight
+          chmod 644 /www/bcm/acme/.well-known/acme-challenge/bcm-preflight
+          if test -e "$conf"; then echo BCM_HTTP_SITE_ALREADY_PRESENT=yes; exit 0; fi
+          temp="$(mktemp /www/server/panel/vhost/nginx/.bcm-http.XXXXXX)"
+          trap 'rm -f "$temp"' EXIT
+          cat > "$temp" <<'NGINX'
+          # managed by sanchuang-dev/jianqu-admin BCM
+          server {
+            listen 80;
+            server_name bcm-admin.3cgroup.cn bcm-api.3cgroup.cn;
+            location ^~ /.well-known/acme-challenge/ {
+              root /www/bcm/acme;
+              try_files $uri =404;
+            }
+            location / { return 404; }
+          }
+          NGINX
+          chmod 644 "$temp"
+          test ! -e "$conf"
+          mv "$temp" "$conf"
+          if ! "$nginx" -t >/dev/null 2>&1 || ! "$nginx" -s reload >/dev/null 2>&1; then
+            rm -f "$conf"; "$nginx" -t >/dev/null 2>&1 && "$nginx" -s reload >/dev/null 2>&1
+            echo 'BCM HTTP config failed; reverted'; exit 1
+          fi
+          echo BCM_HTTP_SITE_ACTIVE=yes
           REMOTE
+          for domain in bcm-admin.3cgroup.cn bcm-api.3cgroup.cn; do
+            [[ "$(curl -fsS --connect-timeout 8 --max-time 15 "http://$domain/.well-known/acme-challenge/bcm-preflight")" == bcm-acme-preflight ]]
+            echo "ACME_HTTP_PATH_VERIFIED=$domain"
+          done
+          remote 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          exec 9>/www/bcm/config/ingress.lock
+          flock -n 9
+          base=/www/bcm
+          nginx=/www/server/nginx/sbin/nginx
+          conf=/www/server/panel/vhost/nginx/bcm-admin.3cgroup.cn.conf
+          grep -Fxq '# managed by sanchuang-dev/jianqu-admin BCM' "$conf"
+          install -d -m 0700 "$base/config/tls"
+          cert="$base/config/tls/fullchain.pem"
+          key="$base/config/tls/privkey.pem"
+          valid_cert() {
+            test -s "$cert" && test -s "$key" &&
+              openssl x509 -in "$cert" -checkend 604800 -noout >/dev/null 2>&1 &&
+              openssl x509 -in "$cert" -checkhost bcm-admin.3cgroup.cn -noout 2>/dev/null | grep -Fq 'does match certificate'
+          }
+          if ! valid_cert || ! openssl x509 -in "$cert" -checkhost bcm-api.3cgroup.cn -noout 2>/dev/null | grep -Fq 'does match certificate'; then
+            cd /www/server/panel
+            # Baota's own ACME client; raw output (may include challenge details) stays root-only.
+            /www/server/panel/pyenv/bin/python3 - <<'PY' > "$base/config/acme-issue.log" 2>&1
+          import os, sys, json
+          sys.path.insert(0, '/www/server/panel/class')
+          from acme_v2 import acme_v2
+          result = acme_v2().apply_cert(['bcm-admin.3cgroup.cn','bcm-api.3cgroup.cn'], auth_type='http', auth_to='/www/bcm/acme')
+          if not isinstance(result, dict) or not result.get('save_path'):
+              raise RuntimeError('Baota ACME did not return a saved certificate')
+          path = os.path.realpath(result['save_path'])
+          if not path.startswith('/www/server/panel/'):
+              raise RuntimeError('Unexpected Baota certificate storage')
+          with open('/www/bcm/config/tls/baota-order.json','w') as f:
+              json.dump({'save_path':path,'index':result.get('index')}, f)
+          PY
+            src="$(python3 -c 'import json; print(json.load(open("/www/bcm/config/tls/baota-order.json"))["save_path"])')"
+            test -s "$src/fullchain.pem" && test -s "$src/privkey.pem"
+            install -m 0600 "$src/fullchain.pem" "$cert"
+            install -m 0600 "$src/privkey.pem" "$key"
+          fi
+          valid_cert
+          openssl x509 -in "$cert" -checkhost bcm-api.3cgroup.cn -noout | grep -Fq 'does match certificate'
+          # Cert and private key must correspond, without printing key material.
+          cmp -s <(openssl x509 -in "$cert" -pubkey -noout) <(openssl pkey -in "$key" -pubout)
+          backup="$(mktemp /www/bcm/config/nginx-before.XXXXXX)"
+          cp -p "$conf" "$backup"
+          temp="$(mktemp /www/server/panel/vhost/nginx/.bcm-https.XXXXXX)"
+          trap 'rm -f "$temp"' EXIT
+          cat > "$temp" <<'NGINX'
+          # managed by sanchuang-dev/jianqu-admin BCM
+          server {
+            listen 80;
+            server_name bcm-admin.3cgroup.cn bcm-api.3cgroup.cn;
+            location ^~ /.well-known/acme-challenge/ {
+              root /www/bcm/acme;
+              try_files $uri =404;
+            }
+            location / { return 301 https://$host$request_uri; }
+          }
+          server {
+            listen 443 ssl;
+            server_name bcm-admin.3cgroup.cn;
+            ssl_certificate /www/bcm/config/tls/fullchain.pem;
+            ssl_certificate_key /www/bcm/config/tls/privkey.pem;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            root /www/bcm/current/apps/admin/dist;
+            location ^~ /api/device/ { return 404; }
+            location /api/ {
+              proxy_pass http://127.0.0.1:18082/;
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-Proto https;
+            }
+            location = /build-meta.json {
+              add_header Cache-Control "no-store";
+              try_files $uri =404;
+            }
+            location / {
+              try_files $uri $uri/ /index.html =404;
+            }
+          }
+          server {
+            listen 443 ssl;
+            server_name bcm-api.3cgroup.cn;
+            ssl_certificate /www/bcm/config/tls/fullchain.pem;
+            ssl_certificate_key /www/bcm/config/tls/privkey.pem;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            location = /api/device/v1/enroll {
+              limit_except POST { deny all; }
+              proxy_pass http://127.0.0.1:18082/device/v1/enroll;
+            }
+            location = /api/device/v1/admission {
+              limit_except GET { deny all; }
+              proxy_pass http://127.0.0.1:18082/device/v1/admission;
+            }
+            location / { return 404; }
+          }
+          NGINX
+          chmod 644 "$temp"
+          cmp -s "$conf" "$backup" || { echo 'BCM nginx config changed concurrently'; exit 1; }
+          mv -f "$temp" "$conf"
+          if ! "$nginx" -t >/dev/null 2>&1 || ! "$nginx" -s reload >/dev/null 2>&1; then
+            cp -p "$backup" "$conf"; "$nginx" -t >/dev/null 2>&1 && "$nginx" -s reload >/dev/null 2>&1
+            echo 'BCM HTTPS config failed; restored previous site'; exit 1
+          fi
+          rm -f /www/bcm/acme/.well-known/acme-challenge/bcm-preflight
+          echo BCM_NGINX_TLS_ACTIVE=yes
+          openssl x509 -in "$cert" -noout -enddate
+          REMOTE
+          for domain in bcm-admin.3cgroup.cn bcm-api.3cgroup.cn; do
+            status="$(curl -sS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{http_code}' "https://$domain/")"
+            [[ "$status" =~ ^[1-5][0-9][0-9]$ ]]
+            echo "BCM_TLS_VALID=$domain HTTP=$status"
+          done
+          [[ "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://bcm-api.3cgroup.cn/api/auth/session)" == 404 ]]
+          echo DEVICE_INGRESS_DENIES_STAFF=yes
