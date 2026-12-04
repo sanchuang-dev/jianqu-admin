@@ -32,7 +32,7 @@ function summary(row: AuditEvent) {
 }
 const columns: PanelColumn<AuditEvent, never>[] = [
   { key: 'occurredAt', title: '操作时间', dataIndex: 'occurredAt', width: 178, render: date },
-  { key: 'actorUsername', title: '操作人', width: 160, render: (_, row) => <Space orientation="vertical" size={0}><Typography.Text>{row.actorUsername ?? '—'}</Typography.Text><Typography.Text type="secondary">{row.actorRole ? roleLabels[row.actorRole] : '—'}</Typography.Text></Space> },
+  { key: 'actorUsername', title: '操作人', width: 160, render: (_, row) => <Space orientation="vertical" size={0}><Typography.Text>{row.actorUsername ?? (row.action === 'device.enroll' ? '设备' : '—')}</Typography.Text><Typography.Text type="secondary">{row.actorRole ? roleLabels[row.actorRole] : '—'}</Typography.Text></Space> },
   { key: 'action', title: '动作', width: 140, hideable: false, render: (_, row) => auditActionLabels[row.action] },
   { key: 'resource', title: '资源', width: 180, render: (_, row) => <Space orientation="vertical" size={0}><Typography.Text>{resourceLabels[row.resourceType]}</Typography.Text><Typography.Text type="secondary" ellipsis={{ tooltip: row.resourceId }} style={{ maxWidth: 156 }}>{row.resourceId ?? '—'}</Typography.Text></Space> },
   { key: 'outcome', title: '结果', width: 88, hideable: false, render: (_, row) => <Outcome value={row.outcome} /> },
@@ -58,7 +58,7 @@ export function AuditPage({ session }: { session: Session }) {
   if (list.error instanceof ApiError && list.error.code === 'forbidden') return <RequestPageError error={list.error} onBack={() => navigate('/')} />
   return <div className="page">
     <PageHeader title="操作日志" description="追溯已接入审计的业务操作与执行结果（本地时区）" />
-    <PageInfoAlert title="审计范围" description="设备登记、编辑与启停，账户管理、记录增删改、个人资料与密码修改；不包含登录尝试、匿名请求或完整运行日志。摘要仅记录允许的目标状态，不是完整前后差异。" />
+    <PageInfoAlert title="审计范围" description="设备登记、编辑、启停、签码、注册和撤销，账户管理、记录增删改、个人资料与密码修改；不包含登录尝试、匿名请求或完整运行日志。摘要仅记录允许的目标状态，不是完整前后差异。" />
     {!parsed ? <RequestPageError error={new ApiError(400, 'invalid_input')} title="筛选条件无效" onRetry={() => setParams({}, { replace: true })} /> :
     <DataPanel<AuditEvent, AuditFilters, never> id="operation-audit" label="操作日志列表" rowKey={row => row.id}
       query={query} initialFilters={initialAuditFilters} filters={filters}
@@ -69,12 +69,12 @@ export function AuditPage({ session }: { session: Session }) {
       }}
       columns={columns} data={{ rows: list.data?.rows ?? [], total: list.data?.total ?? 0, loading: list.isFetching, error: list.isError && shouldPresentError(list.error) ? new Error(errorMessage(list.error)) : undefined }}
       errorTitle={requestFailureTitle(list.error)} onRefresh={() => void list.refetch()} pageSizeOptions={[10, 20, 50, 100]}
-      renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{auditActionLabels[row.action]}</Typography.Text><Outcome value={row.outcome} /></Space><Typography.Text>{row.actorUsername ?? '—'} · {resourceLabels[row.resourceType]}</Typography.Text><Typography.Text type="secondary">{date(row.occurredAt)}</Typography.Text></Space>}
+      renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{auditActionLabels[row.action]}</Typography.Text><Outcome value={row.outcome} /></Space><Typography.Text>{row.actorUsername ?? (row.action === 'device.enroll' ? '设备' : '—')} · {resourceLabels[row.resourceType]}</Typography.Text><Typography.Text type="secondary">{date(row.occurredAt)}</Typography.Text></Space>}
       rowActions={row => [{ key: 'detail', label: '详情', onClick: () => setDetail(row) }]} />}
     <Modal title="操作详情" open={detail !== null} onCancel={() => setDetail(null)} footer={<Button onClick={() => setDetail(null)}>关闭</Button>}>
       {detail && <Descriptions column={1} size="small" items={[
         { key: 'time', label: '操作时间', children: date(detail.occurredAt) },
-        { key: 'actor', label: '操作人', children: detail.actorUsername ?? '—' },
+        { key: 'actor', label: '操作人', children: detail.actorUsername ?? (detail.action === 'device.enroll' ? '设备' : '—') },
         { key: 'role', label: '当时角色', children: detail.actorRole ? roleLabels[detail.actorRole] : '—' },
         { key: 'action', label: '动作', children: auditActionLabels[detail.action] },
         { key: 'result', label: '结果', children: <Outcome value={detail.outcome} /> },

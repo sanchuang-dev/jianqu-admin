@@ -1,16 +1,24 @@
 import { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, or, sql, getTableColumns } from 'drizzle-orm'
 import { z } from 'zod'
-import { deviceSchema, deviceCreateSchema, deviceEditSchema, deviceStatusInputSchema, deviceListQuerySchema, deviceListSchema } from '@starter/contracts'
+import { deviceSchema, deviceCreateSchema, deviceEditSchema, deviceStatusInputSchema, deviceListQuerySchema, deviceListSchema, devicePairingSchema } from '@starter/contracts'
 import { actorGuard, readSession, validWrite } from '../auth/session.js'
 import { devices } from '../db/schema.js'
 import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { auditFailures, auditSuccess } from '../audit/service.js'
+import { issuePairing, revokePairing } from './identity-service.js'
 
-const publicDevice = ({ id, ...row }: typeof devices.$inferSelect) => deviceSchema.parse({ deviceId: id, ...row })
+const projection = {
+  ...getTableColumns(devices),
+  pairedAt: sql<number|null>`(select issued_at from device_credentials where device_id=devices.id and revoked_at is null)`,
+  lastPairedAt: sql<number|null>`(select max(issued_at) from device_credentials where device_id=devices.id)`,
+  lastRevokedAt: sql<number|null>`(select max(t) from (select revoked_at as t from device_credentials where device_id=devices.id union all select invalidated_at as t from device_pairing_codes where device_id=devices.id and invalidation_reason in ('revoked','disabled','restore')))`,
+  pairingCodeExpiresAt: sql<number|null>`(select expires_at from device_pairing_codes where device_id=devices.id and consumed_at is null and invalidated_at is null and expires_at>cast(unixepoch('subsec')*1000 as integer))`,
+}
+type ProjectedDevice = typeof devices.$inferSelect & {pairedAt:number|null;lastPairedAt:number|null;lastRevokedAt:number|null;pairingCodeExpiresAt:number|null}
 const uuid = z.uuid()
 function duplicateCode(error: unknown) {
   for (let e = error, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
@@ -21,9 +29,15 @@ function duplicateCode(error: unknown) {
 
 export function deviceRoutes(db: Database, config: Config) {
   const routes = new Hono<Env>()
+  const pairingAvailable = Boolean(config.deviceBinding && config.devicePairingKey)
+  const publicDevice = ({id,...row}:ProjectedDevice)=>deviceSchema.parse({deviceId:id,...row,paired:row.pairedAt!==null,pairingAvailable})
+  const readDevice = async(id:string)=> (await db.select(projection).from(devices).where(eq(devices.id,id)).limit(1))[0]
+  const requireDevice = async(id:string)=>{const row=await readDevice(id);if(!row)throw new Error('Device missing after successful mutation');return publicDevice(row)}
   routes.post('/', auditFailures(db, 'device.create', 'device', 'none'))
   routes.put('/:id', auditFailures(db, 'device.edit', 'device', 'param'))
   routes.put('/:id/status', auditFailures(db, 'device.status', 'device', 'param'))
+  routes.post('/:id/pairing-code', auditFailures(db,'device.pairing_code','device','param'))
+  routes.post('/:id/revoke', auditFailures(db,'device.revoke','device','param'))
   routes.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     const actor = await readSession(c, db)
@@ -39,14 +53,14 @@ export function deviceRoutes(db: Database, config: Config) {
     const where = and(search ? or(sql`${devices.assetCode} like ${pattern} escape '\\'`, sql`${devices.displayName} like ${pattern} escape '\\'`) : undefined, status ? eq(devices.status, status) : undefined)
     const [[total], rows] = await db.batch([
       db.select({ total: count() }).from(devices).where(where),
-      db.select().from(devices).where(where).orderBy(desc(devices.createdAt), desc(devices.id)).limit(pageSize).offset((page - 1) * pageSize),
+      db.select(projection).from(devices).where(where).orderBy(desc(devices.createdAt), desc(devices.id)).limit(pageSize).offset((page - 1) * pageSize),
     ])
     return c.json(deviceListSchema.parse({ total: total?.total ?? 0, rows: rows.map(publicDevice) }))
   })
   routes.get('/:id', async c => {
     const id = uuid.safeParse(c.req.param('id'))
     if (!id.success) return fail(c, 'invalid_input')
-    const row = await db.query.devices.findFirst({ where: eq(devices.id, id.data) })
+    const row = await readDevice(id.data)
     return row ? c.json(publicDevice(row)) : fail(c, 'not_found')
   })
   routes.post('/', async c => {
@@ -61,7 +75,7 @@ export function deviceRoutes(db: Database, config: Config) {
         db.run(sql`insert into devices (id,asset_code,display_name,status,revision,created_at,updated_at) select ${id},${row.assetCode},${row.displayName},${row.status},1,${now},${now} where ${actorGuard(actor)}`),
         auditSuccess(db, c, actor, { action: 'device.create', resourceType: 'device', resourceId: id }, { enabled: true }),
       ])
-      return result.rowsAffected ? c.json(publicDevice(row), 201) : fail(c, 'forbidden')
+      return result.rowsAffected ? c.json(await requireDevice(id), 201) : fail(c, 'forbidden')
     } catch (error) { if (duplicateCode(error)) return fail(c, 'conflict'); throw error }
   })
   routes.put('/:id', async c => {
@@ -72,11 +86,12 @@ export function deviceRoutes(db: Database, config: Config) {
     const actor = await readSession(c, db)
     if (!actor) return fail(c, 'unauthenticated')
     const [[row]] = await db.batch([
-      db.update(devices).set({ ...parsed.data, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor))).returning(),
+      db.update(devices).set({ ...parsed.data, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor), sql`${devices.revision}<9007199254740991`)).returning(),
       auditSuccess(db, c, actor, { action: 'device.edit', resourceType: 'device', resourceId: id.data }),
     ])
     if (!row && !await readSession(c, db)) return fail(c, 'unauthenticated')
-    return row ? c.json(publicDevice(row)) : fail(c, 'not_found')
+    if (!row && await readDevice(id.data)) return fail(c,'conflict')
+    return row ? c.json(await requireDevice(id.data)) : fail(c, 'not_found')
   })
   routes.put('/:id/status', async c => {
     const actor = await readSession(c, db)
@@ -86,13 +101,34 @@ export function deviceRoutes(db: Database, config: Config) {
     if (!id.success) return fail(c, 'invalid_input')
     const parsed = deviceStatusInputSchema.safeParse(await jsonInput(c))
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
-    // DEVICE-01C must extend this transaction to revoke credentials and unused pairing codes.
+    // The database disable trigger revokes credentials and pending codes in this same audited transaction.
     const [[row]] = await db.batch([
-      db.update(devices).set({ status: parsed.data.status, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor))).returning(),
+      db.update(devices).set({ status: parsed.data.status, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor), sql`${devices.revision}<9007199254740991`)).returning(),
       auditSuccess(db, c, actor, { action: 'device.status', resourceType: 'device', resourceId: id.data }, { enabled: parsed.data.status === 'enabled' }),
     ])
     if (!row && !await readSession(c, db)) return fail(c, 'unauthenticated')
-    return row ? c.json(publicDevice(row)) : fail(c, 'not_found')
+    if (!row && await readDevice(id.data)) return fail(c,'conflict')
+    return row ? c.json(await requireDevice(id.data)) : fail(c, 'not_found')
+  })
+  routes.post('/:id/pairing-code',async c=>{
+    const actor=await readSession(c,db)
+    if(!actor)return fail(c,'unauthenticated')
+    if(actor.user.role!=='admin')return fail(c,'forbidden')
+    if(!pairingAvailable||!config.devicePairingKey)return fail(c,'not_found')
+    const id=uuid.safeParse(c.req.param('id'))
+    if(!id.success)return fail(c,'invalid_input')
+    const result=await issuePairing(db,config.devicePairingKey,actor,id.data,c.get('requestId'))
+    return result.ok?c.json(devicePairingSchema.parse(result.value),201):fail(c,result.code)
+  })
+  routes.post('/:id/revoke',async c=>{
+    const actor=await readSession(c,db)
+    if(!actor)return fail(c,'unauthenticated')
+    if(actor.user.role!=='admin')return fail(c,'forbidden')
+    if(!config.deviceBinding)return fail(c,'not_found')
+    const id=uuid.safeParse(c.req.param('id'))
+    if(!id.success)return fail(c,'invalid_input')
+    const result=await revokePairing(db,actor,id.data,c.get('requestId'))
+    return result.ok?c.body(null,204):fail(c,result.code)
   })
   return routes
 }

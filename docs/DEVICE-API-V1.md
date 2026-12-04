@@ -1,7 +1,7 @@
 # 闺蜜机设备准入跨端契约 v1
 
-日期：2026-12-04｜修订 R2｜状态：**双方评审候选，待 Launcher 复审**。
-唯一共享评审位置：[PR #1](https://github.com/sanchuang-dev/jianqu-admin/pull/1)。后台拥有服务端 wire contract，Launcher 拥有 Android 集成。双方接受后合入 dev；后续变更先更新本契约与对应 Zod schema，不另写平行规范。本文件描述目标行为，不宣称 DEVICE-01C 或 ENV-03 已实现。
+日期：2026-12-04｜修订 R2｜状态：**双方确认冻结**（[Launcher R2 接受](https://github.com/sanchuang-dev/jianqu-admin/pull/1#issuecomment-7401612453)，固定 wire 基线 e2296ef）。
+唯一共享评审位置：[PR #1](https://github.com/sanchuang-dev/jianqu-admin/pull/1)。后台拥有服务端 wire contract，Launcher 拥有 Android 集成。已合入 dev；后续变更先更新本契约与对应 Zod schema，不另写平行规范。本文件定义共同实施行为；实际完成和验收以 DEVICE-01C PR #7 及 ENV-03 的证据为准。
 
 ## 1. 范围、依赖与职责
 
@@ -81,7 +81,7 @@ Authorization: Bearer <deviceToken>。不得在 query/body 传凭证。200：
 
 ### 错误 envelope
 
-沿用现有通信契约。新增 code/status/安全文案在 packages/contracts/src/errors.ts 统一注册，复用 invalid_input、rate_limited、internal_error、database_unavailable 等。以下为 01C 待实现定义：
+沿用现有通信契约。新增 code/status/安全文案在 packages/contracts/src/errors.ts 统一注册，复用 invalid_input、rate_limited、internal_error、database_unavailable 等。以下为 01C 错误定义：
 
 | code | HTTP | message |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ X-Request-Id 与 envelope requestId 一致；字段错误仅针对已知字段�
 | POST /api/devices/:id/pairing-code | 01C：启用且无有效凭证；201 {pairingCode,expiresAt}；仅此次显示，no-store |
 | POST /api/devices/:id/revoke | 01C：撤销有效凭证和未使用配对码，204，重复安全 |
 
-01B 只消费当前 packages/contracts/src/devices.ts，不伪造 paired/accessState/leaseExpiresAt 等未实现字段。01C 扩展共享 schema，列表/详情及基础写响应一致返回真实 paired（当前是否有有效凭证）、pairedAt（当前有效凭证签发时间，无则 null）、lastPairedAt、lastRevokedAt（最近实际配对/撤销或重置时间，未发生 null）；详情可通过审计追溯 requestId、配对码有效期（无可用码为 null）。字段须由真实数据库导出，不能用状态推断。真实租约接入时再按 RENT-01 扩展 accessState/leaseExpiresAt；01C 准入在无租约情况下返回真实 NOT_RENTED，但不在 01B UI 提前假装存在租赁模块。
+01B 不伪造配对或租赁字段；01C 后 Admin DTO 额外返回 pairingAvailable（本部署是否配置配对服务），只用于后台操作可达性，不是设备 wire 字段。01C 扩展共享 schema，列表/详情及基础写响应一致返回真实 paired（当前是否有有效凭证）、pairedAt（当前有效凭证签发时间，无则 null）、lastPairedAt、lastRevokedAt（最近实际配对/撤销或重置时间，未发生 null）；详情可通过审计追溯 requestId、配对码有效期（无可用码为 null）。字段须由真实数据库导出，不能用状态推断。真实租约接入时再按 RENT-01 扩展 accessState/leaseExpiresAt；01C 准入在无租约情况下返回真实 NOT_RENTED，但不在 01B UI 提前假装存在租赁模块。
 
 配对码签发、撤销、启停需确认 UI、实际成功后反馈。编号冲突/已配对签码用 conflict，资源不存在 not_found，权限 forbidden。配对码与凭证绝不出现在列表/详情/审计。成功审计与业务事务原子，拒绝/失败遵循 AUDIT.md；现有 auditSuccess 仅适用单行 DML，01C 多行事务不能照搬 changes() 模式，须显式维护原子性并增加安全事件主体，不伪造 staff actor。复用 DataPanel/PageHeader/反馈体系。
 
@@ -155,6 +155,6 @@ X-Request-Id 与 envelope requestId 一致；字段错误仅针对已知字段�
 
 ## 8. 双线程协作与裁决
 
-后台负责本文件及 DEVICE-01；Launcher 按同一 commit 复审并在 PR 回复明确接受或剩余具体分歧。R2 接受 R1 B1–B6 的方向，补充环境库绑定、同域换库、恢复备份、确定未消费范围与保守时效细节；仍是候选，不以后台单方修订代替双方一致。评审一致、合入 dev 后，各自建立任务合同、feat -> dev、以同一 SHA 开发；ENV-03 由双方真实联调验收。未冻结前可以推进 01B/ENV-02，不能将候选接口当稳定线上 API。
+后台负责本文件及 DEVICE-01；Launcher 按同一 commit 复审并在 PR 回复明确接受或剩余具体分歧。R2 接受 R1 B1–B6 的方向，补充环境库绑定、同域换库、恢复备份、确定未消费范围与保守时效细节；双方已确认 R2，后续实质变更仍须共同复审。评审一致、合入 dev 后，各自建立任务合同、feat -> dev、以同一 SHA 开发；ENV-03 由双方真实联调验收。冻结仅代表实施基线，不代表线上接口已部署或真实联调通过。
 
 剩余实际授权：TEST HTTPS 域名/部署及访问范围、现场运营电话及真实 SOS 服务、设备回收/换人及后续商业租赁/退款政策、真实资金操作与生产发布。契约设计可复审冻结；具体部署未获授权、未验证，仍阻塞 ENV-03 真实联调而非 01B 或 01C 的隔离开发。

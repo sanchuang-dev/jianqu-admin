@@ -23,6 +23,7 @@ const columns: PanelColumn<Device, never>[] = [
   { key: 'assetCode', title: '运营编号', dataIndex: 'assetCode', width: 160, hideable: false, ellipsis: true },
   { key: 'displayName', title: '设备名称', dataIndex: 'displayName', width: 220, ellipsis: true },
   { key: 'status', title: '设备状态', dataIndex: 'status', width: 100, render: (value: DeviceStatus) => <Status value={value} /> },
+  { key: 'paired', title: '配对状态', dataIndex: 'paired', width: 110, render: (value:boolean) => <Tag>{value?'已配对':'未配对'}</Tag> },
   { key: 'createdAt', title: '登记时间', dataIndex: 'createdAt', width: 180, render: date },
   { key: 'updatedAt', title: '更新时间', dataIndex: 'updatedAt', width: 180, render: date },
 ]
@@ -41,6 +42,7 @@ export function DevicesPage({ session }: { session: Session }) {
   const submission = useSubmitGuard()
   const confirmOpen = useRef(false)
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [issuedCode,setIssuedCode]=useState<{pairingCode:string;expiresAt:number}|null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [form] = Form.useForm<DeviceCreate>()
   const key = ['account', session.user.id, 'devices'] as const
@@ -88,13 +90,30 @@ export function DevicesPage({ session }: { session: Session }) {
     setEditor(row)
     form.setFieldsValue(row === 'new' ? { assetCode: '', displayName: '' } : { assetCode: row.assetCode, displayName: row.displayName })
   }
+  function pairingAction(row:Device, revoke:boolean){
+    if(!admin||confirmOpen.current)return
+    confirmOpen.current=true
+    modal.confirm({
+      title:revoke?'撤销设备配对？':'签发配对码？',
+      content:revoke?'当前凭证及未使用配对码将失效，设备需要重新配对。':'配对码仅显示一次，10 分钟有效；签发新码会使旧码失效。',
+      okText:revoke?'撤销':'签发',cancelText:'取消',okButtonProps:{danger:revoke},
+      onOk:async()=>{
+        try{
+          if(revoke){await api.revokeDevicePairing(row.deviceId,session.csrfToken);feedback.success('配对已撤销')}
+          else {const result=await api.issueDevicePairing(row.deviceId,session.csrfToken);setIssuedCode(result)}
+          await client.invalidateQueries({queryKey:key})
+        }catch(error){feedback.failure(error);throw error}
+      },
+      afterClose:()=>{confirmOpen.current=false},
+    })
+  }
   function changeStatus(row: Device) {
     if (!admin || confirmOpen.current || status.isPending) return
     confirmOpen.current = true
     const next = row.status === 'enabled' ? 'disabled' : 'enabled'
     modal.confirm({
       title: labels[next] + '设备？',
-      content: row.assetCode + ' · ' + row.displayName + '。此操作修改设备运营状态，不授予租赁资格。',
+      content: row.assetCode + ' · ' + row.displayName + '。停用将撤销设备凭证和未使用的配对码；启用不恢复旧凭证，也不授予租赁资格。',
       okText: labels[next], cancelText: '取消', okButtonProps: { danger: next === 'disabled' },
       onOk: () => status.mutateAsync({ row, next }),
       afterClose: () => { confirmOpen.current = false },
@@ -143,6 +162,8 @@ export function DevicesPage({ session }: { session: Session }) {
       </Form>
     </Modal>
     <Modal title="设备详情" open={detailId !== null} onCancel={() => setDetailId(null)} footer={<Space>
+      {admin && detail.data?.pairingAvailable && detail.data.status==='enabled' && !detail.data.paired && <Button onClick={()=>pairingAction(detail.data!,false)}>签发配对码</Button>}
+      {admin && detail.data?.pairingAvailable && (detail.data.paired || detail.data.pairingCodeExpiresAt!==null) && <Button danger onClick={()=>pairingAction(detail.data!,true)}>撤销配对</Button>}
       {admin && detail.data && <Button onClick={() => { setDetailId(null); navigate('/system/audit?resourceId=' + encodeURIComponent(detail.data.deviceId)) }}>查看操作日志</Button>}
       <Button onClick={() => setDetailId(null)}>关闭</Button>
     </Space>}>
@@ -154,7 +175,16 @@ export function DevicesPage({ session }: { session: Session }) {
         { key: 'created', label: '登记时间', children: date(detail.data.createdAt) },
         { key: 'updated', label: '更新时间', children: date(detail.data.updatedAt) },
         { key: 'revision', label: '版本号', children: detail.data.revision },
+        { key:'paired',label:'配对状态',children:detail.data.paired?'已配对':'未配对' },
+        { key:'pairedAt',label:'当前配对时间',children:detail.data.pairedAt===null?'—':date(detail.data.pairedAt) },
+        { key:'lastPaired',label:'最近配对',children:detail.data.lastPairedAt===null?'—':date(detail.data.lastPairedAt) },
+        { key:'lastRevoked',label:'最近撤销',children:detail.data.lastRevokedAt===null?'—':date(detail.data.lastRevokedAt) },
+        { key:'expires',label:'配对码有效期',children:detail.data.pairingCodeExpiresAt===null?'无有效配对码':date(detail.data.pairingCodeExpiresAt) },
+        ...(!detail.data.pairingAvailable?[{key:'pairingUnavailable',label:'配对服务',children:'当前环境未开放配对'}]:[]),
       ]} />}
+    </Modal>
+    <Modal title="一次性配对码" open={issuedCode!==null} onCancel={()=>setIssuedCode(null)} footer={<Button type="primary" onClick={()=>setIssuedCode(null)}>关闭</Button>} destroyOnHidden>
+      {issuedCode&&<Space orientation="vertical"><Typography.Title level={3} copyable>{issuedCode.pairingCode}</Typography.Title><Typography.Text>有效至：{date(issuedCode.expiresAt)}</Typography.Text><Typography.Text type="secondary">仅此次显示，请交给现场设备使用。关闭后无法再次查看。</Typography.Text></Space>}
     </Modal>
   </div>
 }

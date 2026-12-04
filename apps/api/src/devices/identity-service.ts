@@ -1,0 +1,95 @@
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { and, eq, isNull, lt, sql } from 'drizzle-orm'
+import { auditEventSchema, type ServerErrorCode, type AuditAction, type Identity } from '@starter/contracts'
+import { devices, devicePairingCodes, deviceCredentials, deviceEnrollLimits, auditEvents } from '../db/schema.js'
+import type { Database } from '../db/client.js'
+import type { Config } from '../config.js'
+import { actorGuard, type VerifiedSession } from '../auth/session.js'
+
+type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
+type Result<T> = { ok: true; value: T } | { ok: false; code: ServerErrorCode }
+const deny = (code: ServerErrorCode) => ({ ok: false, code } as const)
+const ok = <T>(value: T) => ({ ok: true, value } as const)
+const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+const codeHash = (key: string, code: string) => createHmac('sha256', Buffer.from(key, 'hex')).update(code).digest('hex')
+const generateCode = () => Array.from(randomBytes(12), b => alphabet[b & 31]).join('')
+const pending = (id: string) => and(eq(devicePairingCodes.deviceId, id), isNull(devicePairingCodes.consumedAt), isNull(devicePairingCodes.invalidatedAt))
+const active = (id: string) => and(eq(deviceCredentials.deviceId, id), isNull(deviceCredentials.revokedAt))
+
+async function audit(tx: Tx, action: AuditAction, deviceId: string, requestId: string, now: number, actor: Identity | null) {
+  const event = auditEventSchema.parse({ id: randomUUID(), occurredAt: now, actorId: actor?.id ?? deviceId, actorUsername: actor?.username ?? null, actorRole: actor?.role ?? null, action, resourceType: 'device', resourceId: deviceId, outcome: 'success', errorCode: null, requestId, details: {} })
+  await tx.insert(auditEvents).values({ ...event, details: '{}' })
+}
+async function authorize(tx: Tx, actor: VerifiedSession) {
+  return actor.user.role === 'admin' && (await tx.get<{ allowed: number }>(sql`select case when ${actorGuard(actor)} then 1 else 0 end as allowed`))?.allowed === 1
+}
+async function bump(tx: Tx, id: string, now: number) {
+  const changed = await tx.update(devices).set({revision: sql`${devices.revision}+1`,updatedAt:sql`max(${devices.updatedAt},${now})`}).where(and(eq(devices.id,id),lt(devices.revision,Number.MAX_SAFE_INTEGER))).returning({id:devices.id})
+  if(changed.length!==1) throw new Error('Device revision exhausted or missing')
+}
+export async function issuePairing(db: Database, key: string, actor: VerifiedSession, id: string, requestId: string): Promise<Result<{pairingCode:string;expiresAt:number}>> {
+  return db.transaction(async tx => {
+    if(!await authorize(tx,actor)) return deny('forbidden')
+    const device=await tx.query.devices.findFirst({where:eq(devices.id,id)})
+    if(!device) return deny('not_found')
+    if(device.status!=='enabled'||await tx.query.deviceCredentials.findFirst({where:active(id)})) return deny('conflict')
+    const now=Date.now(),expiresAt=now+600000
+    let code=generateCode(),digest=codeHash(key,code)
+    for(let i=0;await tx.query.devicePairingCodes.findFirst({where:eq(devicePairingCodes.codeHash,digest)});i++){
+      if(i>=8) throw new Error('Pairing entropy collision')
+      code=generateCode();digest=codeHash(key,code)
+    }
+    await tx.update(devicePairingCodes).set({invalidatedAt:sql`max(${devicePairingCodes.issuedAt},${now})`,invalidationReason:'replaced'}).where(pending(id))
+    await tx.insert(devicePairingCodes).values({id:randomUUID(),deviceId:id,codeHash:digest,issuedAt:now,expiresAt})
+    await bump(tx,id,now)
+    await audit(tx,'device.pairing_code',id,requestId,now,actor.user)
+    return ok({pairingCode:code.match(/.{4}/g)!.join('-'),expiresAt})
+  }, { behavior:'immediate' })
+}
+export async function revokePairing(db:Database,actor:VerifiedSession,id:string,requestId:string):Promise<Result<null>> {
+  return db.transaction(async tx=>{
+    if(!await authorize(tx,actor)) return deny('forbidden')
+    if(!await tx.query.devices.findFirst({where:eq(devices.id,id)})) return deny('not_found')
+    const now=Date.now()
+    const codes=await tx.update(devicePairingCodes).set({invalidatedAt:sql`max(${devicePairingCodes.issuedAt},${now})`,invalidationReason:'revoked'}).where(pending(id)).returning({id:devicePairingCodes.id})
+    const tokens=await tx.update(deviceCredentials).set({revokedAt:sql`max(${deviceCredentials.issuedAt},${now})`,revocationReason:'revoked'}).where(active(id)).returning({id:deviceCredentials.deviceId})
+    if(codes.length||tokens.length){await bump(tx,id,now);await audit(tx,'device.revoke',id,requestId,now,actor.user)}
+    return ok(null)
+  },{behavior:'immediate'})
+}
+export async function enrollLimit(db:Database,source:string) {
+  return db.transaction(async tx=>{
+    const now=Date.now(),window=Math.floor(now/60000)
+    await tx.delete(deviceEnrollLimits).where(lt(deviceEnrollLimits.window,window-1))
+    async function attempt(key:string){
+      const [row]=await tx.insert(deviceEnrollLimits).values({key,window,attempts:1}).onConflictDoUpdate({target:deviceEnrollLimits.key,set:{window,attempts:sql`case when ${deviceEnrollLimits.window}=${window} then min(${deviceEnrollLimits.attempts}+1,121) else 1 end`}}).returning({attempts:deviceEnrollLimits.attempts})
+      return row?.attempts??121
+    }
+    const allowed=await attempt('global')<=120&&await attempt('source:'+hash(source))<=10
+    return allowed?null:Math.max(1,Math.ceil(((window+1)*60000-now)/1000))
+  },{behavior:'immediate'})
+}
+export async function enroll(db:Database, config:NonNullable<Config['deviceBinding']>,key:string,code:string,installationId:string,requestId:string) {
+  return db.transaction(async tx=>{
+    const now=Date.now()
+    const row=await tx.query.devicePairingCodes.findFirst({where:eq(devicePairingCodes.codeHash,codeHash(key,code))})
+    if(!row||row.consumedAt!==null||row.invalidatedAt!==null||now<row.issuedAt||now>=row.expiresAt)return deny('pairing_code_invalid')
+    const device=await tx.query.devices.findFirst({where:eq(devices.id,row.deviceId)})
+    if(!device||device.status!=='enabled'||await tx.query.deviceCredentials.findFirst({where:active(device.id)}))return deny('pairing_code_invalid')
+    const token=randomBytes(32).toString('base64url')
+    const changed=await tx.update(devicePairingCodes).set({consumedAt:now}).where(and(eq(devicePairingCodes.id,row.id),pending(device.id))).returning({id:devicePairingCodes.id})
+    if(changed.length!==1)return deny('pairing_code_invalid')
+    await tx.insert(deviceCredentials).values({tokenHash:hash(token),deviceId:device.id,pairingCodeId:row.id,installationId,issuedAt:now})
+    await bump(tx,device.id,now)
+    await audit(tx,'device.enroll',device.id,requestId,now,null)
+    return ok({deviceId:device.id,deviceToken:token,environment:config.environment,serverTime:now})
+  },{behavior:'immediate'})
+}
+export async function admission(db:Database,config:NonNullable<Config['deviceBinding']>,token:string) {
+  const [row]=await db.select({deviceId:devices.id,status:devices.status,revision:devices.revision,revokedAt:deviceCredentials.revokedAt,serverTime:sql<number>`cast(unixepoch('subsec')*1000 as integer)`}).from(deviceCredentials).innerJoin(devices,eq(devices.id,deviceCredentials.deviceId)).where(eq(deviceCredentials.tokenHash,hash(token))).limit(1)
+  if(!row)return deny('device_credential_invalid')
+  if(row.status==='disabled')return deny('device_disabled')
+  if(row.revokedAt!==null)return deny('device_credential_revoked')
+  return ok({deviceId:row.deviceId,environment:config.environment,accessState:'NOT_RENTED' as const,leaseExpiresAt:null,revision:row.revision,serverTime:row.serverTime})
+}

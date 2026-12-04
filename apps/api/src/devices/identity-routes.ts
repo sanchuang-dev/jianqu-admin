@@ -1,0 +1,44 @@
+import { Hono, type MiddlewareHandler } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { deviceEnvironmentSchema, deviceEnrollInputSchema, deviceEnrollSchema, deviceAdmissionSchema, deviceTokenSchema } from '@starter/contracts'
+import type { Database } from '../db/client.js'
+import type { Config } from '../config.js'
+import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import { admission, enroll, enrollLimit } from './identity-service.js'
+
+export function deviceEnvironmentGuard(config:Config): MiddlewareHandler<Env> {
+  return async(c,next)=>{
+    c.header('Cache-Control','no-store')
+    if(!config.deviceBinding||!config.devicePairingKey)return fail(c,'not_found')
+    const expected=deviceEnvironmentSchema.safeParse(c.req.header('X-Jianqu-Environment'))
+    if(!expected.success)return fail(c,'invalid_input')
+    if(expected.data!==config.deviceBinding.environment)return fail(c,'environment_mismatch')
+    await next()
+  }
+}
+
+export function deviceIdentityRoutes(db:Database,config:Config){
+  const routes=new Hono<Env>()
+  const binding=config.deviceBinding, key=config.devicePairingKey
+  routes.post('/enroll',async c=>{
+    if(!binding||!key)return fail(c,'not_found')
+    // Never trust arbitrary forwarded headers. Behind ingress, the direct peer
+    // is a shared conservative bucket until a trusted proxy contract is deployed.
+    let source='unknown'
+    try{source=getConnInfo(c).remote.address??source}catch{/* In-process integration tests share one conservative bucket. */}
+    const retry=await enrollLimit(db,source)
+    if(retry!==null){c.header('Retry-After',String(retry));return fail(c,'rate_limited')}
+    const input=deviceEnrollInputSchema.safeParse(await jsonInput(c))
+    if(!input.success)return invalidInput(c,input.error.issues)
+    const result=await enroll(db,binding,key,input.data.pairingCode,input.data.installationId,c.get('requestId'))
+    return result.ok?c.json(deviceEnrollSchema.parse(result.value),201):fail(c,result.code)
+  })
+  routes.get('/admission',async c=>{
+    if(!binding||!key)return fail(c,'not_found')
+    const token=deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization')??'')?.[1])
+    if(!token.success)return fail(c,'device_credential_invalid')
+    const result=await admission(db,binding,token.data)
+    return result.ok?c.json(deviceAdmissionSchema.parse(result.value)):fail(c,result.code)
+  })
+  return routes
+}

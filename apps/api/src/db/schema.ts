@@ -1,4 +1,5 @@
-import { sqliteTable, text, integer, index } from 'drizzle-orm/sqlite-core'
+import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -38,6 +39,42 @@ export const devices = sqliteTable('devices', {
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 }, table => [index('devices_status_created').on(table.status, table.createdAt, table.id)])
+
+export const deviceDatabaseBinding = sqliteTable('device_database_binding', {
+  singleton: integer('singleton').primaryKey(),
+  environment: text('environment', { enum: ['TEST','PROD'] }).notNull(),
+  deploymentId: text('deployment_id').notNull(),
+})
+export const devicePairingCodes = sqliteTable('device_pairing_codes', {
+  id: text('id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  codeHash: text('code_hash').notNull().unique(),
+  issuedAt: integer('issued_at').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  consumedAt: integer('consumed_at'),
+  invalidatedAt: integer('invalidated_at'),
+  invalidationReason: text('invalidation_reason', { enum: ['replaced','revoked','disabled','restore'] }),
+}, table => [
+  uniqueIndex('device_pairing_pending').on(table.deviceId).where(sql`${table.consumedAt} is null and ${table.invalidatedAt} is null`),
+  index('device_pairing_history').on(table.deviceId, table.issuedAt),
+])
+export const deviceCredentials = sqliteTable('device_credentials', {
+  tokenHash: text('token_hash').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  pairingCodeId: text('pairing_code_id').notNull().unique().references(() => devicePairingCodes.id),
+  installationId: text('installation_id').notNull(),
+  issuedAt: integer('issued_at').notNull(),
+  revokedAt: integer('revoked_at'),
+  revocationReason: text('revocation_reason', { enum: ['revoked','disabled','restore'] }),
+}, table => [
+  uniqueIndex('device_credentials_active').on(table.deviceId).where(sql`${table.revokedAt} is null`),
+  index('device_credentials_history').on(table.deviceId, table.issuedAt),
+])
+export const deviceEnrollLimits = sqliteTable('device_enroll_limits', {
+  key: text('key').primaryKey(),
+  window: integer('window').notNull(),
+  attempts: integer('attempts').notNull(),
+})
 
 export const auditEvents = sqliteTable('audit_events', {
   id: text('id').primaryKey(),
