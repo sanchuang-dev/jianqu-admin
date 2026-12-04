@@ -1,0 +1,38 @@
+# managed by sanchuang-dev/jianqu-admin BCM
+bcm-admin.proto.3cgroup.cn {
+  encode gzip
+  handle /api/device/* {
+    respond 404
+  }
+  handle_path /api/* {
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle {
+    root * /srv/bcm/current/apps/admin/dist
+    header /build-meta.json Cache-Control "no-store"
+    try_files {path} /index.html
+    file_server
+  }
+}
+
+bcm-api.proto.3cgroup.cn {
+  @enroll {
+    method POST
+    path /api/device/v1/enroll
+  }
+  @admission {
+    method GET
+    path /api/device/v1/admission
+  }
+  handle @enroll {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @admission {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle {
+    respond 404
+  }
+}
