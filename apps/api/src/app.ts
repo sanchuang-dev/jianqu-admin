@@ -34,7 +34,9 @@ export function createApp(database: Client, config: Config = loadConfig({})) {
     const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
       c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') ||
-      c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/'))
+      c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/')) ||
+      // Reading an expired order closes it in an interactive write transaction.
+      (c.req.method === 'GET' && c.req.path.startsWith('/device/v1/rental-orders/'))
     await run(exclusive,next)
   })
   app.onError((_error, c) => {
