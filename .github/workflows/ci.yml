@@ -26,7 +26,7 @@ jobs:
           cache: pnpm
       - name: Validate deployment scripts
         if: runner.os == 'Linux'
-        run: bash -n deploy/activate.sh && bash -n deploy/publish.sh
+        run: bash -n deploy/activate.sh && bash -n deploy/publish.sh && bash -n deploy/ingress/apply.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm smoke
