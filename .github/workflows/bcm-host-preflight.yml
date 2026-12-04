@@ -1,4 +1,4 @@
-name: BCM initial host preparation
+name: BCM TLS and runtime preflight
 on:
   push:
     branches: [feat/bcm-host-preflight]
@@ -6,16 +6,19 @@ on:
 permissions:
   contents: read
 jobs:
-  prepare:
+  inspect:
     if: github.repository == 'sanchuang-dev/jianqu-admin' && github.ref == 'refs/heads/feat/bcm-host-preflight'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
         target: [proto, prod]
     steps:
-      - name: Prepare only BCM private runtime directories
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.1'
+      - name: Verify TLS prerequisites and pinned Node compatibility
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -30,96 +33,60 @@ jobs:
         run: |
           set -euo pipefail
           case "$TARGET" in
-            proto)
-              SSH_HOST="$PROTO_HOST"; SSH_USER="$PROTO_USER"; SSH_PORT="$PROTO_PORT"; SSHPASS="$PROTO_PASSWORD"
-              expected='SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw'
-              ;;
-            prod)
-              SSH_HOST="$PROD_HOST"; SSH_USER="$PROD_USER"; SSH_PORT="$PROD_PORT"; SSHPASS="$PROD_PASSWORD"
-              expected='SHA256:wes08oYjJSHXxJ5hsJu5v5VzM78UaREuitW/MAn1Uvc'
-              ;;
+            proto) host="$PROTO_HOST"; user="$PROTO_USER"; port="$PROTO_PORT"; SSHPASS="$PROTO_PASSWORD"; fingerprint='SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw'; domain=bcm-admin.proto.3cgroup.cn; device=bcm-api.proto.3cgroup.cn; base=/srv/bcm ;;
+            prod) host="$PROD_HOST"; user="$PROD_USER"; port="$PROD_PORT"; SSHPASS="$PROD_PASSWORD"; fingerprint='SHA256:wes08oYjJSHXxJ5hsJu5v5VzM78UaREuitW/MAn1Uvc'; domain=bcm-admin.3cgroup.cn; device=bcm-api.3cgroup.cn; base=/www/bcm ;;
             *) exit 1 ;;
           esac
           export SSHPASS
           unset PROTO_PASSWORD PROD_PASSWORD
-          for v in SSH_HOST SSH_USER SSH_PORT SSHPASS; do
-            [[ -n "${!v}" ]] || { echo "::error::Missing authorized secret $v"; exit 1; }
-          done
-          [[ "$SSH_PORT" =~ ^[0-9]+$ ]]
+          [[ -n "$host" && -n "$user" && "$port" =~ ^[0-9]+$ && -n "$SSHPASS" ]]
           sudo apt-get update -qq
-          sudo apt-get install -y -qq sshpass >/dev/null
+          sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
           known="$(mktemp)"
           trap 'rm -f "$known"' EXIT
-          ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
-          actual="$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')"
-          [[ "$actual" == "$expected" ]] || { echo "::error::SSH host identity mismatch"; exit 1; }
-          sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "bash -s -- $TARGET" <<'REMOTE'
-          set -euo pipefail
-          umask 077
-          [[ "$(id -u)" == 0 ]]
-          case "$1" in
-            proto) base=/srv/bcm; domain=bcm-admin.proto.3cgroup.cn; environment=TEST; host=0.0.0.0 ;;
-            prod) base=/www/bcm; domain=bcm-admin.3cgroup.cn; environment=PROD; host=127.0.0.1 ;;
-            *) exit 1 ;;
-          esac
-          account=bcm-api
-          port=18082
-          marker="$base/.managed-by-jianqu-admin"
-          # Do not adopt any unrelated existing account or directory.
-          if [[ -e "$base" || -L "$base" ]]; then
-            [[ -d "$base" && ! -L "$base" && -f "$marker" && ! -L "$marker" ]]
-            [[ "$(cat "$marker")" == "sanchuang-dev/jianqu-admin:$environment" ]]
-            [[ "$(stat -c %u "$base")" == 0 ]]
-          else
-            if getent passwd "$account" >/dev/null; then echo 'BCM service account already exists; refusing adoption'; exit 1; fi
-            if ss -Hln -t "sport = :$port" | grep -q .; then echo 'Candidate port occupied'; exit 1; fi
-            install -d -m 0755 "$base"
-            printf 'sanchuang-dev/jianqu-admin:%s\n' "$environment" > "$marker"
-          fi
-          if getent passwd "$account" >/dev/null; then
-            [[ "$(getent passwd "$account" | cut -d: -f6)" == "$base" ]]
-            [[ "$(getent passwd "$account" | cut -d: -f7)" == /sbin/nologin ]]
-          else
-            useradd --system --user-group --home-dir "$base" --shell /sbin/nologin --no-create-home "$account"
-          fi
-          for dir in config incoming releases data backups; do
-            [[ ! -L "$base/$dir" ]]
-            if [[ -e "$base/$dir" ]]; then [[ -d "$base/$dir" ]]; fi
+          ssh-keyscan -T 12 -p "$port" -t ed25519 "$host" 2>/dev/null > "$known"
+          [[ "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" == "$fingerprint" ]]
+          opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1)
+          remote() { sshpass -e ssh -T "${opts[@]}" -p "$port" "$user@$host" "$@"; }
+          for d in "$domain" "$device"; do
+            if comm -12 <(getent ahostsv4 "$host" | awk '{print $1}' | sort -u) <(getent ahostsv4 "$d" | awk '{print $1}' | sort -u) | grep -q .; then
+              echo "DNS_MATCH=$d yes"
+            else
+              echo "DNS_MATCH=$d no"
+            fi
           done
-          install -d -m 0700 "$base/config" "$base/incoming"
-          install -d -m 0755 "$base/releases"
-          install -d -m 0700 -o "$account" -g "$account" "$base/data" "$base/backups"
-          envfile="$base/config/api.env"
-          if [[ -e "$envfile" || -L "$envfile" ]]; then
-            [[ -f "$envfile" && ! -L "$envfile" && "$(stat -c %u "$envfile")" == 0 ]]
-            [[ "$(stat -c %a "$envfile")" == 600 ]]
-            grep -Fxq "DEVICE_API_ENV=$environment" "$envfile"
-            grep -Fxq "DATABASE_PATH=$base/data/app.sqlite" "$envfile"
-            grep -Fxq "TRUSTED_ORIGINS=https://$domain" "$envfile"
+          stage="$(remote "mktemp -d '$base/incoming/.runtime-check.XXXXXX'")"
+          [[ "$stage" =~ ^/(srv|www)/bcm/incoming/\.runtime-check\.[a-zA-Z0-9]+$ ]]
+          sshpass -e scp -q "${opts[@]}" -P "$port" "$(command -v node)" "$user@$host:$stage/node"
+          remote "bash -s -- '$stage' '$TARGET' '$domain' '$device'" <<'REMOTE'
+          set -eu
+          stage="$1"; target="$2"; domain="$3"; device="$4"
+          trap 'rm -rf -- "$stage"' EXIT
+          chmod 755 "$stage/node"
+          if "$stage/node" --version 2>/dev/null | grep -Fx 'v26.13.1'; then
+            if "$stage/node" -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(":memory:");d.exec("select 1");d.close()' >/dev/null 2>&1; then echo PINNED_NODE_COMPATIBLE=yes; else echo PINNED_NODE_COMPATIBLE=no; fi
           else
-            tmp="$(mktemp "$base/config/.api-env.XXXXXX")"
-            trap 'rm -f "$tmp"' EXIT
-            {
-              printf 'NODE_ENV=production\nHOST=%s\nPORT=%s\n' "$host" "$port"
-              printf 'DATABASE_PATH=%s/data/app.sqlite\nTRUSTED_ORIGINS=https://%s\n' "$base" "$domain"
-              printf 'DEVICE_API_ENV=%s\nDEVICE_DB_ID=%s\n' "$environment" "$(cat /proc/sys/kernel/random/uuid)"
-              printf 'DEVICE_PAIRING_KEY=%s\n' "$(openssl rand -hex 32)"
-            } > "$tmp"
-            chmod 600 "$tmp"
-            mv -n "$tmp" "$envfile"
+            echo PINNED_NODE_COMPATIBLE=no
           fi
-          printf 'BCM_PREPARED environment=%s base=%s candidate_api_port=%s runtime_user=%s\n' "$environment" "$base" "$port" "$account"
-          printf 'RUNTIME_UID=%s GID=%s\n' "$(id -u "$account")" "$(id -g "$account")"
-          printf 'PORT_FREE='
-          if ss -Hln -t "sport = :$port" | grep -q .; then echo no; else echo yes; fi
-          printf 'GLIBC='; getconf GNU_LIBC_VERSION
-          if [[ "$environment" == TEST ]]; then
-            if grep -Eq '^[[:space:]]*import[[:space:]]+' /etc/caddy/Caddyfile; then echo CADDY_HAS_IMPORT=yes; else echo CADDY_HAS_IMPORT=no; fi
-            if grep -Fq "$domain" /etc/caddy/Caddyfile; then echo CADDY_DOMAIN_PRESENT=yes; else echo CADDY_DOMAIN_PRESENT=no; fi
+          if [[ "$target" == proto ]]; then
+            printf 'CADDY_CONFIG_VALID='
+            if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then echo yes; else echo no; fi
+            systemctl show caddy -p ActiveState -p CanReload -p FragmentPath
+            caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | python3 -c 'import sys,json; d=json.load(sys.stdin); print("CADDY_ROUTE_COUNT="+str(sum(len(s.get("routes",[])) for s in d.get("apps",{}).get("http",{}).get("servers",{}).values())))'
           else
-            if grep -Eq 'include[[:space:]]+/www/server/panel/vhost/nginx/' /www/server/nginx/conf/nginx.conf; then echo BT_SITE_INCLUDE=yes; else echo BT_SITE_INCLUDE=no; fi
-            if [[ -f "/www/server/panel/vhost/nginx/$domain.conf" ]]; then echo BT_SITE_PRESENT=yes; else echo BT_SITE_PRESENT=no; fi
-            if [[ -f "/www/server/panel/vhost/cert/$domain/fullchain.pem" ]]; then echo BT_CERT_PRESENT=yes; else echo BT_CERT_PRESENT=no; fi
+            printf 'NGINX_CONFIG_VALID='
+            if /www/server/nginx/sbin/nginx -t >/dev/null 2>&1; then echo yes; else echo no; fi
+            for c in certbot acme.sh; do command -v "$c" >/dev/null 2>&1 && echo "ACME_TOOL=$c" || true; done
+            for p in /root/.acme.sh/acme.sh /www/server/panel/pyenv/bin/python3 /www/server/panel/class/acme_v2.py /etc/letsencrypt/live; do test ! -e "$p" || echo "ACME_PATH=$p"; done
+            for d in "$domain" "$device"; do
+              found=no
+              for cert in /www/server/panel/vhost/cert/*/fullchain.pem /etc/letsencrypt/live/*/fullchain.pem; do
+                test -f "$cert" || continue
+                if openssl x509 -in "$cert" -checkhost "$d" -noout 2>/dev/null | grep -Fq 'does match certificate' && openssl x509 -in "$cert" -checkend 604800 -noout >/dev/null 2>&1; then
+                  echo "VALID_CERT_MATCH=$d $cert"; found=yes
+                fi
+              done
+              echo "CERT_COVERAGE=$d $found"
+            done
           fi
-          echo 'NO_APPLICATION_STARTED_NO_PAYMENT_NO_PROXY_MODIFIED'
           REMOTE
