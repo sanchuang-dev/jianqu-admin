@@ -1,0 +1,140 @@
+.login-page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  background: var(--admin-surface);
+  color: var(--admin-ink);
+}
+
+.login-brand-panel {
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: 40px clamp(32px, 5vw, 80px) 32px;
+  background: var(--admin-selected);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.login-brand-mark {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.login-brand-content {
+  align-self: center;
+  max-width: 400px;
+  padding-block: 48px;
+}
+
+.login-eyebrow {
+  color: var(--admin-primary);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .08em;
+}
+
+.login-brand-title {
+  white-space: pre-line;
+  margin: 16px 0;
+  font-size: clamp(28px, 2.5vw, 36px);
+  line-height: 1.4;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.login-brand-description {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--admin-muted);
+  overflow-wrap: anywhere;
+}
+
+.login-brand-footer,
+.login-footer {
+  color: var(--admin-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.login-workspace {
+  box-sizing: border-box;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  padding: 32px clamp(24px, 5vw, 80px);
+}
+
+.login-form-wrap {
+  width: min(100%, 360px);
+  align-self: center;
+  padding-block: 32px;
+}
+
+.login-mobile-brand { display: none; }
+
+.login-heading { margin-bottom: 28px; }
+
+.login-heading h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.login-intro {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--admin-muted);
+}
+
+.login-form .ant-form-item { margin-bottom: 20px; }
+
+.login-form .login-submit {
+  margin-top: 4px;
+  font-weight: 500;
+}
+
+.login-error {
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+
+.login-account-note {
+  margin: 20px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--admin-muted);
+}
+
+.login-footer { text-align: center; }
+
+@media (max-width: 840px) {
+  .login-page { display: block; }
+  .login-brand-panel { display: none; }
+  .login-workspace {
+    min-height: 100vh;
+    min-height: 100dvh;
+    grid-template-rows: auto 1fr auto;
+    padding: 28px 24px 24px;
+  }
+  .login-mobile-brand {
+    display: block;
+    width: min(100%, 360px);
+  }
+}

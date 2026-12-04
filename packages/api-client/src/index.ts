@@ -1,0 +1,138 @@
+import {
+  errorLabel, errorSchema, isServerErrorCode, serverErrors,
+  healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
+  type FieldError, type RecordInput, type Session, accountSchema, accountListSchema, type AccountListQuery, type AccountCreate, type AccountEdit, type Profile, type PasswordChange,
+} from '@starter/contracts'
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    public readonly requestId?: string,
+    public readonly fields: readonly FieldError[] = [],
+  ) {
+    super(errorLabel(code))
+    this.name = 'ApiError'
+  }
+}
+
+export function isCanceled(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+export function isSessionExpired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401 && error.code === 'unauthenticated'
+}
+export function errorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return errorLabel('request_failed')
+  return error.requestId ? error.message + '（请求编号：' + error.requestId + '）' : error.message
+}
+
+export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+export type TransportRequest = {
+  url: string
+  method: Method
+  headers: Record<string, string>
+  body?: string
+  signal: AbortSignal
+}
+export type TransportResponse = { status: number; body: unknown; requestId?: string }
+export type Transport = (request: TransportRequest) => Promise<TransportResponse>
+type Parser<T> = { parse(input: unknown): T }
+type Options = { method?: Method; body?: unknown; csrf?: string; signal?: AbortSignal }
+
+function canceled() {
+  const error = new Error('Request canceled')
+  error.name = 'AbortError'
+  return error
+}
+
+function parseBody(body: unknown): unknown {
+  return typeof body === 'string' ? JSON.parse(body) : body
+}
+
+/** Transport owns cancellation of the underlying network task; this deadline
+ * also bounds transports that fail to settle. Neither retries nor UI side effects. */
+async function send(transport: Transport, input: Omit<TransportRequest, 'signal'>, signal: AbortSignal | undefined, timeoutMs: number) {
+  if (signal?.aborted) throw canceled()
+  const controller = new AbortController()
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  let cancel = () => {}
+  try {
+    const interruption = new Promise<never>((_, reject) => {
+      cancel = () => { reject(canceled()); controller.abort() }
+      signal?.addEventListener('abort', cancel, { once: true })
+      timeout = setTimeout(() => {
+        reject(new ApiError(0, 'request_timeout'))
+        controller.abort()
+      }, timeoutMs)
+    })
+    try {
+      return await Promise.race([interruption, transport({ ...input, signal: controller.signal })])
+    } catch (error) {
+      if (error instanceof ApiError || isCanceled(error)) throw error
+      if (signal?.aborted) throw canceled()
+      throw new ApiError(0, 'network_error')
+    }
+  } finally {
+    clearTimeout(timeout)
+    signal?.removeEventListener('abort', cancel)
+  }
+}
+
+export function createApiClient(transport: Transport, timeoutMs = 15000) {
+  function request<T>(path: string, schema: Parser<T>, options?: Options): Promise<T>
+  function request(path: string, schema: null, options?: Options): Promise<void>
+  async function request<T>(path: string, schema: Parser<T> | null, options: Options = {}): Promise<T | void> {
+    const response = await send(transport, {
+      url: '/api' + path,
+      method: options.method ?? 'GET',
+      headers: {
+        ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(options.csrf ? { 'X-CSRF-Token': options.csrf } : {}),
+      },
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    }, options.signal, timeoutMs)
+
+    const { status, requestId } = response
+    if (status < 200 || status >= 300) {
+      let body: unknown
+      try { body = parseBody(response.body) } catch { body = null }
+      const parsed = errorSchema.safeParse(body)
+      const error = parsed.success ? parsed.data.error : undefined
+      if (error && isServerErrorCode(error.code) && serverErrors[error.code].status === status) {
+        throw new ApiError(status, error.code, error.requestId || requestId, error.code === 'invalid_input' ? error.fields : undefined)
+      }
+      throw new ApiError(status, 'request_failed', requestId ?? error?.requestId)
+    }
+    if (schema === null) {
+      if (status !== 204) throw new ApiError(status, 'invalid_response', requestId)
+      return
+    }
+    try { return schema.parse(parseBody(response.body)) }
+    catch { throw new ApiError(status, 'invalid_response', requestId) }
+  }
+
+  return {
+    request,
+    health: (signal?: AbortSignal) => request('/healthz', healthSchema, { signal }),
+    runtime: (signal?: AbortSignal) => request('/system/runtime', runtimeSchema, { signal }),
+    listAuditEvents: (query: AuditListQuery, signal?: AbortSignal) => request('/system/audit?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), auditListSchema, { signal }),
+    async readSession(signal?: AbortSignal): Promise<Session | null> {
+      try { return await request('/auth/session', sessionSchema, { signal }) }
+      catch (error) { if (isSessionExpired(error)) return null; throw error }
+    },
+    login: (body: { username: string; password: string }) => request('/auth/login', sessionSchema, { method: 'POST', body }),
+    listAccounts: (query: AccountListQuery, signal?: AbortSignal) => request('/accounts?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), accountListSchema, { signal }),
+    createAccount: (body: AccountCreate, csrf: string) => request('/accounts', accountSchema, { method: 'POST', body, csrf }),
+    editAccount: (id: string, body: AccountEdit, csrf: string) => request('/accounts/' + encodeURIComponent(id), accountSchema, { method: 'PUT', body, csrf }),
+    setAccountStatus: (id: string, enabled: boolean, csrf: string) => request('/accounts/' + encodeURIComponent(id) + '/status', accountSchema, { method: 'PUT', body: { enabled }, csrf }),
+    resetAccountPassword: (id: string, password: string, csrf: string) => request('/accounts/' + encodeURIComponent(id) + '/password', null, { method: 'PUT', body: { password }, csrf }),
+    updateProfile: (body: Profile, csrf: string) => request('/auth/profile', sessionSchema, { method: 'PUT', body, csrf }),
+    changePassword: (body: PasswordChange, csrf: string) => request('/auth/password', null, { method: 'PUT', body, csrf }),
+    logout: (csrf: string) => request('/auth/logout', null, { method: 'POST', csrf }),
+    listRecords: (page: number, pageSize: number, signal?: AbortSignal) => request('/records?page=' + page + '&pageSize=' + pageSize, recordListSchema, { signal }),
+    saveRecord: (body: RecordInput, csrf: string, id?: string) => request(id ? '/records/' + encodeURIComponent(id) : '/records', recordSchema, { method: id ? 'PUT' : 'POST', body, csrf }),
+    deleteRecord: (id: string, csrf: string) => request('/records/' + encodeURIComponent(id), null, { method: 'DELETE', csrf }),
+  }
+}
+export type RecordRow = ReturnType<typeof recordSchema.parse>

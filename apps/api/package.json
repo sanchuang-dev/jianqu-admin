@@ -1,0 +1,29 @@
+{
+  "name": "@starter/api",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --include \"../../packages/contracts/dist/**/*.js\" src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "db:migrate": "tsx src/cli.ts migrate",
+    "db:seed": "tsx scripts/run-seed.ts",
+    "db:backup": "tsx src/db-maintenance.ts backup",
+    "db:restore": "tsx src/db-maintenance.ts restore",
+    "admin:bootstrap": "tsx src/cli.ts bootstrap-admin"
+  },
+  "dependencies": {
+    "@starter/contracts": "workspace:*",
+    "@hono/node-server": "2.1.5",
+    "hono": "4.13.16",
+    "drizzle-orm": "0.45.4",
+    "@libsql/client": "0.18.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "tsx": "4.23.15"
+  }
+}

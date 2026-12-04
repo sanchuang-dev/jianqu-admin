@@ -1,0 +1,54 @@
+import { z } from 'zod'
+
+/** Stable public error codes. HTTP status and safe copy have one source. */
+export const serverErrors = {
+  invalid_input: { status: 400, message: 'Invalid input', label: '输入内容无效' },
+  invalid_credentials: { status: 401, message: 'Invalid credentials', label: '用户名或密码错误' },
+  unauthenticated: { status: 401, message: 'Sign in required', label: '登录已失效，请重新登录' },
+  forbidden: { status: 403, message: 'Access denied', label: '没有操作权限' },
+  csrf_denied: { status: 403, message: 'Write verification failed', label: '安全校验失败，请刷新页面后重试' },
+  origin_denied: { status: 403, message: 'Origin not trusted', label: '请求来源不受信任' },
+  not_found: { status: 404, message: 'Resource not found', label: '资源不存在或已删除' },
+  username_taken: { status: 409, message: 'Username already exists', label: '账号已存在' },
+  account_protected: { status: 409, message: 'Protected account', label: '当前账户或最后一个超级管理员受保护' },
+  conflict: { status: 409, message: 'State conflict', label: '数据状态已变化，请刷新后重试' },
+  body_too_large: { status: 413, message: 'Request body too large', label: '提交内容过大' },
+  rate_limited: { status: 429, message: 'Too many requests', label: '请求过于频繁，请稍后再试' },
+  internal_error: { status: 500, message: 'Internal error', label: '服务暂时异常，请稍后再试' },
+  database_unavailable: { status: 503, message: 'Database unavailable', label: '数据库暂不可用' },
+} as const
+
+export type ServerErrorCode = keyof typeof serverErrors
+
+export const clientErrorLabels = {
+  network_error: '网络连接异常，请检查网络或服务状态',
+  request_timeout: '请求超时，请确认操作结果后再重试',
+  invalid_response: '服务返回内容异常',
+  request_failed: '服务请求失败',
+} as const
+
+export function isServerErrorCode(code: string): code is ServerErrorCode {
+  return Object.hasOwn(serverErrors, code)
+}
+
+export function errorLabel(code: string): string {
+  if (isServerErrorCode(code)) return serverErrors[code].label
+  if (Object.hasOwn(clientErrorLabels, code)) return clientErrorLabels[code as keyof typeof clientErrorLabels]
+  return clientErrorLabels.request_failed
+}
+
+export const fieldErrorSchema = z.object({
+  field: z.string().min(1).max(128),
+  message: z.string().min(1).max(256),
+})
+export type FieldError = z.infer<typeof fieldErrorSchema>
+
+// Tolerate newer server codes, while known server codes are enforced at emission.
+export const errorSchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    requestId: z.string(),
+    fields: z.array(fieldErrorSchema).max(50).optional(),
+  }),
+})

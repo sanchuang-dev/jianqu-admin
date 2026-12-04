@@ -1,0 +1,37 @@
+import { z } from 'zod'
+import { roleSchema } from './identity.js'
+
+export const auditActionSchema = z.enum([
+  'account.create', 'account.edit', 'account.status', 'account.password_reset',
+  'record.create', 'record.update', 'record.delete', 'profile.update', 'profile.password_change',
+])
+export const auditActionLabels = {
+  'account.create': '创建账户', 'account.edit': '编辑账户', 'account.status': '账户启停',
+  'account.password_reset': '重置密码', 'record.create': '创建记录', 'record.update': '编辑记录',
+  'record.delete': '删除记录', 'profile.update': '修改个人资料', 'profile.password_change': '修改个人密码',
+} as const
+export const auditOutcomeSchema = z.enum(['success', 'denied', 'failed'])
+export const auditOutcomeLabels = { success: '成功', denied: '拒绝', failed: '失败' } as const
+export const auditResourceSchema = z.enum(['account', 'record'])
+export const auditDetailsSchema = z.object({ role: roleSchema.optional(), enabled: z.boolean().optional() }).strict()
+export const auditEventSchema = z.object({
+  id: z.uuid(), occurredAt: z.number().int().nonnegative(),
+  actorId: z.uuid().nullable(), actorUsername: z.string().nullable(), actorRole: roleSchema.nullable(),
+  action: auditActionSchema, resourceType: auditResourceSchema, resourceId: z.uuid().nullable(),
+  outcome: auditOutcomeSchema, errorCode: z.string().max(64).nullable(), requestId: z.uuid(),
+  details: auditDetailsSchema,
+}).strict()
+export const auditListSchema = z.object({ rows: z.array(auditEventSchema), total: z.number().int().nonnegative() })
+export const auditListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  action: auditActionSchema.optional(), outcome: auditOutcomeSchema.optional(),
+  actorUsername: z.string().trim().toLowerCase().max(64).optional(),
+  resourceId: z.uuid().optional(), requestId: z.uuid().optional(),
+  from: z.coerce.number().int().nonnegative().max(8640000000000000).optional(),
+  to: z.coerce.number().int().nonnegative().max(8640000000000000).optional(),
+}).strict().refine(q => q.from === undefined || q.to === undefined || q.from <= q.to, { message: 'Invalid time range', path: ['to'] })
+export type AuditAction = z.infer<typeof auditActionSchema>
+export type AuditEvent = z.infer<typeof auditEventSchema>
+export type AuditDetails = z.infer<typeof auditDetailsSchema>
+export type AuditListQuery = z.infer<typeof auditListQuerySchema>

@@ -1,0 +1,15 @@
+{
+  "appId": "jianqu-admin",
+  "name": "闺蜜机运营管理",
+  "shortName": "闺蜜机运营管理",
+  "mark": "闺",
+  "logo": null,
+  "favicon": null,
+  "admin": {
+    "primary": "#3E63DD",
+    "eyebrow": "ADMINISTRATION",
+    "headline": "专注工作，\n保持有序。",
+    "description": "你的日常管理工作空间。",
+    "footer": "WORKSPACE / CONSOLE"
+  }
+}

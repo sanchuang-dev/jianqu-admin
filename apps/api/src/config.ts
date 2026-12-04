@@ -1,0 +1,31 @@
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isAbsolute } from 'node:path'
+import { z } from 'zod'
+import { readFileSync } from 'node:fs'
+const ports = z.object({ api: z.number().int().min(1).max(65535), admin: z.number().int().min(1).max(65535), web: z.number().int().min(1).max(65535).optional() }).parse(JSON.parse(readFileSync(new URL('../../../dev-ports.json', import.meta.url), 'utf8')))
+
+const envSchema = z.object({
+  BUILD_ID: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/).optional(),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(ports.api),
+  HOST: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
+  DATABASE_PATH: z.string().min(1).optional(),
+  TRUSTED_ORIGINS: z.string().optional(),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+})
+export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
+  const parsed = envSchema.parse(env)
+  const production = parsed.NODE_ENV === 'production'
+  const origins = (parsed.TRUSTED_ORIGINS ?? (production ? '' : [ports.admin, ...(ports.web === undefined ? [] : [ports.web])].map(port => 'http://127.0.0.1:' + port).join(','))).split(',').map(x => x.trim())
+  if (!origins.length || origins.some(value => {
+    try { const url = new URL(value); return url.origin !== value || !['http:', 'https:'].includes(url.protocol) || (production && url.protocol !== 'https:') }
+    catch { return true }
+  })) throw new Error('Invalid TRUSTED_ORIGINS')
+  if (!production && parsed.HOST !== '127.0.0.1') throw new Error('Local API must use loopback')
+  if (production && !parsed.DATABASE_PATH) throw new Error('Production DATABASE_PATH is required')
+  if (parsed.DATABASE_PATH && !isAbsolute(parsed.DATABASE_PATH)) throw new Error('DATABASE_PATH must be absolute')
+  const path = parsed.DATABASE_PATH ?? fileURLToPath(new URL('../../../.data/starter.sqlite', import.meta.url))
+  const metadata = z.object({ version: z.string().optional() }).parse(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')))
+  return { environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000 }
+}
+export type Config = ReturnType<typeof loadConfig>

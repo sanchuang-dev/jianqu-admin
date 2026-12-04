@@ -1,0 +1,9 @@
+{
+  "source": "dangjingtao/web-stack-starter",
+  "commit": "00e799bc1ae20a1ff317c0a7c67aa1d88819214a",
+  "appId": "jianqu-admin",
+  "modules": {
+    "h5": false
+  },
+  "generatedAt": "2026-12-04T02:44:23.772Z"
+}

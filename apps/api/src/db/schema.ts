@@ -1,0 +1,52 @@
+import { sqliteTable, text, integer, index } from 'drizzle-orm/sqlite-core'
+
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(),
+  username: text('username').notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+  avatarUrl: text('avatar_url'),
+  role: text('role', { enum: ['admin', 'operator'] }).notNull(),
+  nickname: text('nickname'),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: integer('created_at'),
+  lastLoginAt: integer('last_login_at'),
+})
+export const sessions = sqliteTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: integer('expires_at').notNull(),
+}, table => [index('sessions_expiry').on(table.expiresAt)])
+export const loginLimits = sqliteTable('login_limits', {
+  key: text('key').primaryKey(),
+  window: integer('window').notNull(),
+  attempts: integer('attempts').notNull(),
+})
+export const records = sqliteTable('records', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+export const auditEvents = sqliteTable('audit_events', {
+  id: text('id').primaryKey(),
+  occurredAt: integer('occurred_at').notNull(),
+  actorId: text('actor_id'),
+  actorUsername: text('actor_username'),
+  actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
+  action: text('action').notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record'] }).notNull(),
+  resourceId: text('resource_id'),
+  outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
+  errorCode: text('error_code'),
+  requestId: text('request_id').notNull(),
+  details: text('details').notNull().default('{}'),
+}, table => [
+  index('audit_events_time').on(table.occurredAt, table.id),
+  index('audit_events_actor').on(table.actorUsername, table.occurredAt, table.id),
+  index('audit_events_action').on(table.action, table.occurredAt, table.id),
+  index('audit_events_outcome').on(table.outcome, table.occurredAt, table.id),
+  index('audit_events_resource').on(table.resourceId, table.occurredAt, table.id),
+  index('audit_events_request').on(table.requestId),
+])

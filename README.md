@@ -1,0 +1,92 @@
+# 闺蜜机运营管理
+
+An Agent-native rapid application production system for independently owned full-stack business applications.
+
+## Current slice
+
+Two workspace applications (admin, Hono API) and shared Zod contracts/API client. Admin includes real sign-in, workbench, records CRUD, account administration, personal profile, system diagnostics, and component reference pages. The API health endpoint probes an actual SQLite connection through Drizzle. Foundation 02 adds migrations, first-admin bootstrap, cookie sessions, role checks and generic records CRUD. See [service foundation evidence and API routes](docs/FOUNDATION-02.md). Foundation 03 inherits the mature admin shell and DataPanel; see [asset migration](docs/ADMIN-INHERITANCE.md) and [design contract](design.md).
+
+## Foundation origin
+
+Generated from Web Stack Starter. See [starter-meta.json](starter-meta.json) for the source commit. This is an independent application; do not regenerate over it.
+
+## Local development
+
+Requires Node 26.13.1 and pnpm 10.19.0. Install dependencies using the lockfile once available.
+
+```sh
+pnpm run setup
+pnpm db:seed
+pnpm dev
+pnpm check
+pnpm smoke
+```
+
+- API: http://127.0.0.1:26400/healthz
+- Admin: http://127.0.0.1:26401/
+
+After a successful build, run pnpm test:browser with Playwright Chromium installed (pnpm exec playwright install chromium), or set STARTER_BROWSER_CHANNEL=msedge to use installed Edge. On Windows use scripts\pnpm-local.cmd test:browser.
+
+Development ports are defined in dev-ports.json (API 26400, admin 26401). Startup checks port conflicts and refuses to silently choose another port. Local listeners are loopback-only.
+
+The Admin dev server proxies /api to the Hono process. Root pnpm dev first builds the shared packages, then watches contracts and api-client with TypeScript and runs both app dev servers. Vite handles frontend HMR (or reload when needed); API restarts on source or compiled contract changes. Existing standalone dev processes must be restarted through the root command to enable the full workflow. No production build is required for ordinary edits. Local SQLite data lives in the ignored .data directory. H5 was intentionally omitted during generation. No production deploy is present yet. A real generic records API and admin authentication are available. Use pnpm db:migrate or startup migrations; run pnpm admin:bootstrap from an interactive terminal to create the first administrator (no default password). On Windows use scripts\\pnpm-local.cmd admin:bootstrap. Smoke tests use isolated temporary DBs.
+
+Windows workstation: the verified project-local Node distribution is in .tools/node-v26.13.1-win-x64; pnpm is installed into .tools/pnpm. These ignored tools do not switch the global runtime. Use scripts\pnpm-local.cmd run setup, scripts\pnpm-local.cmd dev or scripts\pnpm-local.cmd check. On a clean machine, install the official Node version and pnpm normally or extract the matching Windows x64 distribution into .tools and install pnpm@10.19.0 with npm install --prefix .tools/pnpm pnpm@10.19.0. Verify the Node archive against the official release checksums.
+
+## Development seed and human acceptance
+
+Run pnpm db:seed before pnpm dev on a new local project. Windows: scripts\pnpm-local.cmd db:seed. Open http://127.0.0.1:26401/ with either development-only account:
+
+| Account | Development password | Access |
+| --- | --- | --- |
+| admin | Admin@123456 | Super administrator |
+| viewer | Viewer@123456 | Operator (legacy development username) |
+
+The explicit command creates 24 sample records, enough for pagination. Re-running preserves existing rows and password hashes; missing fixture rows are restored. Conflicting accounts are reported, not overwritten. It accepts only the local .data/starter.sqlite or a specifically named local preview database, never arbitrary DB paths, and refuses production/test mode before opening the database. Production startup refuses seed identity IDs. Never deploy a development database or expose the local dev service publicly. Production first-admin provisioning remains pnpm admin:bootstrap.
+
+## Operation audit
+
+The API records account administration, record CRUD, profile and password changes with real operator identity, resource, result and request ID. Successful audited writes are atomic with their audit event. Super administrators can access System Management / Operation Audit (系统管理 / 操作日志), using the shared GET /api/system/audit client, server paging and filters, and read-only details. See [audit contract](docs/AUDIT.md).
+
+## SQLite backup and restore
+
+Use pnpm db:backup for an online, verified SQLite snapshot. Restoration requires an explicitly stopped database environment, an approved source bundle, and exact target path confirmation. See [database maintenance](docs/DATABASE-MAINTENANCE.md) for commands and recovery safeguards. No scheduler or remote backup platform is included.
+
+## Branding
+
+Edit root [brand.json](brand.json), not generated brand modules, HTML titles, manifest name or theme color projections. Use a stable lowercase appId for each independent application; the default starter preserves existing session and browser preference keys. Display-name, mark and color changes do not change that ID. Changing the appId is an application-identity change, not a cosmetic rename; old sessions/preferences are not migrated.
+
+Set logo and favicon to trusted SVG paths under branding/ (or null for the generated mark). Run pnpm brand:sync and commit its generated outputs alongside brand.json. pnpm brand:check detects drift; root dev/build/typecheck/test enforce it. Restart affected dev servers after branding changes. Windows: scripts\pnpm-local.cmd brand:sync / brand:check. Platform appid, signing, package names and database deployment configuration are separate from branding.
+
+## Deployment
+
+See [Docker-first deployment guide](docs/DEPLOYMENT.md) for the recommended runtime topology, environment isolation, artifact delivery, SQLite backup and migration safety, and release acceptance. This is guidance inherited by generated projects, not a bundled deployment implementation.
+
+## Engineering rules
+
+Read the [engineering constitution](AGENTS.md) before working in this repository. Read the relevant local law as well: [Admin](apps/admin/AGENTS.md), H5 (not included in this project) [API](apps/api/AGENTS.md). Shared packages follow the constitution directly. Detailed visual and communication contracts remain separate; implementation notes are historical evidence.
+
+## Runtime diagnostics
+
+Admin-only system/runtime diagnostics report actual OS, process, disk and SQLite metrics. See [runtime diagnostics](docs/RUNTIME-DIAGNOSTICS.md).
+
+## Communication contract
+
+See [communication and UI feedback](docs/COMMUNICATION-CONTRACT.md) before adding API endpoints, request handling or operation feedback.
+
+## Engineering guides
+
+The following guides define application construction and maintenance expectations, not claims of implemented features:
+
+- [API documentation and OpenAPI](docs/API-DOCUMENTATION.md)
+- [Operation audit and runtime logs](docs/AUDIT.md)
+- [H5 business foundation (when enabled)](docs/H5-FOUNDATION.md)
+- [Foundation maintenance and CI](docs/MAINTENANCE.md)
+
+## Goals
+
+Build a reliable reference application before extracting a generator. Make capabilities discoverable, boundaries explicit and quality checks executable. Generated applications remain independently maintainable and deployable.
+
+See [PROJECT.md](docs/PROJECT.md) for decisions and [FOUNDATION-RESEARCH.md](docs/FOUNDATION-RESEARCH.md) for research background.
+
+This is a personal repository. Do not copy employer-owned source code, credentials or non-public business data.
