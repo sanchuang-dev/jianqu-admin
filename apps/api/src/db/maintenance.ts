@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { Config } from '../config.js'
 import { brand } from '../brand.generated.js'
 import { seedAdminId, seedViewerId } from './seed-identities.js'
-import { acquireDatabaseGate } from './maintenance-gate.js'
+import { acquireDatabaseGate, assertNoActiveDatabaseClients } from './maintenance-gate.js'
 import { assertDeviceBinding } from './device-binding.js'
 
 const databaseName = 'database.sqlite'
@@ -203,6 +203,7 @@ export async function restoreDatabase(config: Config, input: { from: string; con
   let staging: string | undefined
   let recovery: string | undefined
   try {
+    assertNoActiveDatabaseClients(target)
     // Copy only the immutable standalone backup, not a live SQLite file.
     staging = mkdtempSync(join(dirname(target), '.restore-'))
     const candidate = join(staging, databaseName)
@@ -220,6 +221,7 @@ export async function restoreDatabase(config: Config, input: { from: string; con
     } else { noSidecars(target) }
     // Recheck immediately before activation. No new Starter startup can enter
     // while the gate is held. External database tools MUST also be stopped.
+    assertNoActiveDatabaseClients(target)
     if (existing) assertOffline(target)
     else if (existsSync(target)) throw new Error('Restore target appeared during maintenance')
     noSidecars(target)

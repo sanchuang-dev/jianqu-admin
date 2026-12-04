@@ -1,4 +1,6 @@
-# Project contract — foundation decisions
+# Inherited Starter foundation contract
+
+This is inherited engineering background, not BCM product or release policy. [BCM architecture](JIANQU-ARCHITECTURE.md) and [BCM release contract](JIANQU-RELEASE.md) own current application-specific decisions; code and verified runtime own implementation facts.
 
 Decision date: 2026-11-27
 Status: V1 private foundation candidate. Windows reference skeleton, persistent API, admin UI, H5 styling baseline, SQLite backup/restore and operation audit (API and Admin) implemented and locally verified; H5 business integration, OpenAPI and Linux CI verification remain pending. Deployment is documented guidance; actual deployment implementation belongs to each application. The private initialization CLI is implemented and verified on Windows; macOS/Linux and release/container acceptance remain open.
@@ -86,4 +88,4 @@ Reference application acceptance includes a reproducible Windows path, tested un
 - Still open: broader platform compatibility and clean-machine verification; OpenAPI integration and H5 business identity/feedback when justified. Operation audit is implemented for the reference business writes and administration UI. See [API documentation](API-DOCUMENTATION.md), [audit](AUDIT.md) and [H5 foundation](H5-FOUNDATION.md).
 - Project-specific deployment and recovery, CI coverage of development integration and both generator profiles, controlled foundation upgrades and licensing before public distribution. See [deployment](DEPLOYMENT.md) and [maintenance](MAINTENANCE.md).
 
-No global workstation runtime switch without separate need and consideration of other projects. No employer-owned source code, business data or secrets in this personal project. This contract defines the intended foundation; implementation status is documented in README.md and verification notes. Production readiness has not been established.
+No global workstation runtime switch without separate need and consideration of other projects. Do not commit private business data or secrets to this application. This contract defines the intended foundation; implementation status is documented in README.md and verification notes. Production readiness has not been established.
