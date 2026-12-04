@@ -42,6 +42,7 @@ export function DevicesPage({ session }: { session: Session }) {
   const submission = useSubmitGuard()
   const confirmOpen = useRef(false)
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [editorOpen, setEditorOpen] = useState(false)
   const [issuedCode,setIssuedCode]=useState<{pairingCode:string;expiresAt:number}|null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [form] = Form.useForm<DeviceCreate>()
@@ -66,8 +67,7 @@ export function DevicesPage({ session }: { session: Session }) {
     gcTime: 0,
     mutationFn: (command: SaveCommand) => command.kind === 'create' ? api.createDevice(command.body, session.csrfToken) : api.editDevice(command.id, command.body, session.csrfToken),
     onSuccess: async (_, command) => {
-      setEditor(null)
-      form.resetFields()
+      setEditorOpen(false)
       feedback.success(command.kind === 'create' ? '设备已登记' : '设备已保存')
       await client.invalidateQueries({ queryKey: key })
     },
@@ -82,12 +82,14 @@ export function DevicesPage({ session }: { session: Session }) {
     onError: feedback.failure,
   })
   const pending = submission.pending || save.isPending
+  const editorBusy = editor !== null || pending
   const admin = session.user.role === 'admin'
   function open(row: Editor) {
-    if (pending || status.isPending) return
+    if (editorBusy || status.isPending) return
     save.reset()
     form.resetFields()
     setEditor(row)
+    setEditorOpen(true)
     form.setFieldsValue(row === 'new' ? { assetCode: '', displayName: '' } : { assetCode: row.assetCode, displayName: row.displayName })
   }
   function pairingAction(row:Device, revoke:boolean){
@@ -134,18 +136,19 @@ export function DevicesPage({ session }: { session: Session }) {
         columns={columns}
         data={{ rows: list.data?.rows ?? [], total: list.data?.total ?? 0, loading: list.isFetching, error: list.isError && shouldPresentError(list.error) ? new Error(errorMessage(list.error)) : undefined }}
         errorTitle={requestFailureTitle(list.error)} onRefresh={() => void list.refetch()}
-        toolbarExtra={<Button type="primary" disabled={pending || status.isPending} onClick={() => open('new')}>登记设备</Button>}
+        toolbarExtra={<Button type="primary" disabled={editorBusy || status.isPending} onClick={() => open('new')}>登记设备</Button>}
         pageSizeOptions={[10, 20, 50, 100]}
         renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{row.displayName}</Typography.Text><Status value={row.status} /></Space><Typography.Text type="secondary">{row.assetCode}</Typography.Text><Typography.Text type="secondary">更新：{date(row.updatedAt)}</Typography.Text></Space>}
         rowActions={row => [
           { key: 'detail', label: '详情', onClick: () => setDetailId(row.deviceId) },
-          { key: 'edit', label: '编辑', disabled: pending || status.isPending, onClick: () => open(row) },
-          ...(admin ? [{ key: 'status', label: labels[row.status === 'enabled' ? 'disabled' : 'enabled'], danger: row.status === 'enabled', primary: false, disabled: pending || status.isPending, onClick: () => changeStatus(row) }] : []),
+          { key: 'edit', label: '编辑', disabled: editorBusy || status.isPending, onClick: () => open(row) },
+          ...(admin ? [{ key: 'status', label: labels[row.status === 'enabled' ? 'disabled' : 'enabled'], danger: row.status === 'enabled', primary: false, disabled: editorBusy || status.isPending, onClick: () => changeStatus(row) }] : []),
         ]} />}
-    <Modal title={editor === 'new' ? '登记设备' : '编辑设备'} open={editor !== null}
-      onCancel={() => { if (!pending) { setEditor(null); form.resetFields(); save.reset() } }}
+    <Modal title={editor === 'new' ? '登记设备' : '编辑设备'} open={editorOpen}
+      onCancel={() => { if (!pending) setEditorOpen(false) }}
+      afterClose={() => { setEditor(null); form.resetFields(); save.reset() }}
       confirmLoading={pending} closable={!pending} keyboard={!pending} maskClosable={!pending} cancelButtonProps={{ disabled: pending }}
-      okText="保存" cancelText="取消" onOk={() => form.submit()} forceRender>
+      okButtonProps={{ disabled: pending, 'aria-label': '保存' }} okText="保存" cancelText="取消" onOk={() => form.submit()} forceRender>
       {!hasOnlyFieldErrors(save.error, fields) && <RequestAlert error={save.error} />}
       <Form form={form} layout="vertical" disabled={pending} onFinish={values => void submission.run(async () => {
         if (!editor) return
