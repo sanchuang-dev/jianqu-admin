@@ -1,3 +1,6 @@
+# 闺蜜机后台项目入口
+
+继承 [sanchuang-dev 组织现行 AGENTS.md](https://github.com/sanchuang-dev/.github/blob/main/AGENTS.md)。业务总体设计见 [闺蜜机后台总体建设方案](docs/JIANQU-ARCHITECTURE.md)，具体实施依独立任务合同。Starter 工程约束继续有效。分支 feat/* -> dev -> test -> prod；未经授权不发布或真实资金操作。
 # 工程宪法 · Web Stack Starter
 
 适用范围：整个仓库，及从本基建生成的独立应用。以下为强制工程规则；不是实施进度报告。
