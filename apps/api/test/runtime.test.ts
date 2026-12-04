@@ -11,11 +11,18 @@ import { users } from '../src/db/schema.js'
 import { bootstrapAdmin } from '../src/auth/bootstrap.js'
 import { hashPassword } from '../src/auth/security.js'
 import { createApp } from '../src/app.js'
-import { cpuRates, createRuntimeSampler } from '../src/system/runtime.js'
+import { cpuRates, createRuntimeSampler, reportedMemoryLimit } from '../src/system/runtime.js'
 
 describe('runtime diagnostics', () => {
   let client: Client | undefined
   afterEach(() => { client?.close(); client = undefined })
+
+  it('reports unknown or unlimited memory without unsafe byte counts', () => {
+    expect(reportedMemoryLimit(0)).toBeNull()
+    expect(reportedMemoryLimit(2 ** 64)).toBeNull()
+    expect(reportedMemoryLimit(Infinity)).toBeNull()
+    expect(reportedMemoryLimit(1024 ** 3)).toBe(1024 ** 3)
+  })
 
   it('uses delta CPU counters and never manufactures a missing sample', () => {
     const previous = { time: 1000, system: { cores: 4, total: 1000, idle: 700 }, process: { user: 100, system: 0 } }

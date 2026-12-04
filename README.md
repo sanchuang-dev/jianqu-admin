@@ -1,6 +1,6 @@
 # 闺蜜机运营管理
 
-An Agent-native rapid application production system for independently owned full-stack business applications.
+BCM（闺蜜机）后台与业务 API。产品及架构决策见 [总体架构](docs/JIANQU-ARCHITECTURE.md)，环境与发布唯一契约见 [发布工程](docs/JIANQU-RELEASE.md)。
 
 ## Current slice
 
@@ -64,7 +64,7 @@ Set logo and favicon to trusted SVG paths under branding/ (or null for the gener
 
 ## Deployment
 
-See [Docker-first deployment guide](docs/DEPLOYMENT.md) for the recommended runtime topology, environment isolation, artifact delivery, SQLite backup and migration safety, and release acceptance. This is guidance inherited by generated projects, not a bundled deployment implementation.
+See [BCM release contract](docs/JIANQU-RELEASE.md) for environment, domain, version and release rules. [Docker-first deployment guide](docs/DEPLOYMENT.md) is inherited technical guidance. Server activation is not yet implemented.
 
 ## Engineering rules
 
@@ -93,4 +93,4 @@ Build a reliable reference application before extracting a generator. Make capab
 
 See [PROJECT.md](docs/PROJECT.md) for decisions and [FOUNDATION-RESEARCH.md](docs/FOUNDATION-RESEARCH.md) for research background.
 
-This is a personal repository. Do not copy employer-owned source code, credentials or non-public business data.
+This is the independently maintained sanchuang-dev application. Never commit credentials or non-public business data.
