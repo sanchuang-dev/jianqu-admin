@@ -25,7 +25,7 @@ export type PaymentChannelAdapter = {
 
 /** The simulated channel is a server-side provider substitute. It never exists in PROD. */
 export function paymentChannel(config: Config): PaymentChannelAdapter | null {
-  if (config.environment === 'production' || config.deviceBinding?.environment !== 'TEST') return null
+  if (!config.rentalTestSimulated || config.deviceBinding?.environment !== 'TEST') return null
   return {
     channel: 'simulated_test',
     create: order => ({ codeUrl: null, expiresAt: order.expiresAt }),
@@ -103,9 +103,9 @@ export async function createDeviceOrder(
   const channel = paymentChannel(config)
   if (!channel) return deny('payment_channel_disabled')
   return db.transaction(async tx => {
-    const existing = await tx.select({ id: rentalOrders.id }).from(rentalOrders)
+    const existing = await tx.select({ id: rentalOrders.id, planId: rentalOrders.planId }).from(rentalOrders)
       .where(and(eq(rentalOrders.deviceId, deviceId), eq(rentalOrders.idempotencyKey, input.idempotencyKey))).limit(1)
-    if (existing[0]) return ok({ orderId: existing[0].id, created: false })
+    if (existing[0]) return existing[0].planId === input.planId ? ok({ orderId: existing[0].id, created: false }) : deny('conflict')
     const [plan] = await tx.select().from(rentalPlans).where(and(eq(rentalPlans.id, input.planId), eq(rentalPlans.status, 'published'))).limit(1)
     if (!plan) return deny('plan_unavailable')
     const now = Date.now(), id = randomUUID(), expiresAt = now + config.rentalOrderTtlMs
