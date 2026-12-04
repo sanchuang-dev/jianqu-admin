@@ -31,6 +31,23 @@ dev/test/prod push 与 PR 均检查；Linux 完整检查、真实浏览器 smoke
 
 经授权首次接入前分别核实主机身份（固定 SSH 主机指纹）、OS/架构、运行时、资源、监听、代理、TLS 与 DNS。root 仅限首次授权配置；日常独立最小权限发布身份、GitHub Environment Secrets 和服务端秘密文件，不提交或记录凭据。使用独立持久数据、配置、备份和版本目录；非 root 单写者 API、串行发布、拒绝过时 SHA。迁移须在在线一致备份副本上预演，停写后保留最终恢复点；禁止自动用旧库覆盖新写入。部署前后记录实际运行 SHA、健康、真实鉴权、静态资源/深链、迁移、恢复证据，失败停止并保留现场。真实服务器参数、激活、回滚与公网验收均待 DEPLOY-01，不得凭本文宣称已上线。
 
+## 首次接入实测（2026-12-04）
+
+维护者授权直接复用组织已有 SSH Secrets，不新增同义变量：Proto 使用 PROTO_SERVER_A_HOST / USER / PORT / PASSWORD（全名前缀 PROTO_SERVER_A_），宝塔使用 BT_PROD_SSH_HOST / USER / PORT / PASSWORD（全名前缀 BT_PROD_SSH_）。通过已有 local-life 发布工作流固定的 ED25519 主机指纹校验；不读取或输出秘密。现有 SSH 登录为 root，仅用于获准的初始化操作；应用进程采用独立 bcm-api 服务账户。日常发布身份及激活方式尚待实现，不把 root 初始化脚本直接当常设发布器。
+
+| 项目 | Proto TEST | 宝塔 PROD |
+| --- | --- | --- |
+| 主机实际架构 / OS | x86_64 / Alibaba Cloud Linux 3 | x86_64 / Alibaba Cloud Linux 4 |
+| 运行设施 | Docker 26.1.3 / Caddy | 现有 Node 24、PM2 / 宝塔 Nginx（BCM 仍需独立 Node 26.13.1 运行时） |
+| BCM 根目录 | /srv/bcm | /www/bcm |
+| API 端口（接入前空闲，非已监听） | 18082（容器映射仅 loopback） | 18082（仅 loopback） |
+| 私有配置 | config/api.env | config/api.env |
+| 持久数据库目标 | data/app.sqlite | data/app.sqlite |
+| 版本 / 暂存 / 备份 | releases / incoming / backups | releases / incoming / backups |
+| 站点 | DNS 已解析，Caddy 尚无 BCM 站点与独立 include，TLS 未接通 | DNS 已解析，Nginx 已有宝塔站点 include，尚无 BCM 站点配置及该域名专属证书 |
+
+以上相对目录以各自主机 BCM 根目录为基准。两端独立创建目录及 bcm-api 系统用户、root-only 配置文件（0600），生成各自随机部署 UUID 和设备 HMAC 配对密钥；未创建业务数据库、未启动服务、未修改共享 Caddy/Nginx、未启用收款。不得把 TEST 配置复制到 PROD。最终激活前重新确认端口、权限及配置。证据：[SSH 只读预检](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47291551918)、[主机初始化](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47291941158)。
+
 ## 当前未决
 
-两台服务器实际 IP、SSH 端口/身份、资源、DNS/TLS 及运行方式；专属发布秘密与数据路径；生产商户配置和真实交易授权。域名命名已定，尚未确认解析或配置。
+专属站点及 TLS、设备入口与受控 Admin 的访问隔离（以 DEVICE-API-V1.md 为准）、运行时装配、常设 CD 与激活/回滚验证、首次管理员 bootstrap、真实在线联调。Proto Caddy 主文件暂没有 import，避免未经核对直接覆盖共享配置；宝塔沿既有站点 include 增加独立站点。生产商户配置和真实交易授权仍独立未决。
