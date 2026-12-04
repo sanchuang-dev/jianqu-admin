@@ -1,92 +1,183 @@
-name: BCM TLS and runtime preflight
+name: BCM Proto HTTPS ingress and BT certificate inspection
 on:
   push:
     branches: [feat/bcm-host-preflight]
     paths: ['.github/workflows/bcm-host-preflight.yml']
 permissions:
   contents: read
+concurrency:
+  group: bcm-host-initialization
+  cancel-in-progress: false
 jobs:
-  inspect:
+  proto:
     if: github.repository == 'sanchuang-dev/jianqu-admin' && github.ref == 'refs/heads/feat/bcm-host-preflight'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [proto, prod]
+    timeout-minutes: 8
     steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '26.13.1'
-      - name: Verify TLS prerequisites and pinned Node compatibility
+      - name: Connect and add isolated Caddy site
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
-          PROTO_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
-          PROTO_USER: ${{ secrets.PROTO_SERVER_A_USER }}
-          PROTO_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
-          PROTO_PASSWORD: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
-          PROD_HOST: ${{ secrets.BT_PROD_SSH_HOST }}
-          PROD_USER: ${{ secrets.BT_PROD_SSH_USER }}
-          PROD_PORT: ${{ secrets.BT_PROD_SSH_PORT }}
-          PROD_PASSWORD: ${{ secrets.BT_PROD_SSH_PASSWORD }}
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
         run: |
           set -euo pipefail
-          case "$TARGET" in
-            proto) host="$PROTO_HOST"; user="$PROTO_USER"; port="$PROTO_PORT"; SSHPASS="$PROTO_PASSWORD"; fingerprint='SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw'; domain=bcm-admin.proto.3cgroup.cn; device=bcm-api.proto.3cgroup.cn; base=/srv/bcm ;;
-            prod) host="$PROD_HOST"; user="$PROD_USER"; port="$PROD_PORT"; SSHPASS="$PROD_PASSWORD"; fingerprint='SHA256:wes08oYjJSHXxJ5hsJu5v5VzM78UaREuitW/MAn1Uvc'; domain=bcm-admin.3cgroup.cn; device=bcm-api.3cgroup.cn; base=/www/bcm ;;
-            *) exit 1 ;;
-          esac
-          export SSHPASS
-          unset PROTO_PASSWORD PROD_PASSWORD
-          [[ -n "$host" && -n "$user" && "$port" =~ ^[0-9]+$ && -n "$SSHPASS" ]]
+          [[ -n "$SSH_HOST" && -n "$SSH_USER" && "$SSH_PORT" =~ ^[0-9]+$ && -n "$SSHPASS" ]]
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
           known="$(mktemp)"
           trap 'rm -f "$known"' EXIT
-          ssh-keyscan -T 12 -p "$port" -t ed25519 "$host" 2>/dev/null > "$known"
-          [[ "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" == "$fingerprint" ]]
-          opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1)
-          remote() { sshpass -e ssh -T "${opts[@]}" -p "$port" "$user@$host" "$@"; }
-          for d in "$domain" "$device"; do
-            if comm -12 <(getent ahostsv4 "$host" | awk '{print $1}' | sort -u) <(getent ahostsv4 "$d" | awk '{print $1}' | sort -u) | grep -q .; then
-              echo "DNS_MATCH=$d yes"
-            else
-              echo "DNS_MATCH=$d no"
+          ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
+          [[ "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" == 'SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw' ]]
+          sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          test "$(id -u)" = 0
+          test "$(cat /srv/bcm/.managed-by-jianqu-admin)" = 'sanchuang-dev/jianqu-admin:TEST'
+          main=/etc/caddy/Caddyfile
+          site=/etc/caddy/bcm.caddy
+          exec 9>/srv/bcm/config/ingress.lock
+          flock -n 9
+          test -f "$main" && test ! -L "$main"
+          caddy validate --config "$main" --adapter caddyfile >/dev/null 2>&1
+          if test -e "$site"; then
+            test -f "$site" && test ! -L "$site"
+            grep -Fxq '# managed by sanchuang-dev/jianqu-admin BCM' "$site"
+          else
+            if grep -Eq 'bcm-(admin|api)\.proto\.3cgroup\.cn' "$main"; then
+              echo 'Existing BCM route requires review'; exit 1
             fi
-          done
-          stage="$(remote "mktemp -d '$base/incoming/.runtime-check.XXXXXX'")"
-          [[ "$stage" =~ ^/(srv|www)/bcm/incoming/\.runtime-check\.[a-zA-Z0-9]+$ ]]
-          sshpass -e scp -q "${opts[@]}" -P "$port" "$(command -v node)" "$user@$host:$stage/node"
-          remote "bash -s -- '$stage' '$TARGET' '$domain' '$device'" <<'REMOTE'
-          set -eu
-          stage="$1"; target="$2"; domain="$3"; device="$4"
-          trap 'rm -rf -- "$stage"' EXIT
-          chmod 755 "$stage/node"
-          if "$stage/node" --version 2>/dev/null | grep -Fx 'v26.13.1'; then
-            if "$stage/node" -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(":memory:");d.exec("select 1");d.close()' >/dev/null 2>&1; then echo PINNED_NODE_COMPATIBLE=yes; else echo PINNED_NODE_COMPATIBLE=no; fi
-          else
-            echo PINNED_NODE_COMPATIBLE=no
           fi
-          if [[ "$target" == proto ]]; then
-            printf 'CADDY_CONFIG_VALID='
-            if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then echo yes; else echo no; fi
-            systemctl show caddy -p ActiveState -p CanReload -p FragmentPath
-            caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | python3 -c 'import sys,json; d=json.load(sys.stdin); print("CADDY_ROUTE_COUNT="+str(sum(len(s.get("routes",[])) for s in d.get("apps",{}).get("http",{}).get("servers",{}).values())))'
-          else
-            printf 'NGINX_CONFIG_VALID='
-            if /www/server/nginx/sbin/nginx -t >/dev/null 2>&1; then echo yes; else echo no; fi
-            for c in certbot acme.sh; do command -v "$c" >/dev/null 2>&1 && echo "ACME_TOOL=$c" || true; done
-            for p in /root/.acme.sh/acme.sh /www/server/panel/pyenv/bin/python3 /www/server/panel/class/acme_v2.py /etc/letsencrypt/live; do test ! -e "$p" || echo "ACME_PATH=$p"; done
-            for d in "$domain" "$device"; do
-              found=no
-              for cert in /www/server/panel/vhost/cert/*/fullchain.pem /etc/letsencrypt/live/*/fullchain.pem; do
-                test -f "$cert" || continue
-                if openssl x509 -in "$cert" -checkhost "$d" -noout 2>/dev/null | grep -Fq 'does match certificate' && openssl x509 -in "$cert" -checkend 604800 -noout >/dev/null 2>&1; then
-                  echo "VALID_CERT_MATCH=$d $cert"; found=yes
-                fi
-              done
-              echo "CERT_COVERAGE=$d $found"
+          backup="$(mktemp -d /srv/bcm/config/caddy-before.XXXXXX)"
+          chmod 700 "$backup"
+          cp -p "$main" "$backup/Caddyfile"
+          if test -f "$site"; then cp -p "$site" "$backup/bcm.caddy"; fi
+          candidate="$(mktemp /etc/caddy/.bcm-main.XXXXXX)"
+          newsite="$(mktemp /etc/caddy/.bcm-site.XXXXXX)"
+          cleanup() { rm -f "$candidate" "$newsite"; }
+          trap cleanup EXIT
+          cat > "$newsite" <<'CADDY'
+          # managed by sanchuang-dev/jianqu-admin BCM
+          bcm-admin.proto.3cgroup.cn {
+            encode gzip
+            handle /api/device/* {
+              respond 404
+            }
+            handle_path /api/* {
+              reverse_proxy 127.0.0.1:18082
+            }
+            handle {
+              root * /srv/bcm/current/apps/admin/dist
+              header /build-meta.json Cache-Control "no-store"
+              try_files {path} /index.html
+              file_server
+            }
+          }
+
+          bcm-api.proto.3cgroup.cn {
+            @enroll {
+              method POST
+              path /api/device/v1/enroll
+            }
+            @admission {
+              method GET
+              path /api/device/v1/admission
+            }
+            handle @enroll {
+              uri strip_prefix /api
+              reverse_proxy 127.0.0.1:18082
+            }
+            handle @admission {
+              uri strip_prefix /api
+              reverse_proxy 127.0.0.1:18082
+            }
+            handle {
+              respond 404
+            }
+          }
+          CADDY
+          chmod 644 "$newsite"
+          cp "$main" "$candidate"
+          if ! grep -Fxq 'import /etc/caddy/bcm.caddy' "$candidate"; then
+            printf '\n# BCM site (managed by jianqu-admin)\nimport /etc/caddy/bcm.caddy\n' >> "$candidate"
+          fi
+          # Validate using the candidate site without replacing any live site or main file.
+          sed "s|^import /etc/caddy/bcm.caddy$|import $newsite|" "$candidate" > "$candidate.validate"
+          if ! caddy validate --config "$candidate.validate" --adapter caddyfile >/dev/null 2>&1; then
+            rm -f "$candidate.validate"; echo 'BCM candidate failed Caddy validation'; exit 1
+          fi
+          rm -f "$candidate.validate"
+          cmp -s "$main" "$backup/Caddyfile" || { echo 'Shared Caddy config changed; abort'; exit 1; }
+          if test -f "$backup/bcm.caddy"; then cmp -s "$site" "$backup/bcm.caddy"; else test ! -e "$site"; fi
+          chmod --reference="$main" "$candidate"
+          chown --reference="$main" "$candidate"
+          mv -f "$newsite" "$site"
+          mv -f "$candidate" "$main"
+          if ! caddy validate --config "$main" --adapter caddyfile >/dev/null 2>&1 || ! systemctl reload caddy; then
+            cp -p "$backup/Caddyfile" "$main"
+            if test -f "$backup/bcm.caddy"; then cp -p "$backup/bcm.caddy" "$site"; else rm -f "$site"; fi
+            systemctl reload caddy
+            echo 'BCM Caddy reload failed; previous configuration restored'; exit 1
+          fi
+          systemctl is-active --quiet caddy
+          echo 'BCM_CADDY_CONFIG_ACTIVE=yes'
+          REMOTE
+          for domain in bcm-admin.proto.3cgroup.cn bcm-api.proto.3cgroup.cn; do
+            ok=no
+            for i in $(seq 1 24); do
+              if status="$(curl -sS --connect-timeout 5 --max-time 10 -o /dev/null -w '%{http_code}' "https://$domain/" 2>/dev/null)" && [[ "$status" =~ ^[1-5][0-9][0-9]$ ]]; then
+                echo "BCM_TLS_VALID=$domain HTTP=$status"; ok=yes; break
+              fi
+              sleep 5
             done
-          fi
+            [[ "$ok" == yes ]] || { echo "::error::TLS unavailable for $domain"; exit 1; }
+          done
+          status="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://bcm-api.proto.3cgroup.cn/api/auth/session)"
+          [[ "$status" == 404 ]]
+          echo 'DEVICE_INGRESS_DENIES_STAFF=yes'
+          for domain in proto.3cgroup.cn local-life.proto.3cgroup.cn; do
+            curl -fsSL --connect-timeout 6 --max-time 15 "https://$domain/" -o /dev/null
+            echo "EXISTING_SITE_HEALTHY=$domain"
+          done
+  prod-inspect:
+    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.ref == 'refs/heads/feat/bcm-host-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect Baota supported ACME entry point without issuing or changing configuration
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.BT_PROD_SSH_HOST }}
+          SSH_USER: ${{ secrets.BT_PROD_SSH_USER }}
+          SSH_PORT: ${{ secrets.BT_PROD_SSH_PORT }}
+          SSHPASS: ${{ secrets.BT_PROD_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "$SSH_HOST" && -n "$SSH_USER" && "$SSH_PORT" =~ ^[0-9]+$ && -n "$SSHPASS" ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
+          known="$(mktemp)"
+          trap 'rm -f "$known"' EXIT
+          ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
+          [[ "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" == 'SHA256:wes08oYjJSHXxJ5hsJu5v5VzM78UaREuitW/MAn1Uvc' ]]
+          sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -eu
+          cd /www/server/panel
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          p=Path('class/acme_v2.py')
+          s=p.read_text()
+          t=ast.parse(s)
+          for n in ast.walk(t):
+              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(x in n.name.lower() for x in ('cert', 'apply', 'renew', 'order', 'verify', 'main')):
+                  print('ACME_FUNCTION', n.name, 'args='+','.join(a.arg for a in n.args.args), 'line='+str(n.lineno))
+          for n in t.body:
+              if isinstance(n, ast.If) and '__main__' in ast.unparse(n.test):
+                  print('ACME_MAIN_BEGIN')
+                  print('\n'.join(s.splitlines()[n.lineno-1:n.end_lineno])[:6500])
+                  print('ACME_MAIN_END')
+          PY
+          for cmd in certbot lego acme.sh; do command -v "$cmd" || true; done
+          for p in /www/server/panel/script/acme.py /www/server/panel/class/acme_v2.py /www/server/panel/pyenv/bin/certbot /www/server/panel/pyenv/bin/pip /usr/bin/apt-get /usr/bin/dnf /usr/bin/yum; do test ! -e "$p" || echo "AVAILABLE=$p"; done
           REMOTE
