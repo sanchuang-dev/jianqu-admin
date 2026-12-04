@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Only called by the reviewed environment-branch push job.
+set -euo pipefail
+[[ $# == 2 ]]
+target="$1"; artifact="$2"
+sha="$GITHUB_SHA"
+[[ "$sha" =~ ^[0-9a-f]{40}$ && "$GITHUB_REPOSITORY" == sanchuang-dev/jianqu-admin && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == "refs/heads/$target" ]]
+case "$target" in
+  test) fingerprint='SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw'; base=/srv/bcm; admin=bcm-admin.proto.3cgroup.cn; device=bcm-api.proto.3cgroup.cn; wrong=PROD ;;
+  prod) fingerprint='SHA256:wes08oYjJSHXxJ5hsJu5v5VzM78UaREuitW/MAn1Uvc'; base=/www/bcm; admin=bcm-admin.3cgroup.cn; device=bcm-api.3cgroup.cn; wrong=TEST ;;
+  *) exit 1 ;;
+esac
+for v in SSH_HOST SSH_USER SSH_PORT SSHPASS; do [[ -n "${!v:-}" ]] || { echo "::error::Missing $v"; exit 1; }; done
+[[ "$SSH_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$SSH_PORT" =~ ^[0-9]+$ ]]
+(cd "$artifact"; sha256sum -c SHA256SUMS)
+test "$(git rev-parse HEAD)" = "$sha"
+bash -n deploy/activate.sh
+known="$(mktemp)"
+trap 'rm -f "$known"' EXIT
+ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
+test "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" = "$fingerprint"
+opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1)
+remote() { sshpass -e ssh -T "${opts[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$@"; }
+tip() { git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$target" | cut -f1; }
+test "$(tip)" = "$sha"
+stage="$(remote "umask 077; mktemp -d '$base/incoming/.incoming.XXXXXXXX'")"
+[[ "$stage" =~ ^$base/incoming/\.incoming\.[a-zA-Z0-9]+$ ]]
+sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT" "$artifact/jianqu-admin-$sha.tar.gz" "$artifact/node" "$artifact/SHA256SUMS" deploy/activate.sh "$SSH_USER@$SSH_HOST:$stage/"
+test "$(tip)" = "$sha" || { echo 'Newer branch tip; refusing stale deployment'; exit 1; }
+remote "bash '$stage/activate.sh' '$target' '$sha' '$stage'"
+# Check actual public endpoint without ignoring TLS or following device redirects.
+curl -fsS --connect-timeout 8 --max-time 20 "https://$admin/api/healthz" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const x=JSON.parse(s);if(x.status!=="ok"||x.database!=="ready")process.exit(1)})'
+curl -fsS --max-time 20 "https://$admin/build-meta.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{if(JSON.parse(s).sourceSha!==process.argv[1])process.exit(1)})' "$sha"
+curl -fsS --max-time 20 "https://$admin/" > "$RUNNER_TEMP/bcm-index.html"
+curl -fsS --max-time 20 "https://$admin/system/runtime" > "$RUNNER_TEMP/bcm-deep.html"
+cmp -s "$RUNNER_TEMP/bcm-index.html" "$RUNNER_TEMP/bcm-deep.html"
+asset="$(grep -oE '(src|href)="/assets/[^"]+"' "$RUNNER_TEMP/bcm-index.html" | sed -n '1{s/^[^"]*"//;s/"$//;p;}')"
+test -n "$asset"
+curl -fsS --max-time 20 "https://$admin$asset" -o /dev/null
+test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "https://$admin/api/system/runtime")" = 401
+test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "https://$device/api/auth/session")" = 404
+test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "https://$admin/api/device/v1/admission")" = 404
+status="$(curl -sS --max-time 15 -D "$RUNNER_TEMP/bcm-device-headers" -o "$RUNNER_TEMP/bcm-device-error" -w '%{http_code}' -H "X-Jianqu-Environment: $wrong" "https://$device/api/device/v1/admission")"
+test "$status" = 409
+grep -qi '^cache-control:.*no-store' "$RUNNER_TEMP/bcm-device-headers"
+grep -qi '^x-request-id:' "$RUNNER_TEMP/bcm-device-headers"
+node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));if(!JSON.stringify(x).includes("environment_mismatch"))process.exit(1)' "$RUNNER_TEMP/bcm-device-error"
+remote "rm -rf -- '$stage'"
+echo "BCM_HTTPS_VERIFIED_SHA=$sha target=$target"
