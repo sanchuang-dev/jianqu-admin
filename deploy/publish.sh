@@ -15,6 +15,8 @@ for v in SSH_HOST SSH_USER SSH_PORT SSHPASS; do [[ -n "${!v:-}" ]] || { echo "::
 (cd "$artifact"; sha256sum -c SHA256SUMS)
 test "$(git rev-parse HEAD)" = "$sha"
 bash -n deploy/activate.sh
+bash -n deploy/ingress/apply.sh
+case "$target" in test) vhost=deploy/ingress/proto.caddy ;; prod) vhost=deploy/ingress/baota.conf ;; esac
 known="$(mktemp)"
 trap 'rm -f "$known"' EXIT
 ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
@@ -25,8 +27,9 @@ tip() { git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$t
 test "$(tip)" = "$sha"
 stage="$(remote "umask 077; mktemp -d '$base/incoming/.incoming.XXXXXXXX'")"
 [[ "$stage" =~ ^$base/incoming/\.incoming\.[a-zA-Z0-9]+$ ]]
-sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT" "$artifact/jianqu-admin-$sha.tar.gz" "$artifact/node" "$artifact/SHA256SUMS" deploy/activate.sh "$SSH_USER@$SSH_HOST:$stage/"
+sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT" "$artifact/jianqu-admin-$sha.tar.gz" "$artifact/node" "$artifact/SHA256SUMS" deploy/activate.sh deploy/ingress/apply.sh "$vhost" "$SSH_USER@$SSH_HOST:$stage/"
 test "$(tip)" = "$sha" || { echo 'Newer branch tip; refusing stale deployment'; exit 1; }
+remote "bash '$stage/apply.sh' '$target' '$stage/$(basename "$vhost")'"
 remote "bash '$stage/activate.sh' '$target' '$sha' '$stage'"
 # Check actual public endpoint without ignoring TLS or following device redirects.
 curl -fsS --connect-timeout 8 --max-time 20 "https://$admin/api/healthz" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const x=JSON.parse(s);if(x.status!=="ok"||x.database!=="ready")process.exit(1)})'
