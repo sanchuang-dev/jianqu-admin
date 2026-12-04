@@ -8,6 +8,7 @@ import type { Config } from '../config.js'
 import { brand } from '../brand.generated.js'
 import { seedAdminId, seedViewerId } from './seed-identities.js'
 import { acquireDatabaseGate } from './maintenance-gate.js'
+import { assertDeviceBinding } from './device-binding.js'
 
 const databaseName = 'database.sqlite'
 const manifestName = 'manifest.json'
@@ -73,6 +74,14 @@ function verifyLineage(db: DatabaseSync): number {
     const lf = sql.replace(/\r\n/g, '\n')
     const hashes = [digest(sql), digest(lf), digest(lf.replace(/\n/g, '\r\n'))]
     if (row.created_at !== entry.when || !hashes.includes(String(row.hash))) throw new Error('Database migration history differs from this application')
+    if (entry.tag === '0005_device_identity') {
+      for (const table of ['device_database_binding','device_pairing_codes','device_credentials','device_enroll_limits']) {
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) throw new Error('Required application table missing: ' + table)
+      }
+      for (const trigger of ['device_pairing_guard','device_credential_guard','device_pairing_terminal','device_credential_terminal','device_disable_identity']) {
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=?").get(trigger)) throw new Error('Required application trigger missing: ' + trigger)
+      }
+    }
     if (entry.tag === '0004_device_registry' && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='devices'").get()) {
       throw new Error('Required application table missing: devices')
     }
@@ -92,7 +101,10 @@ function verifyDatabase(db: DatabaseSync, config: Config): number {
   for (const table of ['users', 'sessions', 'login_limits', 'records']) {
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) throw new Error('Required application table missing: ' + table)
   }
-  if (config.secure && db.prepare('SELECT 1 FROM users WHERE id IN (?, ?) LIMIT 1').get(seedAdminId, seedViewerId)) {
+  const hasBinding = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='device_database_binding'").get()
+  const binding = hasBinding ? db.prepare('SELECT environment,deployment_id FROM device_database_binding WHERE singleton=1').get() : undefined
+  assertDeviceBinding(config.deviceBinding, binding ? { environment: binding.environment, deployment_id: binding.deployment_id } : undefined)
+  if ((config.secure || config.deviceBinding) && db.prepare('SELECT 1 FROM users WHERE id IN (?, ?) LIMIT 1').get(seedAdminId, seedViewerId)) {
     throw new Error('Production refuses development seed accounts')
   }
   return migrations
@@ -104,7 +116,20 @@ function inspectStandalone(path: string, config: Config, revokeSessions = false)
     if (db.prepare('PRAGMA journal_mode=DELETE').get()?.journal_mode !== 'delete') throw new Error('Cannot normalize snapshot journal')
     const migrations = verifyDatabase(db, config)
     if (revokeSessions) {
-      db.exec('DELETE FROM sessions')
+      // The candidate is offline. Never reactivate authorization from a past snapshot.
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        db.exec('DELETE FROM sessions')
+        if (config.deviceBinding) {
+          const now = Date.now()
+          const affected = "id IN (SELECT device_id FROM device_credentials WHERE revoked_at IS NULL UNION SELECT device_id FROM device_pairing_codes WHERE consumed_at IS NULL AND invalidated_at IS NULL)"
+          if (db.prepare('SELECT 1 FROM devices WHERE ' + affected + ' AND revision >= 9007199254740991').get()) throw new Error('Device revision exhausted')
+          db.prepare('UPDATE devices SET revision=revision+1,updated_at=max(updated_at,?) WHERE ' + affected).run(now)
+          db.prepare("UPDATE device_credentials SET revoked_at=max(issued_at,?),revocation_reason='restore' WHERE revoked_at IS NULL").run(now)
+          db.prepare("UPDATE device_pairing_codes SET invalidated_at=max(issued_at,?),invalidation_reason='restore' WHERE consumed_at IS NULL AND invalidated_at IS NULL").run(now)
+        }
+        db.exec('COMMIT')
+      } catch (error) { db.exec('ROLLBACK'); throw error }
       verifyDatabase(db, config)
     }
     return migrations
@@ -199,7 +224,7 @@ export async function restoreDatabase(config: Config, input: { from: string; con
     else if (existsSync(target)) throw new Error('Restore target appeared during maintenance')
     noSidecars(target)
     renameSync(candidate, target) // same filesystem, atomic replacement
-    return { database: target, recovery, migrations, sessionsRevoked: true }
+    return { database: target, recovery, migrations, sessionsRevoked: true, deviceCredentialsRevoked: config.deviceBinding !== null }
   } catch (error) {
     if (recovery) throw new Error('Restore failed; pre-restore backup retained at ' + recovery, { cause: error })
     throw error

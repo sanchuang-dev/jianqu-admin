@@ -86,7 +86,7 @@ export function deviceRoutes(db: Database, config: Config) {
     if (!id.success) return fail(c, 'invalid_input')
     const parsed = deviceStatusInputSchema.safeParse(await jsonInput(c))
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
-    // DEVICE-01C must extend this transaction to revoke credentials and unused pairing codes.
+    // The database disable trigger revokes credentials and pending codes in this same audited transaction.
     const [[row]] = await db.batch([
       db.update(devices).set({ status: parsed.data.status, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor))).returning(),
       auditSuccess(db, c, actor, { action: 'device.status', resourceType: 'device', resourceId: id.data }, { enabled: parsed.data.status === 'enabled' }),
