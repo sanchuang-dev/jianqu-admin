@@ -36,10 +36,17 @@ async function fileBytes(path: string, absentIsZero = false) {
   try { return (await stat(path)).size }
   catch (error) { return absentIsZero && (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : null }
 }
+export function reportedMemoryLimit(value: number): number | null {
+  // Linux can report an unlimited cgroup sentinel beyond JS safe integers.
+  return Number.isSafeInteger(value) && value > 0 ? value : null
+}
 async function diskUsage(path: string) {
   try {
     const disk = await statfs(dirname(path))
-    return { totalBytes: disk.blocks * disk.bsize, availableBytes: disk.bavail * disk.bsize }
+    const totalBytes = disk.blocks * disk.bsize
+    const availableBytes = disk.bavail * disk.bsize
+    return Number.isSafeInteger(totalBytes) && totalBytes >= 0 && Number.isSafeInteger(availableBytes) && availableBytes >= 0
+      ? { totalBytes, availableBytes } : null
   } catch { return null }
 }
 /** One bounded, on-demand sampler per app; no interval, worker, or persistent history.
@@ -71,9 +78,10 @@ export function createRuntimeSampler(db: Database, config: Config) {
       sampledAt: Date.now(),
       sampleWindowMs: rates ? round(rates.elapsed) : null,
       environment: config.environment,
+      deploymentEnvironment: config.deviceBinding?.environment ?? null,
       runtime: { platform: process.platform, architecture: process.arch, osRelease: os.release(), nodeVersion: process.version, appVersion: config.appVersion, buildId: config.buildId, appId: brand.appId },
       system: { scope: 'os-reported', logicalCpus: cpu.system.cores, cpuPercent: rates?.system ?? null, memoryTotalBytes: os.totalmem(), memoryAvailableBytes: os.freemem(), disk },
-      process: { cpuPercent: rates?.process ?? null, rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal, uptimeSeconds: process.uptime(), memoryLimitBytes: limit > 0 ? limit : null, availableParallelism: os.availableParallelism() },
+      process: { cpuPercent: rates?.process ?? null, rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal, uptimeSeconds: process.uptime(), memoryLimitBytes: reportedMemoryLimit(limit), availableParallelism: os.availableParallelism() },
       database: { engine: 'sqlite', ready, queryMs, mainFileBytes, walFileBytes },
     })
   }

@@ -66,11 +66,12 @@ export function RuntimePage({ session }: { session: Session }) {
       <Card title="资源趋势" extra={<Typography.Text type="secondary">本次打开页面 · 最多 60 个采样</Typography.Text>}><Chart option={option} label="系统 CPU 和内存使用趋势" height={260} /></Card>
       <Row gutter={[12, 12]} className="runtime-card-row" align="stretch">
         <Col xs={24} xl={12}><Card title="运行环境"><Descriptions column={1} size="small" items={[
-          { key: 'env', label: '环境', children: snapshot.environment },
+          { key: 'env', label: '业务环境', children: snapshot.deploymentEnvironment === 'TEST' ? 'TEST · Proto / 隔离联调' : snapshot.deploymentEnvironment === 'PROD' ? 'PROD · 正式环境' : snapshot.environment === 'development' ? '本地开发' : '未绑定' },
+          { key: 'runtimeEnv', label: 'Node 运行模式', children: snapshot.environment },
           { key: 'os', label: '操作系统', children: snapshot.runtime.platform + ' / ' + snapshot.runtime.architecture + ' / ' + snapshot.runtime.osRelease },
           { key: 'node', label: 'Node.js', children: snapshot.runtime.nodeVersion },
-          { key: 'version', label: 'API 版本', children: snapshot.runtime.appVersion },
-          { key: 'build', label: '构建标识', children: snapshot.runtime.buildId ?? '未注入' },
+          { key: 'version', label: '后台版本', children: snapshot.runtime.appVersion },
+          { key: 'build', label: '运行构建', children: snapshot.runtime.buildId ? <Typography.Text copyable style={{ overflowWrap: 'anywhere' }}>{snapshot.runtime.buildId}</Typography.Text> : '未注入' },
           { key: 'id', label: '应用 ID', children: snapshot.runtime.appId },
           { key: 'parallel', label: '可用并行度', children: snapshot.process.availableParallelism },
           { key: 'limit', label: '进程约束内存', children: bytesLabel(snapshot.process.memoryLimitBytes) },

@@ -8,7 +8,7 @@ import * as schema from './schema.js'
 import { inArray } from 'drizzle-orm'
 import { seedAdminId, seedViewerId } from './seed-identities.js'
 import type { Config } from '../config.js'
-import { acquireDatabaseGate } from './maintenance-gate.js'
+import { acquireDatabaseGate, registerDatabaseClient } from './maintenance-gate.js'
 import { initializeDeviceBinding, verifyDeviceBinding } from './device-binding.js'
 export function databaseFor(client: Client) { return drizzle(client, { schema }) }
 export type Database = ReturnType<typeof databaseFor>
@@ -39,6 +39,15 @@ export async function openDatabase(config: Config) {
       if (!existing) await initializeDeviceBinding(client, config)
       else await verifyDeviceBinding(client, config)
       if (config.secure || config.deviceBinding) await rejectSeedAccounts(databaseFor(client))
+      const unregister = registerDatabaseClient(config.databasePath)
+      const close = client.close.bind(client)
+      let closed = false
+      client.close = () => {
+        if (closed) return
+        close()
+        unregister()
+        closed = true
+      }
       return client
     } catch (error) { client.close(); throw error }
   } finally { release() }

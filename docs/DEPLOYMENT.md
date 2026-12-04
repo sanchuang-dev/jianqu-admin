@@ -1,5 +1,7 @@
 # Deployment guide — Docker-first
 
+For this application, [BCM release contract](JIANQU-RELEASE.md) is the authoritative environment and publishing policy. This inherited guide remains technical reference.
+
 Status: guidance, not an implemented deployment subsystem. Applies to applications generated from this Starter. The owning application must implement and verify its actual deployment before going online. No Dockerfiles, Compose stack or release automation are shipped by this guide. The implemented SQLite maintenance CLI is documented in [database maintenance](DATABASE-MAINTENANCE.md).
 
 ## 1. Recommended topology

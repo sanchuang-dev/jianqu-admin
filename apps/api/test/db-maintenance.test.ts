@@ -63,6 +63,7 @@ describe('SQLite backup and restore with real database files', () => {
       expect(existsSync(snapshot(result.directory) + '-wal')).toBe(false)
       await expect(restore(config, result.directory)).rejects.toThrow(/busy|quiesced/)
       expect(existsSync(config.databasePath + '.maintenance-lock')).toBe(false)
+      expect(readdirSync(config.databasePath + '.active-clients')).toHaveLength(1)
       await client.execute("INSERT INTO records VALUES ('later', 'later write', '', 2, 2)")
       expect((await client.execute('SELECT count(*) AS n FROM records')).rows[0]?.n).toBe(2)
       expect(titles(snapshot(result.directory))).toEqual(['WAL record'])

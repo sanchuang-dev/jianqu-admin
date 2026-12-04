@@ -1,11 +1,13 @@
-name: Foundation CI
+name: Jianqu Admin CI and release package
 on:
   push:
-    branches: [main]
+    branches: [dev, test, prod]
   pull_request:
-    branches: [main]
+    branches: [dev, test, prod]
+  workflow_dispatch:
 permissions:
   contents: read
+  pull-requests: read
 jobs:
   check:
     strategy:
@@ -22,6 +24,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - name: Validate deployment scripts
+        if: runner.os == 'Linux'
+        run: bash -n deploy/activate.sh && bash -n deploy/publish.sh && bash -n deploy/ingress/apply.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm smoke
@@ -31,3 +36,80 @@ jobs:
       - name: Real admin browser smoke
         if: runner.os == 'Linux'
         run: pnpm test:browser
+      - name: Assemble and verify immutable Linux release
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/jianqu-bundle"
+          mkdir -p "$bundle/apps"
+          pnpm --filter @starter/api deploy --legacy --prod "$bundle/apps/api"
+          node scripts/package-release.mjs "$bundle" "$GITHUB_SHA"
+          tar -C "$bundle" -czf "$RUNNER_TEMP/jianqu-admin-$GITHUB_SHA.tar.gz" .
+          mkdir "$RUNNER_TEMP/jianqu-relocated"
+          tar -C "$RUNNER_TEMP/jianqu-relocated" -xzf "$RUNNER_TEMP/jianqu-admin-$GITHUB_SHA.tar.gz"
+          node scripts/verify-release.mjs "$RUNNER_TEMP/jianqu-relocated"
+          cd "$RUNNER_TEMP"
+          install -m 0755 "$(command -v node)" node
+          sha256sum "jianqu-admin-$GITHUB_SHA.tar.gz" node > SHA256SUMS
+      - name: Upload verified release candidate
+        if: runner.os == 'Linux' && github.event_name != 'pull_request' && (github.ref_name == 'test' || github.ref_name == 'prod')
+        uses: actions/upload-artifact@v4
+        with:
+          name: jianqu-admin-${{ github.ref_name }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/jianqu-admin-${{ github.sha }}.tar.gz
+            ${{ runner.temp }}/SHA256SUMS
+            ${{ runner.temp }}/node
+          if-no-files-found: error
+
+  deploy:
+    needs: check
+    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.event_name == 'push' && (github.ref_name == 'test' || github.ref_name == 'prod')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: bcm-publish-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Require the exact merged environment promotion
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF_NAME" in test) from=dev ;; prod) from=test ;; *) exit 1 ;; esac
+          count="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq "[.[] | select(.base.ref == \"$GITHUB_REF_NAME\" and .head.ref == \"$from\" and .head.repo.full_name == \"$GITHUB_REPOSITORY\" and .merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\")] | length")"
+          test "$count" -ge 1 || { echo "::error::Only reviewed $from -> $GITHUB_REF_NAME merge commits may publish"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: jianqu-admin-${{ github.ref_name }}-${{ github.sha }}
+          path: transfer
+      - name: Install SSH transport
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
+      - name: Publish Proto
+        if: github.ref_name == 'test'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
+        run: bash deploy/publish.sh test transfer
+      - name: Publish Baota
+        if: github.ref_name == 'prod'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SSH_HOST: ${{ secrets.BT_PROD_SSH_HOST }}
+          SSH_USER: ${{ secrets.BT_PROD_SSH_USER }}
+          SSH_PORT: ${{ secrets.BT_PROD_SSH_PORT }}
+          SSHPASS: ${{ secrets.BT_PROD_SSH_PASSWORD }}
+        run: bash deploy/publish.sh prod transfer

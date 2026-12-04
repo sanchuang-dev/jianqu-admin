@@ -8,6 +8,7 @@ dist/
 *.sqlite-shm
 *.sqlite-journal
 *.maintenance-lock/
+*.active-clients/
 .restore-*/
 backups/
 

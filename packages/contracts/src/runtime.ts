@@ -5,6 +5,7 @@ export const runtimeSchema = z.object({
   sampledAt: z.number().int().nonnegative(),
   sampleWindowMs: z.number().nonnegative().nullable(),
   environment: z.enum(['development', 'test', 'production']),
+  deploymentEnvironment: z.enum(['TEST', 'PROD']).nullable().optional(),
   runtime: z.object({ platform: z.string(), architecture: z.string(), osRelease: z.string(), nodeVersion: z.string(), appVersion: z.string(), buildId: z.string().nullable(), appId: z.string() }),
   system: z.object({
     scope: z.literal('os-reported'),
