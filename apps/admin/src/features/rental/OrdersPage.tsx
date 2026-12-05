@@ -61,6 +61,11 @@ export function OrdersPage({ session }: { session: Session }) {
       return api.getRentalOrder(detailId, signal)
     },
   })
+  const reconcile = useMutation({
+    mutationFn: ({ id, close }: { id: string; close: boolean }) => api.reconcileNativeOrder(id, close, session.csrfToken),
+    onSuccess: async row => { feedback.success(row.orderState === 'closed' ? '已核查：订单关闭' : row.paymentState === 'paid' ? '已核查：确认收款' : '渠道核查完成，请查看订单状态'); await client.invalidateQueries({ queryKey: key }) },
+    onError: feedback.failure,
+  })
   const close = useMutation({
     mutationFn: (id: string) => api.closeRentalOrder(id, session.csrfToken),
     onSuccess: async () => { feedback.success('订单已关闭'); await client.invalidateQueries({ queryKey: key }) },
@@ -96,6 +101,8 @@ export function OrdersPage({ session }: { session: Session }) {
           ...(admin && row.orderState === 'open' && row.paymentState === 'pending' && row.payment?.channel !== 'wechat_native' ? [{ key: 'close', label: '关闭', danger: true, disabled: close.isPending, onClick: () => closeOrder(row) }] : []),
         ]} />}
     <Modal title="租赁订单详情" open={detailId !== null} onCancel={() => setDetailId(null)} width={760} footer={<Space>
+      {admin && detail.data?.payment?.channel === 'wechat_native' && detail.data.payment.state === 'pending' && <Button loading={reconcile.isPending} onClick={() => reconcile.mutate({ id: detail.data!.orderId, close: false })}>微信查单</Button>}
+      {admin && detail.data?.payment?.channel === 'wechat_native' && detail.data.payment.state === 'pending' && <Button danger disabled={reconcile.isPending} onClick={() => { const id = detail.data!.orderId; modal.confirm({ title: '请求微信关单？', content: '仅在渠道确认后关闭订单，已付款订单不会被强制关闭。', onOk: () => reconcile.mutateAsync({ id, close: true }) }) }}>请求微信关单</Button>}
       {admin && detail.data && detail.data.orderState === 'open' && detail.data.paymentState === 'pending' && detail.data.payment?.channel !== 'wechat_native' && <Button danger onClick={() => closeOrder(detail.data)}>关闭订单</Button>}
       {detail.data && <Button onClick={() => { setDetailId(null); navigate('/system/audit?resourceId=' + encodeURIComponent(detail.data.orderId)) }}>查看操作日志</Button>}
       <Button onClick={() => setDetailId(null)}>关闭</Button>
