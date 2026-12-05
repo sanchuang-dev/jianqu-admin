@@ -15,7 +15,8 @@ const origin = 'http://127.0.0.1:' + ports.admin
 const password = 'smoke-only-' + randomUUID()
 const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: String(ports.api), DATABASE_PATH: join(directory, 'smoke.sqlite'), TRUSTED_ORIGINS: [origin, ...(ports.web === undefined ? [] : ['http://127.0.0.1:' + ports.web])].join(','), SESSION_TTL_HOURS: '24' }
 // Browser acceptance exercises the dedicated isolated TEST environment, never the real dev database.
-if (process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
+const nativeBrowser = process.argv.includes('--native-browser')
+if (nativeBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
 const processes = []
 async function assertFree(port) {
   const server = createServer()
@@ -82,7 +83,8 @@ try {
     finally { client.close() }
   `], { cwd: root, env, input: password, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000 })
   assert.equal(bootstrap.status, 0, 'Isolated admin bootstrap failed: ' + bootstrap.stderr?.toString())
-  let api = start('api', 'apps/api', 'dist/index.js')
+  const apiEntry = nativeBrowser ? 'test/fixtures/native-browser-server.mjs' : 'dist/index.js'
+  let api = start('api', 'apps/api', apiEntry)
   const expected = { status: 'ok', database: 'ready' }
   assert.deepEqual(await (await fetchReady('http://127.0.0.1:' + ports.api + '/healthz', api)).json(), expected)
   console.log('PASS API HTTP + real file SQLite')
@@ -109,14 +111,17 @@ try {
   console.log('PASS HTTP authentication, CSRF rejection and create')
   await stop(api)
   await assertFree(ports.api)
-  api = start('api-restart', 'apps/api', 'dist/index.js')
+  api = start('api-restart', 'apps/api', apiEntry)
   await fetchReady('http://127.0.0.1:' + ports.api + '/healthz', api)
   assert.equal((await request('/auth/session', 'GET', undefined, headers)).status, 200)
   assert.deepEqual(await (await request('/records/' + row.id, 'GET', undefined, headers)).json(), row)
   assert.equal((await request('/auth/logout', 'POST', undefined, headers)).status, 204)
   assert.equal((await request('/records', 'GET', undefined, headers)).status, 401)
   console.log('PASS process restart preserves session and record; logout revokes session')
-  if (process.argv.includes('--pairing-only')) {
+  if (nativeBrowser) {
+    const { checkNativeBrowser } = await import('./native-browser.mjs')
+    await checkNativeBrowser(origin, password)
+  } else if (process.argv.includes('--pairing-only')) {
     const { chromium, expect } = await import('@playwright/test')
     const { checkPairingBrowser } = await import('./pairing-browser.mjs')
     const browser = await chromium.launch({channel:process.env.STARTER_BROWSER_CHANNEL||undefined,headless:true})
