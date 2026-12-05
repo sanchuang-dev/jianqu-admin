@@ -106,6 +106,10 @@ export class NativeProtocol {
     validate(credentials)
   }
 
+  merchantMatches(appId: string | null, mchid: string | null) {
+    return appId === this.credentials.appId && mchid === this.credentials.mchid
+  }
+
   private async request(method: 'GET' | 'POST', path: string, body = ''): Promise<unknown> {
     const c = this.credentials
     try {
