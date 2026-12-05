@@ -175,7 +175,7 @@ export const rentalLeases = sqliteTable('rental_leases', {
   startsAt: integer('starts_at').notNull(),
   endsAt: integer('ends_at').notNull(),
   termMonths: integer('term_months').notNull(),
-  termPolicy: text('term_policy', { enum: ['test_30_day_month'] }).notNull(),
+  termPolicy: text('term_policy', { enum: ['test_30_day_month','fixed_30_day_month'] }).notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('rental_leases_device_end').on(table.deviceId, table.endsAt, table.id)])
 

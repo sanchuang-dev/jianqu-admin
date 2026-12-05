@@ -124,7 +124,7 @@ export function OrdersPage({ session }: { session: Session }) {
         ] : [{ key: 'none', label: '支付', children: '无支付意图' }]} />
         <Descriptions title="租约" column={2} size="small" items={detail.data.lease ? [
           { key: 'lease', label: '租约号', children: <Typography.Text copyable>{detail.data.lease.leaseId}</Typography.Text> },
-          { key: 'policy', label: '租期策略', children: detail.data.lease.termPolicy + '（测试）' },
+          { key: 'policy', label: '租期策略', children: detail.data.lease.termPolicy === 'fixed_30_day_month' ? '固定 30 天/月' : '固定 30 天/月（测试）' },
           { key: 'start', label: '开始', children: dateTime(detail.data.lease.startsAt) },
           { key: 'end', label: '结束', children: dateTime(detail.data.lease.endsAt) },
         ] : [{ key: 'none', label: '租约', children: detail.data.paymentState === 'paid' && detail.data.fulfillmentState === 'failed' ? '已收款但未生成租约，需人工处置，不得要求再次付款。' : '尚未履约' }]} />

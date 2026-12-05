@@ -4,6 +4,9 @@ bcm-admin.proto.3cgroup.cn {
   handle /api/device/* {
     respond 404
   }
+  handle /api/payments/* {
+    respond 404
+  }
   handle_path /api/* {
     reverse_proxy 127.0.0.1:18082
   }
@@ -16,6 +19,14 @@ bcm-admin.proto.3cgroup.cn {
 }
 
 bcm-api.proto.3cgroup.cn {
+  @wechatNotify {
+    method POST
+    path /api/payments/wechat/notify
+  }
+  handle @wechatNotify {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
   @enroll {
     method POST
     path /api/device/v1/enroll

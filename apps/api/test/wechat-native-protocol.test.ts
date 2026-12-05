@@ -8,7 +8,7 @@ import { bootstrapAdmin } from '../src/auth/bootstrap.js'
 import { createApp } from '../src/app.js'
 import { prepareOrder, latestIntent } from '../src/rental/service.js'
 import { submitNativeOrder, reconcileNativeOrder, acceptNativeNotification } from '../src/rental/native-payment.js'
-import { devicePairingSchema, deviceEnrollSchema, sessionSchema, rentalOrderSchema } from '@starter/contracts'
+import { devicePairingSchema, deviceEnrollSchema, sessionSchema, rentalOrderSchema, deviceAdmissionSchema } from '@starter/contracts'
 import { NativeProtocol, stableNativeTradeNo, type NativeCredentials } from '../src/wechat-pay/native-protocol.js'
 
 const now = Date.parse('2026-12-05T08:00:00Z')
@@ -121,7 +121,7 @@ describe('PAY-01 Native protocol without external money or secrets', () => {
 })
 
 describe('PAY-01 persisted Native lifecycle (isolated database and signed provider fixtures)', () => {
-  it('reserves a stable merchant number, survives ambiguous submit, verifies close and records paid facts without unapproved grants', async () => {
+  it('reserves a stable merchant number, survives ambiguous submit, verifies close and records paid facts and grants the approved fixed month exactly once', async () => {
     if (!process.env.STARTER_TEST_DIR) throw new Error('Use isolated test runner')
     const dir = mkdtempSync(join(process.env.STARTER_TEST_DIR, 'native-'))
     const config = loadConfig({ NODE_ENV: 'production', TRUSTED_ORIGINS: 'https://admin.example.com',
@@ -211,12 +211,84 @@ describe('PAY-01 persisted Native lifecycle (isolated database and signed provid
       expect((await reconcileNativeOrder(db, provider, secondIntent.id, randomUUID())).ok).toBe(true)
       expect((await acceptNativeNotification(db, provider, Buffer.from(raw), signed, randomUUID())).ok).toBe(true)
       expect(rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + secondId, 'GET', deviceAuth)).json())).toMatchObject({
-        paymentState: 'paid', fulfillmentState: 'failed', lease: null,
+        paymentState: 'paid', fulfillmentState: 'fulfilled', lease: { termPolicy: 'fixed_30_day_month' },
         payment: { channel: 'wechat_native', providerState: 'paid', state: 'succeeded', codeUrl: null },
       })
       expect((await client.execute({ sql: 'SELECT count(*) AS n FROM payment_events WHERE intent_id=?', args: [secondIntent.id] })).rows[0]?.n).toBe(1)
-      expect((await client.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(0)
-      expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(0)
+      expect((await client.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(1)
+      expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(1)
+      const first = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + secondId, 'GET', deviceAuth)).json())
+      expect(first.lease!.endsAt - first.lease!.startsAt).toBe(30 * 86400000)
+
+      // Real public device route and raw callback with the provider isolated at
+      // the signed HTTP boundary. Credentials are generated fixtures only.
+      let submits = 0
+      let nativeTrade = ''
+      let paid = false
+      let holdQuery: Promise<void> | undefined
+      let queryEntered: (() => void) | undefined
+      const nativeFetch: typeof fetch = async (input, init) => {
+        const path = new URL(String(input)).pathname
+        if (init?.method === 'POST' && path === '/v3/pay/transactions/native') {
+          submits++
+          const body = JSON.parse(String(init.body)) as { out_trade_no: string; amount: { total: number } }
+          nativeTrade = body.out_trade_no
+          expect(body.amount.total).toBe(18000)
+          return response({ code_url: 'weixin://wxpay/bizpayurl?pr=runtime-fixture' }, 200, Date.now())
+        }
+        expect(path).toBe('/v3/pay/transactions/out-trade-no/' + nativeTrade)
+        queryEntered?.()
+        if (holdQuery) await holdQuery
+        return response({ ...base, out_trade_no: nativeTrade, transaction_id: '42000000000000000002',
+          trade_state: paid ? 'SUCCESS' : 'NOTPAY', success_time: new Date().toISOString() }, 200, Date.now())
+      }
+      const nativeConfig = { ...config, rentalTestSimulated: false, nativeCredentials: c, nativeEnabled: true }
+      app = createApp(client, { ...nativeConfig, nativeEnabled: false }, nativeFetch)
+      const disabled = await request('/device/v1/rental-orders', 'POST', deviceAuth, { planId, idempotencyKey: randomUUID() })
+      expect(disabled.status).toBe(404)
+      expect(submits).toBe(0)
+      app = createApp(client, nativeConfig, nativeFetch)
+      const nativeKey = randomUUID()
+      const createdViaHttp = await request('/device/v1/rental-orders', 'POST', deviceAuth, { planId, idempotencyKey: nativeKey })
+      expect(createdViaHttp.status).toBe(201)
+      const third = rentalOrderSchema.parse(await createdViaHttp.json())
+      expect(third.payment).toMatchObject({ channel: 'wechat_native', providerState: 'payable', codeUrl: 'weixin://wxpay/bizpayurl?pr=runtime-fixture' })
+      const repeated = await request('/device/v1/rental-orders', 'POST', deviceAuth, { planId, idempotencyKey: nativeKey })
+      expect(repeated.status).toBe(200)
+      expect(rentalOrderSchema.parse(await repeated.json()).orderId).toBe(third.orderId)
+      expect(submits).toBe(1)
+
+      // A slow provider query cannot hold the shared DB gate and block health/admission.
+      let releaseQuery!: () => void
+      holdQuery = new Promise<void>(resolve => { releaseQuery = resolve })
+      const entered = new Promise<void>(resolve => { queryEntered = resolve })
+      const poll = request('/device/v1/rental-orders/' + third.orderId, 'GET', deviceAuth)
+      await entered
+      try {
+        const health = await Promise.race([app.request('/healthz'), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('provider held database gate')), 2000))])
+        expect(health.status).toBe(200)
+      } finally { releaseQuery() }
+      expect((await poll).status).toBe(200)
+      holdQuery = undefined
+      queryEntered = undefined
+
+      const thirdSuccess = { ...base, out_trade_no: nativeTrade, transaction_id: '42000000000000000002', success_time: new Date().toISOString() }
+      const thirdRaw = notification(thirdSuccess)
+      const thirdHeaders = headers(thirdRaw, String(Math.floor(Date.now() / 1000)))
+      const notify = (body: string) => app.request('/payments/wechat/notify', { method: 'POST', headers: thirdHeaders, body })
+      expect((await notify(thirdRaw + ' ')).status).toBe(409)
+      paid = true
+      const [callback, query] = await Promise.all([notify(thirdRaw), request('/device/v1/rental-orders/' + third.orderId, 'GET', deviceAuth)])
+      expect(callback.status).toBe(204)
+      expect(query.status).toBe(200)
+      expect((await notify(thirdRaw)).status).toBe(204)
+      const renewed = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + third.orderId, 'GET', deviceAuth)).json())
+      expect(renewed).toMatchObject({ paymentState: 'paid', fulfillmentState: 'fulfilled', lease: { termPolicy: 'fixed_30_day_month', startsAt: first.lease!.endsAt } })
+      expect(renewed.lease!.endsAt - renewed.lease!.startsAt).toBe(30 * 86400000)
+      expect((await client.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(2)
+      expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(2)
+      const admission = deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth)).json())
+      expect(admission).toMatchObject({ accessState: 'ACTIVE', leaseExpiresAt: renewed.lease!.endsAt })
       expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([])
     } finally { client.close() }
   }, 60000)

@@ -16,10 +16,13 @@ import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
+import { NativeProtocol } from './wechat-pay/native-protocol.js'
+import { acceptNativeNotification } from './rental/native-payment.js'
 const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
-export function createApp(database: Client, config: Config = loadConfig({})) {
+export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch) {
   const db = databaseFor(database)
   const app = new Hono<Env>()
+  const native = config.nativeCredentials ? new NativeProtocol(config.nativeCredentials, nativeFetch) : null
   const run = gates.get(database) ?? connectionGate()
   gates.set(database, run)
   app.use('*', async (c, next) => {
@@ -30,13 +33,12 @@ export function createApp(database: Client, config: Config = loadConfig({})) {
   app.use('/device/v1/*', deviceEnvironmentGuard(config))
   app.use('*', bodyLimit({ maxSize: 16384, onError: c => fail(c, 'body_too_large') }))
   app.use('*',async(c,next)=>{
+    // Native routes gate each database phase themselves, never the external I/O.
+    if (c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify') return next()
     const parts = c.req.path.split('/'), action = parts[3]
     const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
-      c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') ||
-      c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/')) ||
-      // Reading an expired order closes it in an interactive write transaction.
-      (c.req.method === 'GET' && c.req.path.startsWith('/device/v1/rental-orders/'))
+      c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/'))
     await run(exclusive,next)
   })
   app.onError((_error, c) => {
@@ -56,7 +58,16 @@ export function createApp(database: Client, config: Config = loadConfig({})) {
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
-  app.route('/device/v1', rentalDeviceRoutes(db,config))
+  app.route('/device/v1', rentalDeviceRoutes(db,config,run,native))
+  app.post('/payments/wechat/notify', async c => {
+    c.header('Cache-Control', 'no-store')
+    if (!native) return fail(c, 'not_found')
+    // Signature verification requires the original, unparsed request bytes.
+    const raw = Buffer.from(await c.req.arrayBuffer())
+    const result = await acceptNativeNotification(db, native, raw, c.req.raw.headers, c.get('requestId'), run)
+    if (!result.ok) return fail(c, result.code)
+    return c.body(null, 204)
+  })
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental', rentalAdminRoutes(db, config))
   return app

@@ -26,8 +26,12 @@ it('loads only explicit protected Native credentials and refuses simulated coexi
     DATABASE_PATH: join(dir, 'db.sqlite'), DEVICE_API_ENV: 'TEST', DEVICE_DB_ID: randomUUID(),
     DEVICE_PAIRING_KEY: randomBytes(32).toString('hex') }
   expect(loadConfig(env).nativeCredentials).toBeNull()
+  expect(loadConfig(env).nativeEnabled).toBe(false)
+  expect(() => loadConfig({ ...env, RENTAL_WECHAT_NATIVE_ENABLED: '1' })).toThrow(/requires merchant credentials/)
   const configured = { ...env, RENTAL_WECHAT_NATIVE_CONFIG_FILE: manifest }
   expect(loadConfig(configured).nativeCredentials?.mchid).toBe(descriptor.mchid)
+  expect(loadConfig(configured).nativeEnabled).toBe(false)
+  expect(loadConfig({ ...configured, RENTAL_WECHAT_NATIVE_ENABLED: '1' }).nativeEnabled).toBe(true)
   expect(() => loadConfig({ ...configured, RENTAL_TEST_SIMULATED: '1' })).toThrow(/non-simulated/)
   expect(() => loadConfig({ ...configured, DEVICE_API_ENV: undefined, DEVICE_DB_ID: undefined, DEVICE_PAIRING_KEY: undefined })).toThrow(/dedicated/)
   expect(() => loadConfig({ ...configured, RENTAL_WECHAT_NATIVE_CONFIG_FILE: 'relative.json' })).toThrow(/Invalid WeChat Native credential configuration/)
