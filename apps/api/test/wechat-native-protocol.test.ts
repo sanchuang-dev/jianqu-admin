@@ -347,6 +347,31 @@ describe('PAY-01 persisted Native lifecycle (isolated database and signed provid
       expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(3)
       await app.reconcileNativePayments()
       expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(3)
+      // Exhaustion and persistent cancellation cannot mint another payable order.
+      let lostAttempts = 0
+      let lostBody = ''
+      const lostFetch: typeof fetch = async (_, init) => {
+        if (init?.method === 'POST') {
+          lostAttempts++
+          if (lostAttempts === 1) lostBody = String(init.body)
+          else expect(String(init.body)).toBe(lostBody)
+          throw new Error('lost submit')
+        }
+        return response({ code: 'ORDER_NOT_EXIST' }, 404, Date.now())
+      }
+      app = createApp(client, nativeConfig, lostFetch)
+      const fifthResponse = await request('/device/v1/rental-orders', 'POST', deviceAuth, { planId, idempotencyKey: randomUUID() })
+      expect(fifthResponse.status).toBe(201)
+      const fifth = rentalOrderSchema.parse(await fifthResponse.json())
+      for (let i = 0; i < 4; i++) await app.reconcileNativePayments()
+      expect(lostAttempts).toBe(3)
+      const fifthPath = '/rental/orders/' + fifth.orderId + '/reconcile'
+      expect((await request(fifthPath, 'POST', auth, { close: true })).status).toBe(503)
+      expect(await latestIntent(db, fifth.orderId)).toMatchObject({ state: 'pending', providerState: 'uncertain', submitAttempts: 3, codeUrl: null, closeRequestedAt: expect.any(Number) })
+      expect((await request('/device/v1/rental-orders', 'POST', deviceAuth, { planId, idempotencyKey: randomUUID() })).status).toBe(409)
+      await app.reconcileNativePayments()
+      expect(lostAttempts).toBe(3)
+      expect((await client.execute({ sql: "SELECT count(*) AS n FROM audit_events WHERE resource_id=? AND action='rental_order.channel_close_request' AND actor_role='admin'", args: [fifth.orderId] })).rows[0]?.n).toBe(1)
       expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([])
     } finally { client.close() }
   }, 60000)
