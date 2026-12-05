@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey } from 'node:crypto'
+import { createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
@@ -35,7 +35,7 @@ export function loadNativeCredentials(path: string): NativeCredentials {
     const privateKey = createPrivateKey(readProtected(data.merchantPrivateKeyPath, 16_384))
     const apiV3Key = readProtected(data.apiV3KeyPath, 32)
     if (privateKey.asymmetricKeyType !== 'rsa' || (privateKey.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 || apiV3Key.length !== 32) throw new Error('Invalid key')
-    const trust = new Map()
+    const trust = new Map<string, KeyObject>()
     for (const item of data.trust) {
       if (trust.has(item.serial)) throw new Error('Duplicate trust anchor')
       const key = createPublicKey(readProtected(item.publicKeyPath, 16_384, false))
