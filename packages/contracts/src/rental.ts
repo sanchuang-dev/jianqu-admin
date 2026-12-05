@@ -143,3 +143,5 @@ export type RentalOrderListQuery = z.infer<typeof rentalOrderListQuerySchema>
 export type RentalLease = z.infer<typeof deviceRentalLeaseSchema>
 export type RentalLeaseListQuery = z.infer<typeof rentalLeaseListQuerySchema>
 export type PaymentChannel = z.infer<typeof paymentChannelSchema>
+
+export const nativeReconcileInputSchema = z.object({ close: z.boolean() }).strict()

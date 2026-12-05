@@ -23,14 +23,20 @@ async function findIntent(db: Database, intentId: string) {
 /** Reserve the one submission before I/O. A crash or timeout leaves uncertain;
  * subsequent work may query but never blindly submit a new merchant number.
  */
-export async function submitNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, run: Run = direct) {
+export async function submitNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, run: Run = direct, retryMissing = false) {
   const reserved = await run(true, () => db.transaction(async tx => {
     const [intent] = await tx.select().from(paymentIntents).where(eq(paymentIntents.id, intentId)).limit(1)
-    if (!intent || !nativeOrder(intent, protocol) || intent.state !== 'pending' || intent.providerState !== 'prepared') return null
+    if (!intent || !nativeOrder(intent, protocol) || intent.state !== 'pending' || intent.closeRequestedAt !== null) return null
+    const first = intent.providerState === 'prepared' && intent.submitAttempts === 0
+    const retry = retryMissing && intent.providerState === 'uncertain' && intent.submitAttempts > 0 &&
+      intent.submitAttempts < 3 && intent.submitNotifyUrl === protocol.notifyUrl
+    if (!first && !retry) return null
     const [order] = await tx.select().from(rentalOrders).where(eq(rentalOrders.id, intent.orderId)).limit(1)
     if (!order || order.orderState !== 'open' || order.paymentState !== 'pending' || order.expiresAt <= Date.now()) return null
-    const [changed] = await tx.update(paymentIntents).set({ providerState: 'uncertain' })
-      .where(and(eq(paymentIntents.id, intentId), eq(paymentIntents.providerState, 'prepared'), eq(paymentIntents.state, 'pending'))).returning()
+    const [changed] = await tx.update(paymentIntents).set({
+      providerState: 'uncertain', submitAttempts: intent.submitAttempts + 1, submitNotifyUrl: protocol.notifyUrl,
+    }).where(and(eq(paymentIntents.id, intentId), eq(paymentIntents.providerState, intent.providerState!), eq(paymentIntents.state, 'pending'),
+      eq(paymentIntents.submitAttempts, intent.submitAttempts))).returning()
     return changed ? { intent, order } : null
   }, { behavior: 'immediate' }))
   if (!reserved) return deny('order_not_payable')
@@ -77,7 +83,7 @@ export async function acceptNativeNotification(db: Database, protocol: NativePro
 /** No local cancellation from a mere clock, HTTP close reply or timeout.
  * CLOSED must come from an authenticated query of the same merchant order.
  */
-export async function reconcileNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, requestId: string, close = false, run: Run = direct) {
+export async function reconcileNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, requestId: string, close = false, run: Run = direct, allowRecovery = false, afterClose = false) {
   const intent = await run(false, () => findIntent(db, intentId))
   if (!intent) return deny('not_found')
   const order = nativeOrder(intent, protocol)
@@ -98,7 +104,24 @@ export async function reconcileNativeOrder(db: Database, protocol: NativeProtoco
     }, { behavior: 'immediate' }))
   }
   if (intent.state !== 'pending' || intent.providerState === 'prepared') return ok({ orderId: intent.orderId })
+  // Once requested, cancellation is durable. Never reissue its QR or
+  // re-submit the merchant order even when the close request times out.
+  close = close || intent.closeRequestedAt !== null
+  if (close) {
+    await run(true, () => db.transaction(async tx => {
+      await tx.update(paymentIntents).set({ providerState: 'uncertain', codeUrl: null, closeRequestedAt: intent.closeRequestedAt ?? Date.now() })
+        .where(and(eq(paymentIntents.id, intentId), eq(paymentIntents.state, 'pending')))
+    }, { behavior: 'immediate' }))
+  }
   const result = await protocol.query(order)
+  if (result.kind === 'not_found') {
+    // A verified 404 is evidence for bounded same-number recovery only;
+    // it is NOT proof that a previously submitted payment is terminal.
+    if (!close && allowRecovery && intent.providerState === 'uncertain' &&
+        intent.submitNotifyUrl === protocol.notifyUrl && intent.submitAttempts > 0 && intent.submitAttempts < 3 &&
+        intent.expiresAt > Date.now()) return submitNativeOrder(db, protocol, intentId, run, true)
+    return deny('payment_status_uncertain')
+  }
   if (result.kind === 'uncertain') return deny('payment_status_uncertain')
   if (result.kind === 'paid') return acceptEvidence(db, protocol, result.evidence, requestId, run)
   if (result.kind === 'closed') return run(true, () => db.transaction(async tx => {
@@ -111,15 +134,11 @@ export async function reconcileNativeOrder(db: Database, protocol: NativeProtoco
     await auditDevice(tx, 'rental_order.cancel', 'rental_order', intent.orderId, (await tx.select({ deviceId: rentalOrders.deviceId }).from(rentalOrders).where(eq(rentalOrders.id, intent.orderId)).limit(1))[0]!.deviceId, requestId, now)
     return ok({ orderId: intent.orderId })
   }, { behavior: 'immediate' }))
-  if (close && result.kind === 'pending' && result.state === 'NOTPAY' && intent.state === 'pending') {
-    // Once close is requested, do not expose the last code while its outcome
-    // remains unknown. A subsequent query must prove a terminal outcome.
-    await run(true, () => db.transaction(async tx => {
-      await tx.update(paymentIntents).set({ providerState: 'uncertain', codeUrl: null })
-        .where(and(eq(paymentIntents.id, intentId), eq(paymentIntents.state, 'pending')))
-    }, { behavior: 'immediate' }))
+  if (close && !afterClose && result.kind === 'pending' && result.state === 'NOTPAY' && intent.state === 'pending') {
     await protocol.requestClose(order)
-    return reconcileNativeOrder(db, protocol, intentId, requestId, false, run)
+    // Exactly one close request per invocation; a signed subsequent query
+    // may prove closure or payment. Do not recurse into another close attempt.
+    return reconcileNativeOrder(db, protocol, intentId, requestId, false, run, false, true)
   }
   return ok({ orderId: intent.orderId })
 }

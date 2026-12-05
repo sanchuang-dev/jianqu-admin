@@ -9,22 +9,13 @@ import { authenticatedDevice } from '../devices/identity-service.js'
 import { cancelDeviceOrder, createDeviceOrder, latestIntent, orderForDevice, prepareOrder, readDeviceOrder, settlePayment } from './service.js'
 import { rentalPlans } from '../db/schema.js'
 import type { connectionGate } from '../db/connection-gate.js'
-import type { NativeProtocol } from '../wechat-pay/native-protocol.js'
-import { reconcileNativeOrder, submitNativeOrder } from './native-payment.js'
+import type { NativeCoordinator } from './native-coordinator.js'
 
 const uuid = z.uuid()
 
-export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>, native: NativeProtocol | null) {
+export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>, native: NativeCoordinator | null) {
   const routes = new Hono<Env>()
   const binding = config.deviceBinding
-  // Serialize provider operations for one intent, not for every device or database request.
-  const active = new Set<string>()
-  async function channelOperation<T>(id: string, operation: () => Promise<T>) {
-    if (active.has(id)) return { ok: false, code: 'order_not_payable' } as const
-    active.add(id)
-    try { return await operation() } finally { active.delete(id) }
-  }
-
   async function device(c: Context<Env>) {
     const token = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization') ?? '')?.[1]
     if (!token) return fail(c, 'device_credential_invalid')
@@ -66,7 +57,7 @@ export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType
     if (prepared instanceof Response) return prepared
     if (native && prepared.intent?.channel === 'wechat_native' && prepared.intent.providerState === 'prepared') {
       const intentId = prepared.intent.id
-      await channelOperation(intentId, () => submitNativeOrder(db, native, intentId, run))
+      await native.submit(intentId)
     }
     return run(true, async () => {
       const actor = await device(c)
@@ -90,7 +81,7 @@ export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType
     if (selected instanceof Response) return selected
     if (native && selected.intent?.channel === 'wechat_native' && selected.intent.state === 'pending') {
       const intentId = selected.intent.id
-      const result = await channelOperation(intentId, () => reconcileNativeOrder(db, native, intentId, c.get('requestId'), selected.row.expiresAt <= Date.now(), run))
+      const result = await native.reconcile(intentId, c.get('requestId'), selected.row.expiresAt <= Date.now())
       if (!result.ok && result.code !== 'order_not_payable') return fail(c, result.code)
     }
     return run(true, async () => {
@@ -122,7 +113,7 @@ export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType
     if (selected instanceof Response) return selected
     if (native && selected.intent) {
       const intentId = selected.intent.id
-      const result = await channelOperation(intentId, () => reconcileNativeOrder(db, native, intentId, c.get('requestId'), true, run))
+      const result = await native.reconcile(intentId, c.get('requestId'), true)
       if (!result.ok) return fail(c, result.code)
     }
     return run(true, async () => {

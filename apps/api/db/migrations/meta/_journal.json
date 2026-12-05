@@ -64,6 +64,13 @@
       "when": 1795730000008,
       "tag": "0008_fixed_month_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795730000009,
+      "tag": "0009_native_recovery",
+      "breakpoints": true
     }
   ]
 }

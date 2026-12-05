@@ -154,6 +154,9 @@ export const paymentIntents = sqliteTable('payment_intents', {
   outTradeNo: text('out_trade_no').unique(),
   providerTransactionId: text('provider_transaction_id').unique(),
   providerState: text('provider_state', { enum: ['prepared','uncertain','payable','closed','paid'] }),
+  submitNotifyUrl: text('submit_notify_url'),
+  submitAttempts: integer('submit_attempts').notNull().default(0),
+  closeRequestedAt: integer('close_requested_at'),
 }, table => [
   uniqueIndex('payment_intents_payable').on(table.orderId).where(sql`${table.state} = 'pending'`),
   index('payment_intents_order_created').on(table.orderId, table.createdAt, table.id),

@@ -39,6 +39,7 @@ export type NativePaidEvidence = {
 }
 type Uncertain = { kind: 'uncertain' }
 const uncertain: Uncertain = { kind: 'uncertain' }
+const missingOrder = Symbol('verified-order-not-exist')
 
 function validate(c: NativeCredentials) {
   if (!/^wx[A-Za-z0-9]+$/.test(c.appId) || !/^[0-9]{6,32}$/.test(c.mchid) ||
@@ -110,6 +111,8 @@ export class NativeProtocol {
     return appId === this.credentials.appId && mchid === this.credentials.mchid
   }
 
+  get notifyUrl() { return this.credentials.notifyUrl }
+
   private async request(method: 'GET' | 'POST', path: string, body = ''): Promise<unknown> {
     const c = this.credentials
     try {
@@ -121,8 +124,13 @@ export class NativeProtocol {
       const raw = await readBounded(response)
       // Non-success, untrusted or malformed results remain uncertain. In
       // particular a duplicate merchant number is not permission to mint a new one.
-      if (!response.ok || !verified(c, response.headers, raw, this.clock())) return undefined
-      return JSON.parse(raw.toString('utf8')) as unknown
+      if (!verified(c, response.headers, raw, this.clock())) return undefined
+      const parsed = JSON.parse(raw.toString('utf8')) as unknown
+      if (!response.ok) {
+        if (method === 'GET' && response.status === 404 && z.object({ code: z.literal('ORDER_NOT_EXIST') }).safeParse(parsed).success) return missingOrder
+        return undefined
+      }
+      return parsed
     } catch { return undefined }
   }
 
@@ -139,11 +147,12 @@ export class NativeProtocol {
     return result.success ? { kind: 'code', codeUrl: result.data.code_url } : uncertain
   }
 
-  async query(order: NativeOrder): Promise<{ kind: 'paid'; evidence: NativePaidEvidence } | { kind: 'pending'; state: 'NOTPAY' | 'USERPAYING' } | { kind: 'closed' } | Uncertain> {
+  async query(order: NativeOrder): Promise<{ kind: 'paid'; evidence: NativePaidEvidence } | { kind: 'pending'; state: 'NOTPAY' | 'USERPAYING' } | { kind: 'closed' } | { kind: 'not_found' } | Uncertain> {
     tradeNo.parse(order.outTradeNo); cents.parse(order.amountCents)
     const c = this.credentials
     const path = '/v3/pay/transactions/out-trade-no/' + order.outTradeNo + '?mchid=' + c.mchid
     const result = await this.request('GET', path)
+    if (result === missingOrder) return { kind: 'not_found' }
     const evidence = paid(c, result)
     if (evidence && matchesNativeOrder(evidence, order)) return { kind: 'paid', evidence }
     const status = z.object({ appid: z.literal(c.appId), mchid: z.literal(c.mchid),
