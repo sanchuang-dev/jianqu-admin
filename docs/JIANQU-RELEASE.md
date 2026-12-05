@@ -17,7 +17,7 @@ BCM 是已确认的内部基础设施代号，非最终产品品牌，含义见�
 
 ## 运行和隔离
 
-两个线上环境均使用 NODE_ENV=production（Secure Cookie、精确 HTTPS Origin、拒绝开发种子）；设备绑定 DEVICE_API_ENV 分别为 TEST/PROD，DEVICE_DB_ID、DEVICE_PAIRING_KEY、数据库、会话、商户配置及发布身份独立。Node 运行模式不等同业务环境；禁止仅凭分支或 NODE_ENV 开启支付。模拟渠道只允许显式授权的隔离非生产环境，禁止 PROD 及未经授权的公网模拟确认。RENT-01 的显式配置为 `RENTAL_TEST_SIMULATED=1`，仅独立 TEST 数据库绑定允许，默认 0；Proto 仍为 NODE_ENV=production，PROD 配置 1 会拒绝启动。以 RENT-01/PAY-01 实际契约和配置为准。
+两个线上环境均使用 NODE_ENV=production（Secure Cookie、精确 HTTPS Origin、拒绝开发种子）；设备绑定 DEVICE_API_ENV 分别为 TEST/PROD，DEVICE_DB_ID、DEVICE_PAIRING_KEY、数据库、会话、商户配置及发布身份独立。Node 运行模式不等同业务环境；禁止仅凭分支或 NODE_ENV 开启支付。模拟渠道只允许显式授权的隔离非生产环境，禁止 PROD 及未经授权的公网模拟确认。RENT-01 的显式配置为 `RENTAL_TEST_SIMULATED=1`，仅独立 TEST 数据库绑定允许，默认 0；Proto 仍为 NODE_ENV=production，PROD 配置 1 会拒绝启动。管理员可在「系统管理 → 运行环境」查看**实际运行进程**的 TEST 模拟结算状态：已启用、未启用或不适用；该状态只用于核对环境，不会自行开启渠道、创建套餐或证明租赁纵切已通过。启用需运营负责人按 TEST 联调任务明确授权，并独立核对真实订单/租约。以 RENT-01/PAY-01 实际契约和配置为准。
 
 Proto 复用已有 Caddy 入口；宝塔复用现有 Nginx；优先 CI 构建 Linux 产物，采用现有主机可验证的运行方式，不能猜测 Node、Docker、PM2 可用性或占用现有端口。只开放所需 HTTPS 路径；Admin 同源 /api 去前缀一次，设备入口遵守 [设备契约](DEVICE-API-V1.md)，原生 API 端口不直接开放公网，其他站点、端口、数据库、密钥不可共用或覆盖。若需共享入口配置，仅作一次明确授权的应用级接入，不挟持其他站点。
 

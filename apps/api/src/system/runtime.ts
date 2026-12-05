@@ -79,6 +79,9 @@ export function createRuntimeSampler(db: Database, config: Config) {
       sampleWindowMs: rates ? round(rates.elapsed) : null,
       environment: config.environment,
       deploymentEnvironment: config.deviceBinding?.environment ?? null,
+      rentalTestSimulation: config.deviceBinding?.environment === 'TEST'
+        ? config.rentalTestSimulated ? 'enabled' : 'disabled'
+        : 'not_applicable',
       runtime: { platform: process.platform, architecture: process.arch, osRelease: os.release(), nodeVersion: process.version, appVersion: config.appVersion, buildId: config.buildId, appId: brand.appId },
       system: { scope: 'os-reported', logicalCpus: cpu.system.cores, cpuPercent: rates?.system ?? null, memoryTotalBytes: os.totalmem(), memoryAvailableBytes: os.freemem(), disk },
       process: { cpuPercent: rates?.process ?? null, rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal, uptimeSeconds: process.uptime(), memoryLimitBytes: reportedMemoryLimit(limit), availableParallelism: os.availableParallelism() },

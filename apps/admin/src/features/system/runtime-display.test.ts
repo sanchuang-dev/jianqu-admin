@@ -3,7 +3,7 @@ import type { RuntimeSnapshot } from '@starter/contracts'
 import { appendReading, usedPercent, bytesLabel, durationLabel } from './runtime-display'
 
 const reading = (sampledAt: number, uptimeSeconds = sampledAt): RuntimeSnapshot => ({
-  sampledAt, sampleWindowMs: null, environment: 'test',
+  sampledAt, sampleWindowMs: null, environment: 'test', rentalTestSimulation: 'not_applicable',
   runtime: { platform: 'test', architecture: 'test', osRelease: 'test', nodeVersion: 'test', appVersion: 'test', buildId: null, appId: 'test' },
   system: { scope: 'os-reported', logicalCpus: 4, cpuPercent: null, memoryTotalBytes: 1024, memoryAvailableBytes: 512, disk: null },
   process: { cpuPercent: null, rssBytes: 1024, heapUsedBytes: 512, heapTotalBytes: 1024, uptimeSeconds, memoryLimitBytes: null, availableParallelism: 4 },
