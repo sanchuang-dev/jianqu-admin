@@ -10,7 +10,7 @@ import { deny } from './service.js'
 type Run = ReturnType<typeof connectionGate>
 
 /** Shared across device requests, manual reconciliation and the periodic sweep. */
-export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: Run) {
+export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: Run, allowRecovery: boolean) {
   const active = new Set<string>()
   async function exclusive<T>(id: string, operation: () => Promise<T>) {
     if (active.has(id)) return deny('payment_status_uncertain')
@@ -41,7 +41,7 @@ export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: R
     } finally { sweeping = false }
   }
   function reconcile(id: string, requestId: string, close = false) {
-    return exclusive(id, () => reconcileNativeOrder(db, protocol, id, requestId, close, run))
+    return exclusive(id, () => reconcileNativeOrder(db, protocol, id, requestId, close, run, allowRecovery))
   }
   return { submit: (id: string) => exclusive(id, () => submitNativeOrder(db, protocol, id, run)), reconcile, sweep }
 }
