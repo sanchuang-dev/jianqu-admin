@@ -15,9 +15,10 @@ export type Result<T> = { ok: true; value: T } | { ok: false; code: ServerErrorC
 export const ok = <T>(value: T) => ({ ok: true, value } as const)
 export const deny = (code: ServerErrorCode) => ({ ok: false, code } as const)
 
-/** TEST-only operational term policy. Commercial month policy is not approved. */
-export const TEST_MONTH_MS = 30 * 24 * 60 * 60 * 1000
+/** Both approved fixed-month policies use an exact 30×24h duration; historical TEST identity remains distinct. */
+export const FIXED_MONTH_MS = 30 * 24 * 60 * 60 * 1000
 export const TEST_TERM_POLICY = 'test_30_day_month' as const
+export const COMMERCIAL_TERM_POLICY = 'fixed_30_day_month' as const
 
 export type PaymentChannelAdapter = {
   channel: PaymentChannel
@@ -71,7 +72,7 @@ export async function deviceOrderView(db: Database, row: OrderRow, device: { ass
   return orderView(row, device, lease, await latestIntent(db, row.id))
 }
 
-async function auditDevice(tx: Tx, action: AuditAction, resourceType: 'rental_order' | 'lease', resourceId: string, deviceId: string, requestId: string, now: number) {
+export async function auditDevice(tx: Tx, action: AuditAction, resourceType: 'rental_order' | 'lease', resourceId: string, deviceId: string, requestId: string, now: number) {
   const event = auditEventSchema.parse({
     id: randomUUID(), occurredAt: now, actorId: deviceId, actorUsername: null, actorRole: null,
     action, resourceType, resourceId, outcome: 'success', errorCode: null, requestId, details: {},
@@ -139,7 +140,7 @@ export async function prepareOrder(
       if (pending) return deny('order_not_payable')
     }
     const [plan] = await tx.select().from(rentalPlans).where(and(eq(rentalPlans.id, input.planId), eq(rentalPlans.status, 'published'))).limit(1)
-    if (!plan) return deny('plan_unavailable')
+    if (!plan || (channel.channel === 'wechat_native' && config.deviceBinding?.environment === 'PROD' && plan.testOnly)) return deny('plan_unavailable')
     const now = Date.now(), id = randomUUID(), expiresAt = now + config.rentalOrderTtlMs
     const order = {
       id, deviceId, planId: plan.id, planVersion: plan.version, planName: plan.name, termMonths: plan.termMonths,
@@ -200,8 +201,7 @@ export async function settlePayment(
 }
 
 /** Internal confirmed-payment transaction shared by the simulated and Native channels.
- * Real commercial term policy is not yet approved; no Native path may grant
- * the TEST month policy implicitly.
+ * Native evidence is bound to a verified merchant transaction before entry.
  */
 export async function applyConfirmedPayment(tx: Tx, order: OrderRow, intent: IntentRow, requestId: string,
   proof: { paidAt: number; eventKey: string; grantAllowed: boolean; transactionId?: string },
@@ -210,7 +210,7 @@ export async function applyConfirmedPayment(tx: Tx, order: OrderRow, intent: Int
   const now = Math.max(Date.now(), paidAt)
   const deviceId = order.deviceId
   if (intent.orderId !== order.id || intent.amountCents !== order.amountCents || intent.currency !== order.currency) return deny('payment_mismatch')
-  if (intent.channel === 'wechat_native' && (!transactionId || grantAllowed)) return deny('payment_channel_disabled')
+  if (intent.channel === 'wechat_native' && !transactionId) return deny('payment_channel_disabled')
   if (intent.channel === 'simulated_test' && transactionId) return deny('payment_mismatch')
   if (intent.state === 'succeeded') return intent.channel === 'simulated_test' || intent.providerTransactionId === transactionId
     ? ok({ orderId: order.id }) : deny('payment_mismatch')
@@ -229,11 +229,11 @@ export async function applyConfirmedPayment(tx: Tx, order: OrderRow, intent: Int
   }
   const [latest] = await tx.select({ end: sql<number | null>`max(${rentalLeases.endsAt})` }).from(rentalLeases).where(eq(rentalLeases.deviceId, deviceId))
   const startsAt = Math.max(now, latest?.end ?? 0)
-  const endsAt = startsAt + order.termMonths * TEST_MONTH_MS
+  const endsAt = startsAt + order.termMonths * FIXED_MONTH_MS
   const leaseId = randomUUID()
   await tx.insert(rentalLeases).values({
     id: leaseId, deviceId, orderId: order.id, startsAt, endsAt,
-    termMonths: order.termMonths, termPolicy: TEST_TERM_POLICY, createdAt: now,
+    termMonths: order.termMonths, termPolicy: intent.channel === 'wechat_native' ? COMMERCIAL_TERM_POLICY : TEST_TERM_POLICY, createdAt: now,
   })
   await tx.insert(leaseGrants).values({ id: randomUUID(), leaseId, orderId: order.id, deviceId, createdAt: now })
   await tx.update(rentalOrders).set({ ...base, orderState: 'closed', fulfillmentState: 'fulfilled', fulfilledAt: now, closedAt: now })
