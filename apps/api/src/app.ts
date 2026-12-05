@@ -27,7 +27,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   const native = config.nativeCredentials ? new NativeProtocol(config.nativeCredentials, nativeFetch) : null
   const run = gates.get(database) ?? connectionGate()
   gates.set(database, run)
-  const coordinator = native ? nativeCoordinator(db, native, run) : null
+  const coordinator = native ? nativeCoordinator(db, native, run, config.nativeEnabled) : null
   app.use('*', async (c, next) => {
     c.set('requestId', randomUUID())
     c.header('X-Request-Id', c.get('requestId'))
