@@ -97,8 +97,9 @@ export async function reconcileNativeOrder(db: Database, protocol: NativeProtoco
       return ok({ orderId: row.id })
     }, { behavior: 'immediate' }))
   }
-  if (intent.state !== 'pending') return ok({ orderId: intent.orderId })
+  if (intent.state !== 'pending' || intent.providerState === 'prepared') return ok({ orderId: intent.orderId })
   const result = await protocol.query(order)
+  if (result.kind === 'uncertain') return deny('payment_status_uncertain')
   if (result.kind === 'paid') return acceptEvidence(db, protocol, result.evidence, requestId, run)
   if (result.kind === 'closed') return run(true, () => db.transaction(async tx => {
     const [current] = await tx.select().from(paymentIntents).where(eq(paymentIntents.id, intentId)).limit(1)
