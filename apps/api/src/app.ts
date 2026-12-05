@@ -17,6 +17,7 @@ import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
 import { NativeProtocol } from './wechat-pay/native-protocol.js'
+import { nativeCoordinator } from './rental/native-coordinator.js'
 import { acceptNativeNotification } from './rental/native-payment.js'
 const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
 export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch) {
@@ -25,6 +26,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   const native = config.nativeCredentials ? new NativeProtocol(config.nativeCredentials, nativeFetch) : null
   const run = gates.get(database) ?? connectionGate()
   gates.set(database, run)
+  const coordinator = native ? nativeCoordinator(db, native, run) : null
   app.use('*', async (c, next) => {
     c.set('requestId', randomUUID())
     c.header('X-Request-Id', c.get('requestId'))
@@ -58,7 +60,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
-  app.route('/device/v1', rentalDeviceRoutes(db,config,run,native))
+  app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator))
   app.post('/payments/wechat/notify', async c => {
     c.header('Cache-Control', 'no-store')
     if (!native) return fail(c, 'not_found')
@@ -70,5 +72,5 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   })
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental', rentalAdminRoutes(db, config))
-  return app
+  return Object.assign(app, { reconcileNativePayments: () => coordinator?.sweep() ?? Promise.resolve() })
 }
