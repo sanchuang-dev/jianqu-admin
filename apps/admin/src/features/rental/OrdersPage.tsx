@@ -63,7 +63,7 @@ export function OrdersPage({ session }: { session: Session }) {
   })
   const reconcile = useMutation({
     mutationFn: ({ id, close }: { id: string; close: boolean }) => api.reconcileNativeOrder(id, close, session.csrfToken),
-    onSuccess: async row => { feedback.success(row.orderState === 'closed' ? '已核查：订单关闭' : row.paymentState === 'paid' ? '已核查：确认收款' : '渠道核查完成，请查看订单状态'); await client.invalidateQueries({ queryKey: key }) },
+    onSuccess: async (row, variables) => { feedback.success(row.paymentState === 'paid' ? '已核查：确认收款，请查看履约状态' : row.orderState === 'closed' ? '已核查：订单关闭' : variables.close ? '关单结果尚未确认，请勿重复付款' : '渠道核查完成，请查看订单状态'); await client.invalidateQueries({ queryKey: key }) },
     onError: feedback.failure,
   })
   const close = useMutation({
