@@ -46,8 +46,11 @@ export function orderView(row: OrderRow, device: { assetCode: string; displayNam
     paidAt: row.paidAt, fulfilledAt: row.fulfilledAt, closedAt: row.closedAt,
     lease: lease ? { leaseId: lease.id, orderId: lease.orderId, startsAt: lease.startsAt, endsAt: lease.endsAt, termMonths: lease.termMonths, termPolicy: lease.termPolicy, createdAt: lease.createdAt } : null,
     payment: intent ? {
-      intentId: intent.id, channel: intent.channel, simulated: true, state: intent.state,
-      codeUrl: null, expiresAt: intent.expiresAt, succeededAt: intent.succeededAt,
+      intentId: intent.id, state: intent.state, expiresAt: intent.expiresAt, succeededAt: intent.succeededAt,
+      ...(intent.channel === 'simulated_test'
+        ? { channel: 'simulated_test', simulated: true, codeUrl: null }
+        : { channel: 'wechat_native', simulated: false, providerState: intent.providerState,
+            codeUrl: intent.providerState === 'payable' && row.orderState === 'open' && row.expiresAt > Date.now() ? intent.codeUrl : null }),
     } : null,
   })
 }
@@ -84,6 +87,8 @@ async function bumpDevice(tx: Tx, deviceId: string, now: number) {
 async function closeExpired(db: Database, row: OrderRow, now: number) {
   if (row.orderState !== 'open' || row.paymentState === 'paid' || now < row.expiresAt) return row
   return db.transaction(async tx => {
+    const intent = await latestIntent(tx, row.id)
+    if (intent?.channel === 'wechat_native') return row // Requires verified provider close, not local time alone.
     const next = await tx.update(rentalOrders).set({ orderState: 'closed', closedAt: now, updatedAt: now })
       .where(and(eq(rentalOrders.id, row.id), eq(rentalOrders.orderState, 'open'), eq(rentalOrders.paymentState, 'pending'))).returning()
     if (next[0]) await tx.update(paymentIntents).set({ state: 'cancelled' }).where(and(eq(paymentIntents.orderId, row.id), eq(paymentIntents.state, 'pending')))
@@ -134,6 +139,7 @@ export async function cancelDeviceOrder(
     if (!row) return deny('not_found')
     if (row.orderState === 'cancelled') return ok({ orderId })
     if (row.orderState !== 'open' || row.paymentState === 'paid') return deny('order_not_payable')
+    if ((await latestIntent(tx, orderId))?.channel === 'wechat_native') return deny('order_not_payable')
     const now = Date.now()
     const [changed] = await tx.update(rentalOrders).set({ orderState: 'cancelled', updatedAt: now })
       .where(and(eq(rentalOrders.id, orderId), eq(rentalOrders.orderState, 'open'), eq(rentalOrders.paymentState, 'pending'))).returning()
@@ -151,7 +157,7 @@ export async function settlePayment(
   if (!paymentChannel(config)) return deny('payment_channel_disabled')
   return db.transaction(async tx => {
     const [intent] = await tx.select().from(paymentIntents).where(eq(paymentIntents.id, intentId)).limit(1)
-    if (!intent) return deny('not_found')
+    if (!intent || intent.channel !== 'simulated_test') return deny('not_found')
     const [order] = await tx.select().from(rentalOrders).where(and(eq(rentalOrders.id, intent.orderId), eq(rentalOrders.deviceId, deviceId))).limit(1)
     if (!order) return deny('not_found')
     if (intent.amountCents !== order.amountCents || intent.currency !== order.currency) {
@@ -213,6 +219,7 @@ export async function closeAdminOrder(
     if (row.paymentState === 'paid') return deny('order_not_payable')
     if (row.orderState === 'closed') return ok({ orderId })
     if (row.orderState === 'cancelled') return deny('order_not_payable')
+    if ((await latestIntent(tx, orderId))?.channel === 'wechat_native') return deny('order_not_payable')
     const now = Date.now()
     await tx.update(rentalOrders).set({ orderState: 'closed', closedAt: now, updatedAt: now }).where(eq(rentalOrders.id, orderId))
     await tx.update(paymentIntents).set({ state: 'cancelled' }).where(and(eq(paymentIntents.orderId, orderId), eq(paymentIntents.state, 'pending')))
