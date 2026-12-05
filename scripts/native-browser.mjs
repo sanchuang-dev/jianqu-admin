@@ -20,7 +20,7 @@ export async function checkNativeBrowser(origin, password) {
       return result.json()
     }
     const device = await post('/devices', { assetCode: 'NATIVE-BROWSER', displayName: '隔离支付浏览器测试' })
-    const pairing = await post('/devices/' + device.deviceId + '/pairing-code', undefined, 200)
+    const pairing = await post('/devices/' + device.deviceId + '/pairing-code', undefined, 201)
     const enrollment = await page.request.post(origin + '/api/device/v1/enroll', { headers: { 'X-Jianqu-Environment': 'TEST' },
       data: { pairingCode: pairing.pairingCode, installationId: randomUUID() } })
     expect(enrollment.status()).toBe(201)
