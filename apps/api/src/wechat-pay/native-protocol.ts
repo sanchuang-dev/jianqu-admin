@@ -75,11 +75,11 @@ function verified(c: NativeCredentials, headers: Headers, raw: Buffer, now: numb
   } catch { return false }
 }
 
-function paid(c: NativeCredentials, order: NativeOrder, data: unknown): NativePaidEvidence | null {
+function paid(c: NativeCredentials, data: unknown): NativePaidEvidence | null {
   const result = successSchema.safeParse(data)
   if (!result.success) return null
   const t = result.data
-  if (t.appid !== c.appId || t.mchid !== c.mchid || t.out_trade_no !== order.outTradeNo || t.amount.total !== order.amountCents) return null
+  if (t.appid !== c.appId || t.mchid !== c.mchid) return null
   const paidAt = Date.parse(t.success_time)
   if (!Number.isSafeInteger(paidAt) || paidAt <= 0) return null
   return { outTradeNo: t.out_trade_no, transactionId: t.transaction_id, amountCents: t.amount.total, paidAt }
@@ -140,8 +140,8 @@ export class NativeProtocol {
     const c = this.credentials
     const path = '/v3/pay/transactions/out-trade-no/' + order.outTradeNo + '?mchid=' + c.mchid
     const result = await this.request('GET', path)
-    const evidence = paid(c, order, result)
-    if (evidence) return { kind: 'paid', evidence }
+    const evidence = paid(c, result)
+    if (evidence && matchesNativeOrder(evidence, order)) return { kind: 'paid', evidence }
     const status = z.object({ appid: z.literal(c.appId), mchid: z.literal(c.mchid),
       out_trade_no: z.literal(order.outTradeNo), trade_state: z.enum(['NOTPAY', 'USERPAYING', 'CLOSED']),
     }).safeParse(result)
@@ -149,10 +149,17 @@ export class NativeProtocol {
     return status.data.trade_state === 'CLOSED' ? { kind: 'closed' } : { kind: 'pending', state: status.data.trade_state }
   }
 
+  // A close acknowledgement alone never permits a local terminal state. The
+  // caller must subsequently query this SAME merchant order for CLOSED/SUCCESS.
+  async requestClose(order: NativeOrder): Promise<void> {
+    tradeNo.parse(order.outTradeNo); cents.parse(order.amountCents)
+    await this.request('POST', '/v3/pay/transactions/out-trade-no/' + order.outTradeNo + '/close', JSON.stringify({ mchid: this.credentials.mchid }))
+  }
+
   // A callback is verified on the original bytes before JSON or AEAD decoding.
   // The caller must resolve the stored merchant order independently, then
   // transactionally enforce unique transaction/event IDs and fulfillment.
-  notification(raw: Buffer, headers: Headers, order: NativeOrder): { eventId: string; evidence: NativePaidEvidence } | null {
+  decodeNotification(raw: Buffer, headers: Headers): { eventId: string; evidence: NativePaidEvidence } | null {
     const c = this.credentials
     if (raw.length > 128_000 || !verified(c, headers, raw, this.clock())) return null
     try {
@@ -165,8 +172,17 @@ export class NativeProtocol {
       decipher.setAAD(Buffer.from(r.associated_data ?? ''))
       decipher.setAuthTag(ciphertext.subarray(-16))
       const decoded = Buffer.concat([decipher.update(ciphertext.subarray(0, -16)), decipher.final()])
-      const evidence = paid(c, order, JSON.parse(decoded.toString('utf8')))
+      const evidence = paid(c, JSON.parse(decoded.toString('utf8')))
       return evidence ? { eventId: n.id, evidence } : null
     } catch { return null }
   }
+
+  notification(raw: Buffer, headers: Headers, order: NativeOrder): { eventId: string; evidence: NativePaidEvidence } | null {
+    const decoded = this.decodeNotification(raw, headers)
+    return decoded && matchesNativeOrder(decoded.evidence, order) ? decoded : null
+  }
+}
+
+export function matchesNativeOrder(evidence: NativePaidEvidence, order: NativeOrder) {
+  return evidence.outTradeNo === order.outTradeNo && evidence.amountCents === order.amountCents
 }
