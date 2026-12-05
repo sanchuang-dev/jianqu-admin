@@ -8,6 +8,7 @@ import { auditEvents, devices, leaseGrants, paymentEvents, paymentIntents, renta
 import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
 import { actorGuard, type VerifiedSession } from '../auth/session.js'
+import { stableNativeTradeNo } from '../wechat-pay/native-protocol.js'
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 export type Result<T> = { ok: true; value: T } | { ok: false; code: ServerErrorCode }
@@ -46,8 +47,11 @@ export function orderView(row: OrderRow, device: { assetCode: string; displayNam
     paidAt: row.paidAt, fulfilledAt: row.fulfilledAt, closedAt: row.closedAt,
     lease: lease ? { leaseId: lease.id, orderId: lease.orderId, startsAt: lease.startsAt, endsAt: lease.endsAt, termMonths: lease.termMonths, termPolicy: lease.termPolicy, createdAt: lease.createdAt } : null,
     payment: intent ? {
-      intentId: intent.id, channel: intent.channel, simulated: true, state: intent.state,
-      codeUrl: null, expiresAt: intent.expiresAt, succeededAt: intent.succeededAt,
+      intentId: intent.id, state: intent.state, expiresAt: intent.expiresAt, succeededAt: intent.succeededAt,
+      ...(intent.channel === 'simulated_test'
+        ? { channel: 'simulated_test', simulated: true, codeUrl: null }
+        : { channel: 'wechat_native', simulated: false, providerState: intent.providerState,
+            codeUrl: intent.providerState === 'payable' && row.orderState === 'open' && row.expiresAt > Date.now() ? intent.codeUrl : null }),
     } : null,
   })
 }
@@ -84,6 +88,8 @@ async function bumpDevice(tx: Tx, deviceId: string, now: number) {
 async function closeExpired(db: Database, row: OrderRow, now: number) {
   if (row.orderState !== 'open' || row.paymentState === 'paid' || now < row.expiresAt) return row
   return db.transaction(async tx => {
+    const intent = await latestIntent(tx, row.id)
+    if (intent?.channel === 'wechat_native') return row // Requires verified provider close, not local time alone.
     const next = await tx.update(rentalOrders).set({ orderState: 'closed', closedAt: now, updatedAt: now })
       .where(and(eq(rentalOrders.id, row.id), eq(rentalOrders.orderState, 'open'), eq(rentalOrders.paymentState, 'pending'))).returning()
     if (next[0]) await tx.update(paymentIntents).set({ state: 'cancelled' }).where(and(eq(paymentIntents.orderId, row.id), eq(paymentIntents.state, 'pending')))
@@ -102,10 +108,36 @@ export async function createDeviceOrder(
 ): Promise<Result<{ orderId: string; created: boolean }>> {
   const channel = paymentChannel(config)
   if (!channel) return deny('payment_channel_disabled')
+  return prepareOrder(db, config, deviceId, input, requestId, { channel: 'simulated_test' })
+}
+
+type PrepareChannel = { channel: 'simulated_test' } | { channel: 'wechat_native'; appId: string; mchid: string }
+
+/** Internal preparation only; no network calls while holding a write transaction.
+ * Native is not exposed by any runtime route until funding and term policy gates
+ * are established. The adapter must always recover using the persisted number.
+ */
+export async function prepareOrder(
+  db: Database, config: Config, deviceId: string, input: { planId: string; idempotencyKey: string }, requestId: string,
+  channel: PrepareChannel,
+): Promise<Result<{ orderId: string; created: boolean }>> {
   return db.transaction(async tx => {
     const existing = await tx.select({ id: rentalOrders.id, planId: rentalOrders.planId }).from(rentalOrders)
       .where(and(eq(rentalOrders.deviceId, deviceId), eq(rentalOrders.idempotencyKey, input.idempotencyKey))).limit(1)
-    if (existing[0]) return existing[0].planId === input.planId ? ok({ orderId: existing[0].id, created: false }) : deny('conflict')
+    if (existing[0]) {
+      const intent = await latestIntent(tx, existing[0].id)
+      const sameMerchant = channel.channel === 'simulated_test' || (intent?.merchantAppId === channel.appId && intent?.merchantId === channel.mchid)
+      return existing[0].planId === input.planId && intent?.channel === channel.channel && sameMerchant
+        ? ok({ orderId: existing[0].id, created: false }) : deny('conflict')
+    }
+    // Never mint a fresh merchant order while an earlier Native intent can
+    // still receive money, even when its local payment deadline has passed.
+    if (channel.channel === 'wechat_native') {
+      const [pending] = await tx.select({ id: paymentIntents.id }).from(paymentIntents)
+        .innerJoin(rentalOrders, eq(paymentIntents.orderId, rentalOrders.id))
+        .where(and(eq(rentalOrders.deviceId, deviceId), eq(paymentIntents.channel, 'wechat_native'), eq(paymentIntents.state, 'pending'))).limit(1)
+      if (pending) return deny('order_not_payable')
+    }
     const [plan] = await tx.select().from(rentalPlans).where(and(eq(rentalPlans.id, input.planId), eq(rentalPlans.status, 'published'))).limit(1)
     if (!plan) return deny('plan_unavailable')
     const now = Date.now(), id = randomUUID(), expiresAt = now + config.rentalOrderTtlMs
@@ -116,10 +148,13 @@ export async function createDeviceOrder(
       expiresAt, createdAt: now, updatedAt: now, paidAt: null, fulfilledAt: null, closedAt: null,
     }
     await tx.insert(rentalOrders).values(order)
-    const payment = channel.create({ orderId: id, amountCents: plan.amountCents, currency: 'CNY', expiresAt })
+    const intentId = randomUUID()
     await tx.insert(paymentIntents).values({
-      id: randomUUID(), orderId: id, channel: channel.channel, amountCents: plan.amountCents,
-      currency: 'CNY', state: 'pending', codeUrl: payment.codeUrl, createdAt: now, expiresAt: payment.expiresAt, succeededAt: null,
+      id: intentId, orderId: id, channel: channel.channel, amountCents: plan.amountCents,
+      currency: 'CNY', state: 'pending', codeUrl: null, createdAt: now, expiresAt, succeededAt: null,
+      ...(channel.channel === 'wechat_native' ? {
+        merchantAppId: channel.appId, merchantId: channel.mchid, outTradeNo: stableNativeTradeNo(intentId), providerState: 'prepared' as const,
+      } : {}),
     })
     await auditDevice(tx, 'rental_order.create', 'rental_order', id, deviceId, requestId, now)
     return ok({ orderId: id, created: true })
@@ -134,6 +169,7 @@ export async function cancelDeviceOrder(
     if (!row) return deny('not_found')
     if (row.orderState === 'cancelled') return ok({ orderId })
     if (row.orderState !== 'open' || row.paymentState === 'paid') return deny('order_not_payable')
+    if ((await latestIntent(tx, orderId))?.channel === 'wechat_native') return deny('order_not_payable')
     const now = Date.now()
     const [changed] = await tx.update(rentalOrders).set({ orderState: 'cancelled', updatedAt: now })
       .where(and(eq(rentalOrders.id, orderId), eq(rentalOrders.orderState, 'open'), eq(rentalOrders.paymentState, 'pending'))).returning()
@@ -151,7 +187,7 @@ export async function settlePayment(
   if (!paymentChannel(config)) return deny('payment_channel_disabled')
   return db.transaction(async tx => {
     const [intent] = await tx.select().from(paymentIntents).where(eq(paymentIntents.id, intentId)).limit(1)
-    if (!intent) return deny('not_found')
+    if (!intent || intent.channel !== 'simulated_test') return deny('not_found')
     const [order] = await tx.select().from(rentalOrders).where(and(eq(rentalOrders.id, intent.orderId), eq(rentalOrders.deviceId, deviceId))).limit(1)
     if (!order) return deny('not_found')
     if (intent.amountCents !== order.amountCents || intent.currency !== order.currency) {
@@ -159,41 +195,58 @@ export async function settlePayment(
       return deny('payment_mismatch')
     }
     if (intent.state === 'succeeded') return ok({ orderId: order.id })
-    const now = Date.now()
-    const late = order.orderState === 'cancelled' || order.orderState === 'closed' || now >= order.expiresAt
-    const inserted = await recordEvent(tx, intent.id, late ? 'late' : 'confirmed', intent.amountCents)
-    if (!inserted) return ok({ orderId: order.id })
-    await tx.update(paymentIntents).set({ state: 'succeeded', succeededAt: now }).where(eq(paymentIntents.id, intent.id))
-    const base = { paymentState: 'paid' as const, paidAt: now, updatedAt: now }
-    if (late) {
-      await tx.update(rentalOrders).set({
-        ...base, fulfillmentState: 'failed',
-        ...(order.orderState === 'open' ? { orderState: 'closed' as const, closedAt: now } : {}),
-      }).where(eq(rentalOrders.id, order.id))
-      await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
-      return ok({ orderId: order.id })
-    }
-    const [latest] = await tx.select({ end: sql<number | null>`max(${rentalLeases.endsAt})` }).from(rentalLeases).where(eq(rentalLeases.deviceId, deviceId))
-    const startsAt = Math.max(now, latest?.end ?? 0)
-    const endsAt = startsAt + order.termMonths * TEST_MONTH_MS
-    const leaseId = randomUUID()
-    await tx.insert(rentalLeases).values({
-      id: leaseId, deviceId, orderId: order.id, startsAt, endsAt,
-      termMonths: order.termMonths, termPolicy: TEST_TERM_POLICY, createdAt: now,
-    })
-    await tx.insert(leaseGrants).values({ id: randomUUID(), leaseId, orderId: order.id, deviceId, createdAt: now })
-    await tx.update(rentalOrders).set({ ...base, orderState: 'closed', fulfillmentState: 'fulfilled', fulfilledAt: now, closedAt: now })
-      .where(eq(rentalOrders.id, order.id))
-    await bumpDevice(tx, deviceId, now)
-    await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
-    await auditDevice(tx, 'rental_order.fulfill', 'lease', leaseId, deviceId, requestId, now)
-    return ok({ orderId: order.id })
+    return applyConfirmedPayment(tx, order, intent, requestId, { paidAt: Date.now(), eventKey: 'simulated:' + intent.id, grantAllowed: true })
   }, { behavior: 'immediate' })
 }
 
-async function recordEvent(tx: Tx, intentId: string, outcome: 'confirmed' | 'late' | 'mismatch', amountCents: number) {
+/** Internal confirmed-payment transaction shared by the simulated and Native channels.
+ * Real commercial term policy is not yet approved; no Native path may grant
+ * the TEST month policy implicitly.
+ */
+export async function applyConfirmedPayment(tx: Tx, order: OrderRow, intent: IntentRow, requestId: string,
+  proof: { paidAt: number; eventKey: string; grantAllowed: boolean; transactionId?: string },
+): Promise<Result<{ orderId: string }>> {
+  const { paidAt, eventKey, grantAllowed, transactionId } = proof
+  const now = Math.max(Date.now(), paidAt)
+  const deviceId = order.deviceId
+  if (intent.orderId !== order.id || intent.amountCents !== order.amountCents || intent.currency !== order.currency) return deny('payment_mismatch')
+  if (intent.channel === 'wechat_native' && (!transactionId || grantAllowed)) return deny('payment_channel_disabled')
+  if (intent.channel === 'simulated_test' && transactionId) return deny('payment_mismatch')
+  if (intent.state === 'succeeded') return intent.channel === 'simulated_test' || intent.providerTransactionId === transactionId
+    ? ok({ orderId: order.id }) : deny('payment_mismatch')
+  const late = order.orderState === 'cancelled' || order.orderState === 'closed' || paidAt >= order.expiresAt
+  const inserted = await recordEvent(tx, intent.id, late ? 'late' : 'confirmed', intent.amountCents, eventKey)
+  if (!inserted) return ok({ orderId: order.id })
+  await tx.update(paymentIntents).set({ state: 'succeeded', succeededAt: paidAt, ...(transactionId ? { providerState: 'paid' as const, providerTransactionId: transactionId, codeUrl: null } : {}) }).where(eq(paymentIntents.id, intent.id))
+  const base = { paymentState: 'paid' as const, paidAt, updatedAt: now }
+  if (late || !grantAllowed) {
+    await tx.update(rentalOrders).set({
+      ...base, fulfillmentState: 'failed',
+      ...(order.orderState === 'open' ? { orderState: 'closed' as const, closedAt: now } : {}),
+    }).where(eq(rentalOrders.id, order.id))
+    await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
+    return ok({ orderId: order.id })
+  }
+  const [latest] = await tx.select({ end: sql<number | null>`max(${rentalLeases.endsAt})` }).from(rentalLeases).where(eq(rentalLeases.deviceId, deviceId))
+  const startsAt = Math.max(now, latest?.end ?? 0)
+  const endsAt = startsAt + order.termMonths * TEST_MONTH_MS
+  const leaseId = randomUUID()
+  await tx.insert(rentalLeases).values({
+    id: leaseId, deviceId, orderId: order.id, startsAt, endsAt,
+    termMonths: order.termMonths, termPolicy: TEST_TERM_POLICY, createdAt: now,
+  })
+  await tx.insert(leaseGrants).values({ id: randomUUID(), leaseId, orderId: order.id, deviceId, createdAt: now })
+  await tx.update(rentalOrders).set({ ...base, orderState: 'closed', fulfillmentState: 'fulfilled', fulfilledAt: now, closedAt: now })
+    .where(eq(rentalOrders.id, order.id))
+  await bumpDevice(tx, deviceId, now)
+  await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
+  await auditDevice(tx, 'rental_order.fulfill', 'lease', leaseId, deviceId, requestId, now)
+  return ok({ orderId: order.id })
+}
+
+async function recordEvent(tx: Tx, intentId: string, outcome: 'confirmed' | 'late' | 'mismatch', amountCents: number, eventKey = 'simulated:' + intentId) {
   try {
-    await tx.insert(paymentEvents).values({ id: randomUUID(), intentId, eventKey: 'simulated:' + intentId, amountCents, outcome, createdAt: Date.now() })
+    await tx.insert(paymentEvents).values({ id: randomUUID(), intentId, eventKey, amountCents, outcome, createdAt: Date.now() })
     return true
   } catch (error) {
     for (let e = error, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
@@ -213,6 +266,7 @@ export async function closeAdminOrder(
     if (row.paymentState === 'paid') return deny('order_not_payable')
     if (row.orderState === 'closed') return ok({ orderId })
     if (row.orderState === 'cancelled') return deny('order_not_payable')
+    if ((await latestIntent(tx, orderId))?.channel === 'wechat_native') return deny('order_not_payable')
     const now = Date.now()
     await tx.update(rentalOrders).set({ orderState: 'closed', closedAt: now, updatedAt: now }).where(eq(rentalOrders.id, orderId))
     await tx.update(paymentIntents).set({ state: 'cancelled' }).where(and(eq(paymentIntents.orderId, orderId), eq(paymentIntents.state, 'pending')))

@@ -1,0 +1,223 @@
+import { createCipheriv, generateKeyPairSync, randomBytes, randomUUID, sign, verify } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { loadConfig } from '../src/config.js'
+import { databaseFor, openDatabase } from '../src/db/client.js'
+import { bootstrapAdmin } from '../src/auth/bootstrap.js'
+import { createApp } from '../src/app.js'
+import { prepareOrder, latestIntent } from '../src/rental/service.js'
+import { submitNativeOrder, reconcileNativeOrder, acceptNativeNotification } from '../src/rental/native-payment.js'
+import { devicePairingSchema, deviceEnrollSchema, sessionSchema, rentalOrderSchema } from '@starter/contracts'
+import { NativeProtocol, stableNativeTradeNo, type NativeCredentials } from '../src/wechat-pay/native-protocol.js'
+
+const now = Date.parse('2026-12-05T08:00:00Z')
+const merchant = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const platform = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const c: NativeCredentials = {
+  appId: 'wxfixture123', mchid: '1900000001', merchantSerial: 'AABB01',
+  merchantPrivateKey: merchant.privateKey,
+  trust: new Map([['PUB_KEY_ID_FIXTURE', platform.publicKey]]),
+  apiV3Key: randomBytes(32), notifyUrl: 'https://merchant.example.com/api/payments/wechat/notify',
+}
+const order = { outTradeNo: stableNativeTradeNo(randomUUID()), amountCents: 18000 }
+const transaction = {
+  appid: c.appId, mchid: c.mchid, out_trade_no: order.outTradeNo,
+  transaction_id: '42000000000000000001', trade_type: 'NATIVE', trade_state: 'SUCCESS',
+  success_time: '2026-12-05T16:00:00+08:00', amount: { total: order.amountCents, currency: 'CNY' },
+}
+function headers(raw: string, timestamp = String(now / 1000), serial = 'PUB_KEY_ID_FIXTURE') {
+  const nonce = 'test-nonce'
+  return new Headers({
+    'Wechatpay-Timestamp': timestamp, 'Wechatpay-Nonce': nonce, 'Wechatpay-Serial': serial,
+    'Wechatpay-Signature': sign('sha256', Buffer.from(timestamp + '\n' + nonce + '\n' + raw + '\n'), platform.privateKey).toString('base64'),
+  })
+}
+function response(payload: unknown, status = 200, clock = now) {
+  const raw = JSON.stringify(payload)
+  return new Response(raw, { status, headers: headers(raw, String(Math.floor(clock / 1000))) })
+}
+function notification(payload: unknown, key = c.apiV3Key) {
+  const nonce = '0123456789ab'
+  const aad = 'transaction'
+  const cipher = createCipheriv('aes-256-gcm', key, Buffer.from(nonce))
+  cipher.setAAD(Buffer.from(aad))
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final(), cipher.getAuthTag()]).toString('base64')
+  return JSON.stringify({ id: 'EV-fixture', event_type: 'TRANSACTION.SUCCESS', resource_type: 'encrypt-resource',
+    resource: { algorithm: 'AEAD_AES_256_GCM', original_type: 'transaction', nonce, associated_data: aad, ciphertext } })
+}
+const neverFetch: typeof fetch = async () => { throw new Error('unexpected network request') }
+
+describe('PAY-01 Native protocol without external money or secrets', () => {
+  it('signs the exact Native request and returns only a verified payment code', async () => {
+    const fetcher: typeof fetch = async (input, init) => {
+      expect(String(input)).toBe('https://api.mch.weixin.qq.com/v3/pay/transactions/native')
+      expect(init?.method).toBe('POST')
+      expect(init?.redirect).toBe('error')
+      const raw = String(init?.body)
+      expect(JSON.parse(raw)).toEqual({ appid: c.appId, mchid: c.mchid, description: '设备月租',
+        out_trade_no: order.outTradeNo, time_expire: '2026-12-05T16:15:00+08:00',
+        notify_url: c.notifyUrl, amount: { total: 18000, currency: 'CNY' } })
+      const auth = new Headers(init?.headers).get('Authorization')!
+      expect(auth.startsWith('WECHATPAY2-SHA256-RSA2048 ')).toBe(true)
+      const value = (key: string) => new RegExp(key + '="([^"]+)"').exec(auth)![1]!
+      expect(value('mchid')).toBe(c.mchid)
+      expect(value('serial_no')).toBe(c.merchantSerial)
+      const message = ['POST', '/v3/pay/transactions/native', value('timestamp'), value('nonce_str'), raw, ''].join('\n')
+      expect(verify('sha256', Buffer.from(message), merchant.publicKey, Buffer.from(value('signature'), 'base64'))).toBe(true)
+      return response({ code_url: 'weixin://wxpay/bizpayurl?pr=fixture' })
+    }
+    expect(await new NativeProtocol(c, fetcher, () => now).create({ ...order, description: '设备月租', expiresAt: now + 900_000 }))
+      .toEqual({ kind: 'code', codeUrl: 'weixin://wxpay/bizpayurl?pr=fixture' })
+  })
+
+  it('does not accept unsigned, invalid or ambiguous prepay results', async () => {
+    const payload = { ...order, description: '设备月租', expiresAt: now + 900_000 }
+    const raw = JSON.stringify({ code_url: 'weixin://wxpay/bizpayurl?pr=fixture' })
+    const cases: (typeof fetch)[] = [
+      async () => new Response(raw),
+      async () => new Response(raw, { headers: headers(raw, String(now / 1000 - 301)) }),
+      async () => new Response(raw, { headers: headers(raw, String(now / 1000), 'UNKNOWN') }),
+      async () => new Response(raw + ' ', { headers: headers(raw) }),
+      async () => response({ code_url: 'https://example.com/fake' }),
+      async () => response({ code: 'OUT_TRADE_NO_USED' }, 403),
+      neverFetch,
+    ]
+    for (const fetcher of cases) expect(await new NativeProtocol(c, fetcher, () => now).create(payload)).toEqual({ kind: 'uncertain' })
+  })
+
+  it('queries the same merchant order; only matching Native SUCCESS yields payment evidence', async () => {
+    const fetcher: typeof fetch = async (input, init) => {
+      expect(String(input)).toBe('https://api.mch.weixin.qq.com/v3/pay/transactions/out-trade-no/' + order.outTradeNo + '?mchid=' + c.mchid)
+      expect(init?.method).toBe('GET')
+      expect(init?.body).toBeUndefined()
+      return response(transaction)
+    }
+    const expected = { outTradeNo: order.outTradeNo, transactionId: transaction.transaction_id, amountCents: 18000, paidAt: now }
+    expect(await new NativeProtocol(c, fetcher, () => now).query(order)).toEqual({ kind: 'paid', evidence: expected })
+    for (const data of [{ ...transaction, mchid: '1900000002' }, { ...transaction, appid: 'wxother' },
+      { ...transaction, out_trade_no: stableNativeTradeNo(randomUUID()) }, { ...transaction, trade_type: 'JSAPI' },
+      { ...transaction, amount: { total: 1, currency: 'CNY' } }]) {
+      expect(await new NativeProtocol(c, async () => response(data), () => now).query(order)).toEqual({ kind: 'uncertain' })
+    }
+    expect(await new NativeProtocol(c, async () => response({ ...transaction, trade_state: 'NOTPAY' }), () => now).query(order)).toEqual({ kind: 'pending', state: 'NOTPAY' })
+  })
+
+  it('verifies original callback bytes then decrypts and binds payment to the stored order', () => {
+    const protocol = new NativeProtocol(c, neverFetch, () => now)
+    const raw = notification(transaction)
+    expect(protocol.notification(Buffer.from(raw), headers(raw), order)).toEqual({
+      eventId: 'EV-fixture', evidence: { outTradeNo: order.outTradeNo, transactionId: transaction.transaction_id, amountCents: 18000, paidAt: now },
+    })
+    expect(protocol.notification(Buffer.from(raw + ' '), headers(raw), order)).toBeNull()
+    expect(protocol.notification(Buffer.from(raw), headers(raw), { ...order, amountCents: 1 })).toBeNull()
+    expect(protocol.notification(Buffer.from(raw), headers(raw, String(now / 1000 - 301)), order)).toBeNull()
+    expect(protocol.notification(Buffer.from(raw), headers(raw, String(now / 1000), 'UNKNOWN'), order)).toBeNull()
+    const wrongKey = notification(transaction, randomBytes(32))
+    expect(protocol.notification(Buffer.from(wrongKey), headers(wrongKey), order)).toBeNull()
+    const wrongMerchant = notification({ ...transaction, mchid: '1900000002' })
+    expect(protocol.notification(Buffer.from(wrongMerchant), headers(wrongMerchant), order)).toBeNull()
+  })
+})
+
+describe('PAY-01 persisted Native lifecycle (isolated database and signed provider fixtures)', () => {
+  it('reserves a stable merchant number, survives ambiguous submit, verifies close and records paid facts without unapproved grants', async () => {
+    if (!process.env.STARTER_TEST_DIR) throw new Error('Use isolated test runner')
+    const dir = mkdtempSync(join(process.env.STARTER_TEST_DIR, 'native-'))
+    const config = loadConfig({ NODE_ENV: 'production', TRUSTED_ORIGINS: 'https://admin.example.com',
+      DATABASE_PATH: join(dir, 'native.sqlite'), DEVICE_API_ENV: 'TEST', DEVICE_DB_ID: randomUUID(),
+      DEVICE_PAIRING_KEY: randomBytes(32).toString('hex'), RENTAL_TEST_SIMULATED: '1' })
+    let client = await openDatabase(config)
+    let db = databaseFor(client)
+    let app = createApp(client, config)
+    try {
+      const origin = config.trustedOrigins[0]!
+      const password = 'native-fixture-' + randomUUID()
+      await bootstrapAdmin(db, { username: 'native-admin', password })
+      const login = await app.request('/auth/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'native-admin', password }) })
+      expect(login.status).toBe(200)
+      const auth = { origin, cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+        'x-csrf-token': sessionSchema.parse(await login.json()).csrfToken }
+      const request = (path: string, method: string, headers: Record<string, string>, body?: unknown) =>
+        app.request(path, { method, headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+      const device = await request('/devices', 'POST', auth, { assetCode: 'NATIVE-FIXTURE', displayName: '隔离协议测试' })
+      expect(device.status).toBe(201)
+      const deviceId = (await device.json() as { deviceId: string }).deviceId
+      const pairing = devicePairingSchema.parse(await (await request('/devices/' + deviceId + '/pairing-code', 'POST', auth)).json())
+      const enrollment = await request('/device/v1/enroll', 'POST', { 'X-Jianqu-Environment': 'TEST' },
+        { pairingCode: pairing.pairingCode, installationId: randomUUID() })
+      expect(enrollment.status).toBe(201)
+      const deviceAuth = { 'X-Jianqu-Environment': 'TEST', Authorization: 'Bearer ' + deviceEnrollSchema.parse(await enrollment.json()).deviceToken }
+      const plan = await request('/rental/plans', 'POST', auth, { code: 'NATIVE-MONTH', name: '设备月租', termMonths: 1, amountCents: 18000 })
+      expect(plan.status).toBe(201)
+      const planId = (await plan.json() as { planId: string }).planId
+      expect((await request('/rental/plans/' + planId + '/status', 'PUT', auth, { status: 'published' })).status).toBe(200)
+      const channel = { channel: 'wechat_native' as const, appId: c.appId, mchid: c.mchid }
+      const key = randomUUID()
+      const prepare = (idempotencyKey = key) => prepareOrder(db, config, deviceId, { planId, idempotencyKey }, randomUUID(), channel)
+      const created = await prepare()
+      if (!created.ok) throw new Error('prepare failed')
+      const orderId = created.value.orderId
+      const intent = (await latestIntent(db, orderId))!
+      expect(intent).toMatchObject({ channel: 'wechat_native', providerState: 'prepared', codeUrl: null, outTradeNo: stableNativeTradeNo(intent.id) })
+      expect(await prepare()).toEqual({ ok: true, value: { orderId, created: false } })
+      expect(await prepare(randomUUID())).toMatchObject({ ok: false, code: 'order_not_payable' })
+      expect((await request('/device/v1/payment-intents/' + intent.id + '/simulate', 'POST', deviceAuth)).status).toBe(404)
+      expect((await request('/device/v1/rental-orders/' + orderId + '/cancel', 'POST', deviceAuth)).status).toBe(409)
+      expect((await request('/rental/orders/' + orderId + '/close', 'POST', auth)).status).toBe(409)
+
+      let creates = 0
+      const timeout = new NativeProtocol(c, async () => { creates++; throw new Error('transport lost') })
+      expect((await submitNativeOrder(db, timeout, intent.id)).ok).toBe(true)
+      expect(await latestIntent(db, orderId)).toMatchObject({ providerState: 'uncertain', codeUrl: null })
+      client.close()
+      client = await openDatabase(config)
+      db = databaseFor(client)
+      app = createApp(client, config)
+      expect(await latestIntent(db, orderId)).toMatchObject({ id: intent.id, outTradeNo: intent.outTradeNo, providerState: 'uncertain' })
+      expect((await submitNativeOrder(db, timeout, intent.id)).ok).toBe(false)
+      expect(creates).toBe(1)
+      const base = { ...transaction, out_trade_no: intent.outTradeNo!, success_time: new Date().toISOString() }
+      let closes = 0
+      const pending = new NativeProtocol(c, async (_, init) => {
+        if (init?.method === 'POST') { closes++; return new Response(null, { status: 204 }) }
+        return response({ ...base, trade_state: 'NOTPAY' }, 200, Date.now())
+      })
+      expect((await reconcileNativeOrder(db, pending, intent.id, randomUUID(), true)).ok).toBe(true)
+      expect(closes).toBe(1)
+      expect(await latestIntent(db, orderId)).toMatchObject({ state: 'pending', providerState: 'uncertain' })
+      const closed = new NativeProtocol(c, async () => response({ ...base, trade_state: 'CLOSED' }, 200, Date.now()))
+      expect((await reconcileNativeOrder(db, closed, intent.id, randomUUID())).ok).toBe(true)
+      expect(await latestIntent(db, orderId)).toMatchObject({ state: 'cancelled', providerState: 'closed' })
+      expect(rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + orderId, 'GET', deviceAuth)).json())).toMatchObject({ orderState: 'closed', paymentState: 'pending' })
+
+      const second = await prepare(randomUUID())
+      if (!second.ok) throw new Error('second prepare failed')
+      const secondId = second.value.orderId
+      const secondIntent = (await latestIntent(db, secondId))!
+      const verifiedCode = new NativeProtocol(c, async () => response({ code_url: 'weixin://wxpay/bizpayurl?pr=fixture' }, 200, Date.now()))
+      expect((await submitNativeOrder(db, verifiedCode, secondIntent.id)).ok).toBe(true)
+      expect(rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + secondId, 'GET', deviceAuth)).json())).toMatchObject({
+        payment: { channel: 'wechat_native', simulated: false, providerState: 'payable', codeUrl: 'weixin://wxpay/bizpayurl?pr=fixture' },
+      })
+      const success = { ...base, out_trade_no: secondIntent.outTradeNo!, success_time: new Date().toISOString() }
+      const provider = new NativeProtocol(c, async () => response(success, 200, Date.now()))
+      const raw = notification(success)
+      const signed = headers(raw, String(Math.floor(Date.now() / 1000)))
+      expect((await acceptNativeNotification(db, provider, Buffer.from(raw + ' '), signed, randomUUID())).ok).toBe(false)
+      expect((await acceptNativeNotification(db, provider, Buffer.from(raw), signed, randomUUID())).ok).toBe(true)
+      expect((await reconcileNativeOrder(db, provider, secondIntent.id, randomUUID())).ok).toBe(true)
+      expect((await acceptNativeNotification(db, provider, Buffer.from(raw), signed, randomUUID())).ok).toBe(true)
+      expect(rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + secondId, 'GET', deviceAuth)).json())).toMatchObject({
+        paymentState: 'paid', fulfillmentState: 'failed', lease: null,
+        payment: { channel: 'wechat_native', providerState: 'paid', state: 'succeeded', codeUrl: null },
+      })
+      expect((await client.execute({ sql: 'SELECT count(*) AS n FROM payment_events WHERE intent_id=?', args: [secondIntent.id] })).rows[0]?.n).toBe(1)
+      expect((await client.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(0)
+      expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(0)
+      expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([])
+    } finally { client.close() }
+  }, 60000)
+})

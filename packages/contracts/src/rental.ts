@@ -48,7 +48,7 @@ export const rentalPlanPublicListSchema = z.object({ plans: z.array(rentalPlanPu
 export const rentalOrderStateSchema = z.enum(['open', 'cancelled', 'closed'])
 export const rentalPaymentStateSchema = z.enum(['pending', 'paid'])
 export const rentalFulfillmentStateSchema = z.enum(['pending', 'fulfilled', 'failed'])
-export const paymentChannelSchema = z.enum(['simulated_test'])
+export const paymentChannelSchema = z.enum(['simulated_test', 'wechat_native'])
 export const paymentIntentStateSchema = z.enum(['pending', 'succeeded', 'cancelled'])
 
 export const rentalOrderCreateSchema = z.object({
@@ -56,17 +56,19 @@ export const rentalOrderCreateSchema = z.object({
   idempotencyKey: z.string().regex(/^[A-Za-z0-9._:-]{8,128}$/),
 }).strict()
 
-export const rentalPaymentSchema = z.object({
+const paymentCommon = {
   intentId: z.uuid(),
-  channel: paymentChannelSchema,
-  simulated: z.literal(true),
   state: paymentIntentStateSchema,
-  // RENT-01 only exposes the explicitly simulated TEST channel; a scannable
-  // payment code may only be added with a real, server-verified channel.
-  codeUrl: z.null(),
   expiresAt: epoch,
   succeededAt: epoch.nullable(),
-}).strict()
+}
+export const rentalPaymentSchema = z.discriminatedUnion('channel', [
+  z.object({ ...paymentCommon, channel: z.literal('simulated_test'), simulated: z.literal(true), codeUrl: z.null() }).strict(),
+  z.object({ ...paymentCommon, channel: z.literal('wechat_native'), simulated: z.literal(false),
+    codeUrl: z.string().max(2048).regex(/^weixin:\/\/wxpay\/bizpayurl\?[^\s]+$/).nullable(),
+    providerState: z.enum(['prepared','uncertain','payable','closed','paid']),
+  }).strict(),
+])
 
 export const rentalLeaseSchema = z.object({
   leaseId: z.uuid(),

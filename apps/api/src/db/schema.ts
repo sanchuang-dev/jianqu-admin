@@ -141,7 +141,7 @@ export const rentalOrders = sqliteTable('rental_orders', {
 export const paymentIntents = sqliteTable('payment_intents', {
   id: text('id').primaryKey(),
   orderId: text('order_id').notNull().references(() => rentalOrders.id),
-  channel: text('channel', { enum: ['simulated_test'] }).notNull(),
+  channel: text('channel', { enum: ['simulated_test','wechat_native'] }).notNull(),
   amountCents: integer('amount_cents').notNull(),
   currency: text('currency', { enum: ['CNY'] }).notNull(),
   state: text('state', { enum: ['pending','succeeded','cancelled'] }).notNull(),
@@ -149,6 +149,11 @@ export const paymentIntents = sqliteTable('payment_intents', {
   createdAt: integer('created_at').notNull(),
   expiresAt: integer('expires_at').notNull(),
   succeededAt: integer('succeeded_at'),
+  merchantAppId: text('merchant_app_id'),
+  merchantId: text('merchant_id'),
+  outTradeNo: text('out_trade_no').unique(),
+  providerTransactionId: text('provider_transaction_id').unique(),
+  providerState: text('provider_state', { enum: ['prepared','uncertain','payable','closed','paid'] }),
 }, table => [
   uniqueIndex('payment_intents_payable').on(table.orderId).where(sql`${table.state} = 'pending'`),
   index('payment_intents_order_created').on(table.orderId, table.createdAt, table.id),
