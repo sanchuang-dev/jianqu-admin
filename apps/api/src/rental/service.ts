@@ -176,42 +176,42 @@ export async function settlePayment(
 export async function applyConfirmedPayment(tx: Tx, order: OrderRow, intent: IntentRow, requestId: string,
   proof: { paidAt: number; eventKey: string; grantAllowed: boolean; transactionId?: string },
 ): Promise<Result<{ orderId: string }>> {
-    const { paidAt, eventKey, grantAllowed, transactionId } = proof
-    const now = Math.max(Date.now(), paidAt)
-    const deviceId = order.deviceId
-    if (intent.orderId !== order.id || intent.amountCents !== order.amountCents || intent.currency !== order.currency) return deny('payment_mismatch')
-    if (intent.channel === 'wechat_native' && (!transactionId || grantAllowed)) return deny('payment_channel_disabled')
-    if (intent.channel === 'simulated_test' && transactionId) return deny('payment_mismatch')
-    if (intent.state === 'succeeded') return intent.channel === 'simulated_test' || intent.providerTransactionId === transactionId
-      ? ok({ orderId: order.id }) : deny('payment_mismatch')
-    const late = order.orderState === 'cancelled' || order.orderState === 'closed' || paidAt >= order.expiresAt || !grantAllowed
-    const inserted = await recordEvent(tx, intent.id, late ? 'late' : 'confirmed', intent.amountCents, eventKey)
-    if (!inserted) return ok({ orderId: order.id })
-    await tx.update(paymentIntents).set({ state: 'succeeded', succeededAt: paidAt, ...(transactionId ? { providerState: 'paid' as const, providerTransactionId: transactionId, codeUrl: null } : {}) }).where(eq(paymentIntents.id, intent.id))
-    const base = { paymentState: 'paid' as const, paidAt, updatedAt: now }
-    if (late) {
-      await tx.update(rentalOrders).set({
-        ...base, fulfillmentState: 'failed',
-        ...(order.orderState === 'open' ? { orderState: 'closed' as const, closedAt: now } : {}),
-      }).where(eq(rentalOrders.id, order.id))
-      await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
-      return ok({ orderId: order.id })
-    }
-    const [latest] = await tx.select({ end: sql<number | null>`max(${rentalLeases.endsAt})` }).from(rentalLeases).where(eq(rentalLeases.deviceId, deviceId))
-    const startsAt = Math.max(now, latest?.end ?? 0)
-    const endsAt = startsAt + order.termMonths * TEST_MONTH_MS
-    const leaseId = randomUUID()
-    await tx.insert(rentalLeases).values({
-      id: leaseId, deviceId, orderId: order.id, startsAt, endsAt,
-      termMonths: order.termMonths, termPolicy: TEST_TERM_POLICY, createdAt: now,
-    })
-    await tx.insert(leaseGrants).values({ id: randomUUID(), leaseId, orderId: order.id, deviceId, createdAt: now })
-    await tx.update(rentalOrders).set({ ...base, orderState: 'closed', fulfillmentState: 'fulfilled', fulfilledAt: now, closedAt: now })
-      .where(eq(rentalOrders.id, order.id))
-    await bumpDevice(tx, deviceId, now)
+  const { paidAt, eventKey, grantAllowed, transactionId } = proof
+  const now = Math.max(Date.now(), paidAt)
+  const deviceId = order.deviceId
+  if (intent.orderId !== order.id || intent.amountCents !== order.amountCents || intent.currency !== order.currency) return deny('payment_mismatch')
+  if (intent.channel === 'wechat_native' && (!transactionId || grantAllowed)) return deny('payment_channel_disabled')
+  if (intent.channel === 'simulated_test' && transactionId) return deny('payment_mismatch')
+  if (intent.state === 'succeeded') return intent.channel === 'simulated_test' || intent.providerTransactionId === transactionId
+    ? ok({ orderId: order.id }) : deny('payment_mismatch')
+  const late = order.orderState === 'cancelled' || order.orderState === 'closed' || paidAt >= order.expiresAt
+  const inserted = await recordEvent(tx, intent.id, late ? 'late' : 'confirmed', intent.amountCents, eventKey)
+  if (!inserted) return ok({ orderId: order.id })
+  await tx.update(paymentIntents).set({ state: 'succeeded', succeededAt: paidAt, ...(transactionId ? { providerState: 'paid' as const, providerTransactionId: transactionId, codeUrl: null } : {}) }).where(eq(paymentIntents.id, intent.id))
+  const base = { paymentState: 'paid' as const, paidAt, updatedAt: now }
+  if (late || !grantAllowed) {
+    await tx.update(rentalOrders).set({
+      ...base, fulfillmentState: 'failed',
+      ...(order.orderState === 'open' ? { orderState: 'closed' as const, closedAt: now } : {}),
+    }).where(eq(rentalOrders.id, order.id))
     await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
-    await auditDevice(tx, 'rental_order.fulfill', 'lease', leaseId, deviceId, requestId, now)
     return ok({ orderId: order.id })
+  }
+  const [latest] = await tx.select({ end: sql<number | null>`max(${rentalLeases.endsAt})` }).from(rentalLeases).where(eq(rentalLeases.deviceId, deviceId))
+  const startsAt = Math.max(now, latest?.end ?? 0)
+  const endsAt = startsAt + order.termMonths * TEST_MONTH_MS
+  const leaseId = randomUUID()
+  await tx.insert(rentalLeases).values({
+    id: leaseId, deviceId, orderId: order.id, startsAt, endsAt,
+    termMonths: order.termMonths, termPolicy: TEST_TERM_POLICY, createdAt: now,
+  })
+  await tx.insert(leaseGrants).values({ id: randomUUID(), leaseId, orderId: order.id, deviceId, createdAt: now })
+  await tx.update(rentalOrders).set({ ...base, orderState: 'closed', fulfillmentState: 'fulfilled', fulfilledAt: now, closedAt: now })
+    .where(eq(rentalOrders.id, order.id))
+  await bumpDevice(tx, deviceId, now)
+  await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
+  await auditDevice(tx, 'rental_order.fulfill', 'lease', leaseId, deviceId, requestId, now)
+  return ok({ orderId: order.id })
 }
 
 async function recordEvent(tx: Tx, intentId: string, outcome: 'confirmed' | 'late' | 'mismatch', amountCents: number, eventKey = 'simulated:' + intentId) {
