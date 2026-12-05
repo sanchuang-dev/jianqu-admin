@@ -24,6 +24,7 @@ function shutdown() {
   if (closing) return
   closing = true
   if (timer) clearTimeout(timer)
+  app.stopNativeReconciliation()
   server.close(() => { void activeSweep.finally(() => database.close()) })
 }
 process.on('SIGINT', shutdown)
