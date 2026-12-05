@@ -1,6 +1,6 @@
 # RENT-01 设备租赁商业闭环工程卡
 
-日期：2026-12-04｜状态：后台负责人接管原 PR #9，基于最新 dev 整改；RENT 尚未部署、未接入真实微信资金。
+日期：2026-12-04｜结卡：2026-12-05，经维护者明确验收（completed）。隔离 TEST 真实跨端租赁纵切已通过；未接入真实微信资金。
 基线：`dev` 2b0fbb7（包含 DEVICE-01C、已验证 Proto 部署基座）。本卡是 RENT-01 的唯一工程范围与验收记录，不拆成行政子卡。
 关联：[总体方案](JIANQU-ARCHITECTURE.md)、[设备准入契约 v1](DEVICE-API-V1.md)、[通信契约](COMMUNICATION-CONTRACT.md)、Launcher `docs/engineering/rental-checkout.md`。
 
@@ -89,11 +89,16 @@ Admin（Cookie+Origin+CSRF）：
 
 ## 7. 已执行验证
 
-见交付报告：后端 `pnpm test`/`check`、Admin 浏览器、真实 HTTP + SQLite 闭环、API 重启持久化、模拟器 Mock UI 横竖屏与到期恢复。原交付仅在本地；Proto DEVICE 基座现已部署（22444c8），新增 RENT 路由与真实联调尚待晋级验证；**未宣称真实跨端联调**；模拟渠道不代表微信支付。
+- 后台 [#9](https://github.com/sanchuang-dev/jianqu-admin/pull/9)、[#17](https://github.com/sanchuang-dev/jianqu-admin/pull/17) 合入 dev；[#18](https://github.com/sanchuang-dev/jianqu-admin/pull/18) 晋级 TEST，运行 SHA `73044c39a4d20362f18a7969cefab3c018275864`；[发布 run 47489862546](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47489862546) 完成迁移、部署及 HTTPS 路由探测。真实 Admin 运行环境确认 [TEST 模拟开关 run 47490732460](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47490732460) 启用，无真实扣款；上架 `RENT-01-TEST-MONTH`，18000 分/月。
+- Launcher [#67](https://github.com/sanchuang-dev/jianqu-senior-agent/pull/67) 集成 #60 并保留 #63/#65；[#68](https://github.com/sanchuang-dev/jianqu-senior-agent/pull/68) 晋级 TEST，源 SHA `02c904a1bf47c576bc35b2d8faad002c73f3c8f4`，[run 47493777974](https://github.com/sanchuang-dev/jianqu-senior-agent/actions/runs/47493777974) 完成稳定签名及 Proto 分发。TEST 10153 与已安装 10148 证书一致，SHA256 `cfddb1db8f323f8ac19be9c1a99a071af8cc6c84df26592b710c4056a18f9ecd`；覆盖安装成功，原配对保留。
+- 真实 HTTPS 纵切：设备 `BCM-ENV03C-01` 从 NOT_RENTED 读取套餐并创单 `9937e96b-fd02-4842-9933-a02d77b2d243`；服务端模拟确认 2026-12-05 15:31:03（UTC+8），支付意图 `6fe7b6ed-39b7-471e-a29e-05f864c42814` succeeded，订单 closed/paid/fulfilled，租约 `4c08844c-9f11-44bb-b9b3-73777161e8b1` 至 2027-01-04 15:31:03（测试 30 天/月）。Admin 独立核实单笔订单、租约详情与同订单两条成功操作日志（创单、确认支付）；Android 进入 HOME，完整重启后恢复 HOME，断开 Wi-Fi/移动数据后关闭 HOME，恢复网络后自动重新准入。详见[双端实测记录](https://github.com/sanchuang-dev/jianqu-admin/pull/1#issuecomment-7434222273)。
+- 异常矩阵采用独立真实 HTTP + SQLite 集成测试，覆盖幂等创单、重复及并发确认、唯一租约与 grant、取消后迟到确认、超时、续租、自然到期、重启持久化、PROD 禁用模拟；后台 [#19](https://github.com/sanchuang-dev/jianqu-admin/pull/19) 补第二台合法配对设备的越权读/取消/确认及无额外租约或 grant 断言，[Windows/Linux CI 47495206465](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47495206465) 通过，合并 dev `1107e860841ef93b9c77523a912831f290932787`。该 PR 仅增加测试，未向在线验收设备重复充值或制造异常订单。
+- 维护者明确不以 320×640 小手机尺寸作为闺蜜机产品验收阻断项。验收时临时扩大模拟器显示完成支付并恢复原尺寸。TEST 错误本地 Mock 提示已由 Launcher [#71](https://github.com/sanchuang-dev/jianqu-senior-agent/pull/71) 修复（四变体 CI 通过，dev `fc1c5ee7336b314f2ed701b99366bdb8d93a8f8c`），尚未晋级 TEST 或实机复验；维护者明确收卡，不将该文案发布作为 RENT-01 功能结卡阻断条件。现网仍为 10153。
+- 范围结论：真实 TEST 订单、服务端模拟渠道、持久租约、准入、审计已完成纵切；异常矩阵的越权/幂等证据来自隔离测试而非线上重复交易。无真实资金、无 PROD 晋级、无 OEM 真机商业发布验收。
 
 ## 8. 未决事项
 
 - 真实商户资质、Native API v3、回调域名、签名验签与二维码（PAY-01）。
 - 非月租价格、折扣、押金、退款、换机、租期起算与商用合同政策。
 - 退款/异常收款运营入口与权限（OPS-01）。
-- TEST 模拟开关的实际服务器配置、精确租赁 ingress、升级迁移及真实 Android 端到端验收。
+- Launcher #71 文案修正已进入 dev，随下一次获准的 TEST 晋级交付并验证；不影响已完成的租赁主链路。
