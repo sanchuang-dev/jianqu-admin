@@ -11,6 +11,8 @@ import { dateTime, initialOrderFilters, initialOrderQuery, orderSearchParams, re
 
 const orderLabels = { open: '待支付', cancelled: '已取消', closed: '已关闭' } as const
 const paymentLabels = { pending: '未收款', paid: '已收款' } as const
+const channelLabel = (row: RentalOrder) => row.payment?.channel === 'wechat_native' ? '微信 Native' : row.payment?.channel === 'simulated_test' ? 'TEST 模拟' : '—'
+const providerLabels = { prepared: '待提交', uncertain: '渠道结果待确认', payable: '二维码已生成', closed: '渠道已关闭', paid: '渠道已确认收款' } as const
 const fulfillmentLabels = { pending: '未履约', fulfilled: '已履约', failed: '履约异常' } as const
 const filters: PanelFilter<OrderFilters>[] = [
   { key: 'search', kind: 'text', label: '订单 / 设备 / 套餐', placeholder: '搜索订单、设备编号或套餐' },
@@ -25,6 +27,7 @@ const columns: PanelColumn<RentalOrder, never>[] = [
   { key: 'plan', title: '套餐', dataIndex: 'planName', width: 160, ellipsis: true },
   { key: 'amount', title: '金额', dataIndex: 'amountCents', width: 110, render: yuan },
   { key: 'orderState', title: '订单', dataIndex: 'orderState', width: 100, render: (value: string) => <Tag color={stateColor(value)}>{orderLabels[value as keyof typeof orderLabels]}</Tag> },
+  { key: 'channel', title: '渠道', width: 130, render: (_value, row) => channelLabel(row) },
   { key: 'paymentState', title: '支付', dataIndex: 'paymentState', width: 100, render: (value: string) => <Tag color={stateColor(value)}>{paymentLabels[value as keyof typeof paymentLabels]}</Tag> },
   { key: 'fulfillmentState', title: '履约', dataIndex: 'fulfillmentState', width: 100, render: (value: string) => <Tag color={stateColor(value)}>{fulfillmentLabels[value as keyof typeof fulfillmentLabels]}</Tag> },
   { key: 'createdAt', title: '创建时间', dataIndex: 'createdAt', width: 180, render: dateTime },
@@ -58,6 +61,11 @@ export function OrdersPage({ session }: { session: Session }) {
       return api.getRentalOrder(detailId, signal)
     },
   })
+  const reconcile = useMutation({
+    mutationFn: ({ id, close }: { id: string; close: boolean }) => api.reconcileNativeOrder(id, close, session.csrfToken),
+    onSuccess: async (row, variables) => { feedback.success(row.paymentState === 'paid' ? '已核查：确认收款，请查看履约状态' : row.orderState === 'closed' ? '已核查：订单关闭' : variables.close ? '关单结果尚未确认，请勿重复付款' : '渠道核查完成，请查看订单状态'); await client.invalidateQueries({ queryKey: key }) },
+    onError: feedback.failure,
+  })
   const close = useMutation({
     mutationFn: (id: string) => api.closeRentalOrder(id, session.csrfToken),
     onSuccess: async () => { feedback.success('订单已关闭'); await client.invalidateQueries({ queryKey: key }) },
@@ -65,7 +73,7 @@ export function OrdersPage({ session }: { session: Session }) {
   })
   const admin = session.user.role === 'admin'
   function closeOrder(row: RentalOrder) {
-    if (!admin || confirmOpen.current || close.isPending) return
+    if (!admin || confirmOpen.current || close.isPending || row.payment?.channel === 'wechat_native') return
     confirmOpen.current = true
     modal.confirm({
       title: '关闭未支付订单？',
@@ -90,10 +98,12 @@ export function OrdersPage({ session }: { session: Session }) {
         renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{row.deviceAssetCode}</Typography.Text><Tag color={stateColor(row.orderState)}>{orderLabels[row.orderState]}</Tag><Tag color={stateColor(row.paymentState)}>{paymentLabels[row.paymentState]}</Tag></Space><Typography.Text type="secondary">{row.planName} · {yuan(row.amountCents)}</Typography.Text><Typography.Text type="secondary">{dateTime(row.createdAt)}</Typography.Text></Space>}
         rowActions={row => [
           { key: 'detail', label: '详情', onClick: () => setDetailId(row.orderId) },
-          ...(admin && row.orderState === 'open' && row.paymentState === 'pending' ? [{ key: 'close', label: '关闭', danger: true, disabled: close.isPending, onClick: () => closeOrder(row) }] : []),
+          ...(admin && row.orderState === 'open' && row.paymentState === 'pending' && row.payment?.channel !== 'wechat_native' ? [{ key: 'close', label: '关闭', danger: true, disabled: close.isPending, onClick: () => closeOrder(row) }] : []),
         ]} />}
     <Modal title="租赁订单详情" open={detailId !== null} onCancel={() => setDetailId(null)} width={760} footer={<Space>
-      {admin && detail.data && detail.data.orderState === 'open' && detail.data.paymentState === 'pending' && <Button danger onClick={() => closeOrder(detail.data)}>关闭订单</Button>}
+      {admin && detail.data?.payment?.channel === 'wechat_native' && detail.data.payment.state === 'pending' && <Button loading={reconcile.isPending} onClick={() => reconcile.mutate({ id: detail.data!.orderId, close: false })}>微信查单</Button>}
+      {admin && detail.data?.payment?.channel === 'wechat_native' && detail.data.payment.state === 'pending' && <Button danger disabled={reconcile.isPending} onClick={() => { const id = detail.data!.orderId; modal.confirm({ title: '请求微信关单？', content: '仅在渠道确认后关闭订单，已付款订单不会被强制关闭。', onOk: () => reconcile.mutateAsync({ id, close: true }) }) }}>请求微信关单</Button>}
+      {admin && detail.data && detail.data.orderState === 'open' && detail.data.paymentState === 'pending' && detail.data.payment?.channel !== 'wechat_native' && <Button danger onClick={() => closeOrder(detail.data)}>关闭订单</Button>}
       {detail.data && <Button onClick={() => { setDetailId(null); navigate('/system/audit?resourceId=' + encodeURIComponent(detail.data.orderId)) }}>查看操作日志</Button>}
       <Button onClick={() => setDetailId(null)}>关闭</Button>
     </Space>}>
@@ -113,14 +123,15 @@ export function OrdersPage({ session }: { session: Session }) {
         ]} />
         <Descriptions title="支付" column={2} size="small" items={detail.data.payment ? [
           { key: 'intent', label: '支付意图', children: <Typography.Text copyable>{detail.data.payment.intentId}</Typography.Text> },
-          { key: 'channel', label: '渠道', children: detail.data.payment.simulated ? 'TEST 服务端模拟支付' : detail.data.payment.channel },
+          { key: 'channel', label: '渠道', children: channelLabel(detail.data) },
           { key: 'state', label: '支付事实', children: detail.data.payment.state },
+          ...(detail.data.payment.channel === 'wechat_native' ? [{ key: 'provider', label: '微信渠道状态', children: providerLabels[detail.data.payment.providerState] }] : []),
           { key: 'expires', label: '支付期限', children: dateTime(detail.data.payment.expiresAt) },
           { key: 'succeeded', label: '确认时间', children: detail.data.payment.succeededAt === null ? '—' : dateTime(detail.data.payment.succeededAt) },
         ] : [{ key: 'none', label: '支付', children: '无支付意图' }]} />
         <Descriptions title="租约" column={2} size="small" items={detail.data.lease ? [
           { key: 'lease', label: '租约号', children: <Typography.Text copyable>{detail.data.lease.leaseId}</Typography.Text> },
-          { key: 'policy', label: '租期策略', children: detail.data.lease.termPolicy + '（测试）' },
+          { key: 'policy', label: '租期策略', children: detail.data.lease.termPolicy === 'fixed_30_day_month' ? '固定 30 天/月' : '固定 30 天/月（测试）' },
           { key: 'start', label: '开始', children: dateTime(detail.data.lease.startsAt) },
           { key: 'end', label: '结束', children: dateTime(detail.data.lease.endsAt) },
         ] : [{ key: 'none', label: '租约', children: detail.data.paymentState === 'paid' && detail.data.fulfillmentState === 'failed' ? '已收款但未生成租约，需人工处置，不得要求再次付款。' : '尚未履约' }]} />

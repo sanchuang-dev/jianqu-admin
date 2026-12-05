@@ -20,6 +20,7 @@ export const serverErrors = {
   plan_unavailable: { status: 409, message: 'Rental plan unavailable', label: '租赁套餐不可用' },
   order_not_payable: { status: 409, message: 'Order not payable', label: '订单当前不可支付，请刷新状态' },
   payment_mismatch: { status: 409, message: 'Payment does not match order', label: '支付金额或订单不匹配' },
+  payment_status_uncertain: { status: 503, message: 'Payment status uncertain', label: '支付渠道暂未确认，请刷新原订单，勿重复付款' },
   payment_channel_disabled: { status: 404, message: 'Payment channel unavailable', label: '当前环境未开放支付渠道' },
   body_too_large: { status: 413, message: 'Request body too large', label: '提交内容过大' },
   rate_limited: { status: 429, message: 'Too many requests', label: '请求过于频繁，请稍后再试' },

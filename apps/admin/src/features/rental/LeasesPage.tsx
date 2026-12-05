@@ -18,7 +18,7 @@ const columns: PanelColumn<RentalLease, never>[] = [
   { key: 'state', title: '状态', dataIndex: 'state', width: 90, render: (value: string) => <Tag color={value === 'active' ? 'success' : 'default'}>{value === 'active' ? '有效' : '已到期'}</Tag> },
   { key: 'starts', title: '开始', dataIndex: 'startsAt', width: 180, render: dateTime },
   { key: 'ends', title: '到期', dataIndex: 'endsAt', width: 180, render: dateTime },
-  { key: 'policy', title: '租期策略', dataIndex: 'termPolicy', width: 180, render: (value: string) => value + '（测试）' },
+  { key: 'policy', title: '租期策略', dataIndex: 'termPolicy', width: 180, render: (value: string) => value === 'fixed_30_day_month' ? '固定 30 天/月' : '固定 30 天/月（测试）' },
   { key: 'order', title: '订单号', dataIndex: 'orderId', width: 140, ellipsis: true, render: (value: string) => <Typography.Text copyable={{ text: value }}>{value.slice(0, 8)}</Typography.Text> },
 ]
 

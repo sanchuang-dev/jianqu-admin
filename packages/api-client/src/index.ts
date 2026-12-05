@@ -146,6 +146,7 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     setRentalPlanStatus: (id: string, status: 'published'|'retired', csrf: string) => request('/rental/plans/' + encodeURIComponent(id) + '/status', rentalPlanSchema, { method: 'PUT', body: { status }, csrf }),
     listRentalOrders: (query: RentalOrderListQuery, signal?: AbortSignal) => request('/rental/orders?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalOrderListSchema, { signal }),
     getRentalOrder: (id: string, signal?: AbortSignal) => request('/rental/orders/' + encodeURIComponent(id), rentalOrderSchema, { signal }),
+    reconcileNativeOrder: (id: string, close: boolean, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/reconcile', rentalOrderSchema, { method: 'POST', csrf, body: { close } }),
     closeRentalOrder: (id: string, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/close', rentalOrderSchema, { method: 'POST', csrf }),
     listRentalLeases: (query: RentalLeaseListQuery, signal?: AbortSignal) => request('/rental/leases?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalLeaseListSchema, { signal }),
     listRecords: (page: number, pageSize: number, signal?: AbortSignal) => request('/records?page=' + page + '&pageSize=' + pageSize, recordListSchema, { signal }),

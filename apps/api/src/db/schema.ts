@@ -141,7 +141,7 @@ export const rentalOrders = sqliteTable('rental_orders', {
 export const paymentIntents = sqliteTable('payment_intents', {
   id: text('id').primaryKey(),
   orderId: text('order_id').notNull().references(() => rentalOrders.id),
-  channel: text('channel', { enum: ['simulated_test'] }).notNull(),
+  channel: text('channel', { enum: ['simulated_test','wechat_native'] }).notNull(),
   amountCents: integer('amount_cents').notNull(),
   currency: text('currency', { enum: ['CNY'] }).notNull(),
   state: text('state', { enum: ['pending','succeeded','cancelled'] }).notNull(),
@@ -149,6 +149,14 @@ export const paymentIntents = sqliteTable('payment_intents', {
   createdAt: integer('created_at').notNull(),
   expiresAt: integer('expires_at').notNull(),
   succeededAt: integer('succeeded_at'),
+  merchantAppId: text('merchant_app_id'),
+  merchantId: text('merchant_id'),
+  outTradeNo: text('out_trade_no').unique(),
+  providerTransactionId: text('provider_transaction_id').unique(),
+  providerState: text('provider_state', { enum: ['prepared','uncertain','payable','closed','paid'] }),
+  submitNotifyUrl: text('submit_notify_url'),
+  submitAttempts: integer('submit_attempts').notNull().default(0),
+  closeRequestedAt: integer('close_requested_at'),
 }, table => [
   uniqueIndex('payment_intents_payable').on(table.orderId).where(sql`${table.state} = 'pending'`),
   index('payment_intents_order_created').on(table.orderId, table.createdAt, table.id),
@@ -170,7 +178,7 @@ export const rentalLeases = sqliteTable('rental_leases', {
   startsAt: integer('starts_at').notNull(),
   endsAt: integer('ends_at').notNull(),
   termMonths: integer('term_months').notNull(),
-  termPolicy: text('term_policy', { enum: ['test_30_day_month'] }).notNull(),
+  termPolicy: text('term_policy', { enum: ['test_30_day_month','fixed_30_day_month'] }).notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('rental_leases_device_end').on(table.deviceId, table.endsAt, table.id)])
 
