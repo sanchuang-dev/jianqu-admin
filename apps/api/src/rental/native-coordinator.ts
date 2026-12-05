@@ -19,8 +19,9 @@ export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: R
   }
   let cursor: { createdAt: number; id: string } | undefined
   let sweeping = false
+  let stopped = false
   async function sweep() {
-    if (sweeping) return
+    if (stopped || sweeping) return
     sweeping = true
     try {
       const after = cursor
@@ -29,6 +30,7 @@ export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: R
           after ? or(gt(paymentIntents.createdAt, after.createdAt), and(eq(paymentIntents.createdAt, after.createdAt), gt(paymentIntents.id, after.id))) : undefined))
         .orderBy(asc(paymentIntents.createdAt), asc(paymentIntents.id)).limit(10))
       for (const row of rows) {
+        if (stopped) break
         cursor = row
         try {
           const result = await reconcile(row.id, randomUUID(), row.expiresAt <= Date.now())
@@ -43,7 +45,7 @@ export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: R
   function reconcile(id: string, requestId: string, close = false) {
     return exclusive(id, () => reconcileNativeOrder(db, protocol, id, requestId, close, run, allowRecovery))
   }
-  return { submit: (id: string) => exclusive(id, () => submitNativeOrder(db, protocol, id, run)), reconcile, sweep }
+  return { submit: (id: string) => exclusive(id, () => submitNativeOrder(db, protocol, id, run)), reconcile, sweep, stop: () => { stopped = true } }
 }
 
 export type NativeCoordinator = ReturnType<typeof nativeCoordinator>
