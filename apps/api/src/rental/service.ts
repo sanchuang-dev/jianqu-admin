@@ -165,12 +165,30 @@ export async function settlePayment(
       return deny('payment_mismatch')
     }
     if (intent.state === 'succeeded') return ok({ orderId: order.id })
-    const now = Date.now()
-    const late = order.orderState === 'cancelled' || order.orderState === 'closed' || now >= order.expiresAt
-    const inserted = await recordEvent(tx, intent.id, late ? 'late' : 'confirmed', intent.amountCents)
+    return applyConfirmedPayment(tx, order, intent, requestId, { paidAt: Date.now(), eventKey: 'simulated:' + intent.id, grantAllowed: true })
+  }, { behavior: 'immediate' })
+}
+
+/** Internal confirmed-payment transaction shared by the simulated and Native channels.
+ * Real commercial term policy is not yet approved; no Native path may grant
+ * the TEST month policy implicitly.
+ */
+export async function applyConfirmedPayment(tx: Tx, order: OrderRow, intent: IntentRow, requestId: string,
+  proof: { paidAt: number; eventKey: string; grantAllowed: boolean; transactionId?: string },
+): Promise<Result<{ orderId: string }>> {
+    const { paidAt, eventKey, grantAllowed, transactionId } = proof
+    const now = Math.max(Date.now(), paidAt)
+    const deviceId = order.deviceId
+    if (intent.orderId !== order.id || intent.amountCents !== order.amountCents || intent.currency !== order.currency) return deny('payment_mismatch')
+    if (intent.channel === 'wechat_native' && (!transactionId || grantAllowed)) return deny('payment_channel_disabled')
+    if (intent.channel === 'simulated_test' && transactionId) return deny('payment_mismatch')
+    if (intent.state === 'succeeded') return intent.channel === 'simulated_test' || intent.providerTransactionId === transactionId
+      ? ok({ orderId: order.id }) : deny('payment_mismatch')
+    const late = order.orderState === 'cancelled' || order.orderState === 'closed' || paidAt >= order.expiresAt || !grantAllowed
+    const inserted = await recordEvent(tx, intent.id, late ? 'late' : 'confirmed', intent.amountCents, eventKey)
     if (!inserted) return ok({ orderId: order.id })
-    await tx.update(paymentIntents).set({ state: 'succeeded', succeededAt: now }).where(eq(paymentIntents.id, intent.id))
-    const base = { paymentState: 'paid' as const, paidAt: now, updatedAt: now }
+    await tx.update(paymentIntents).set({ state: 'succeeded', succeededAt: paidAt, ...(transactionId ? { providerState: 'paid' as const, providerTransactionId: transactionId, codeUrl: null } : {}) }).where(eq(paymentIntents.id, intent.id))
+    const base = { paymentState: 'paid' as const, paidAt, updatedAt: now }
     if (late) {
       await tx.update(rentalOrders).set({
         ...base, fulfillmentState: 'failed',
@@ -194,12 +212,11 @@ export async function settlePayment(
     await auditDevice(tx, 'rental_order.payment', 'rental_order', order.id, deviceId, requestId, now)
     await auditDevice(tx, 'rental_order.fulfill', 'lease', leaseId, deviceId, requestId, now)
     return ok({ orderId: order.id })
-  }, { behavior: 'immediate' })
 }
 
-async function recordEvent(tx: Tx, intentId: string, outcome: 'confirmed' | 'late' | 'mismatch', amountCents: number) {
+async function recordEvent(tx: Tx, intentId: string, outcome: 'confirmed' | 'late' | 'mismatch', amountCents: number, eventKey = 'simulated:' + intentId) {
   try {
-    await tx.insert(paymentEvents).values({ id: randomUUID(), intentId, eventKey: 'simulated:' + intentId, amountCents, outcome, createdAt: Date.now() })
+    await tx.insert(paymentEvents).values({ id: randomUUID(), intentId, eventKey, amountCents, outcome, createdAt: Date.now() })
     return true
   } catch (error) {
     for (let e = error, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
