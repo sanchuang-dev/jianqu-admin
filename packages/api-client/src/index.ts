@@ -3,6 +3,8 @@ import {
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
   deviceSchema, deviceListSchema, devicePairingSchema, type DeviceCreate, type DeviceEdit, type DeviceStatus, type DeviceListQuery,
   type FieldError, type RecordInput, type Session, accountSchema, accountListSchema, type AccountListQuery, type AccountCreate, type AccountEdit, type Profile, type PasswordChange,
+  rentalPlanSchema, rentalPlanListSchema, rentalOrderSchema, rentalOrderListSchema, rentalLeaseListSchema,
+  type RentalPlanCreate, type RentalPlanEdit, type RentalPlanListQuery, type RentalOrderListQuery, type RentalLeaseListQuery,
 } from '@starter/contracts'
 
 export class ApiError extends Error {
@@ -138,6 +140,14 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     setDeviceStatus: (id: string, status: DeviceStatus, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/status', deviceSchema, { method: 'PUT', body: { status }, csrf }),
     issueDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/pairing-code', devicePairingSchema, {method:'POST', csrf}),
     revokeDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/revoke', null, {method:'POST', csrf}),
+    listRentalPlans: (query: RentalPlanListQuery, signal?: AbortSignal) => request('/rental/plans?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalPlanListSchema, { signal }),
+    createRentalPlan: (body: RentalPlanCreate, csrf: string) => request('/rental/plans', rentalPlanSchema, { method: 'POST', body, csrf }),
+    editRentalPlan: (id: string, body: RentalPlanEdit, csrf: string) => request('/rental/plans/' + encodeURIComponent(id), rentalPlanSchema, { method: 'PUT', body, csrf }),
+    setRentalPlanStatus: (id: string, status: 'published'|'retired', csrf: string) => request('/rental/plans/' + encodeURIComponent(id) + '/status', rentalPlanSchema, { method: 'PUT', body: { status }, csrf }),
+    listRentalOrders: (query: RentalOrderListQuery, signal?: AbortSignal) => request('/rental/orders?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalOrderListSchema, { signal }),
+    getRentalOrder: (id: string, signal?: AbortSignal) => request('/rental/orders/' + encodeURIComponent(id), rentalOrderSchema, { signal }),
+    closeRentalOrder: (id: string, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/close', rentalOrderSchema, { method: 'POST', csrf }),
+    listRentalLeases: (query: RentalLeaseListQuery, signal?: AbortSignal) => request('/rental/leases?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalLeaseListSchema, { signal }),
     listRecords: (page: number, pageSize: number, signal?: AbortSignal) => request('/records?page=' + page + '&pageSize=' + pageSize, recordListSchema, { signal }),
     saveRecord: (body: RecordInput, csrf: string, id?: string) => request(id ? '/records/' + encodeURIComponent(id) : '/records', recordSchema, { method: id ? 'PUT' : 'POST', body, csrf }),
     deleteRecord: (id: string, csrf: string) => request('/records/' + encodeURIComponent(id), null, { method: 'DELETE', csrf }),

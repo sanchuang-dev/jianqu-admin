@@ -24,6 +24,46 @@ bcm-api.proto.3cgroup.cn {
     method GET
     path /api/device/v1/admission
   }
+  @rentalPlans {
+    method GET
+    path /api/device/v1/rental-plans
+  }
+  @rentalCreate {
+    method POST
+    path /api/device/v1/rental-orders
+  }
+  @rentalRead {
+    method GET
+    path_regexp rentalRead ^/api/device/v1/rental-orders/[0-9a-fA-F-]{36}$
+  }
+  @rentalCancel {
+    method POST
+    path_regexp rentalCancel ^/api/device/v1/rental-orders/[0-9a-fA-F-]{36}/cancel$
+  }
+  @rentalSimulate {
+    method POST
+    path_regexp rentalSimulate ^/api/device/v1/payment-intents/[0-9a-fA-F-]{36}/simulate$
+  }
+  handle @rentalPlans {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @rentalCreate {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @rentalRead {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @rentalCancel {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @rentalSimulate {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
   handle @enroll {
     uri strip_prefix /api
     reverse_proxy 127.0.0.1:18082

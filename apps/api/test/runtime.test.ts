@@ -71,6 +71,20 @@ describe('runtime diagnostics', () => {
     expect(first.runtime.buildId).toBe('test-build')
     expect(first.runtime.appVersion).toBe(config.appVersion)
     expect(first.deploymentEnvironment).toBeNull()
+    expect(first.rentalTestSimulation).toBe('not_applicable')
+    const testConfig = (simulated: '0' | '1') => loadConfig({
+      NODE_ENV: 'production', DATABASE_PATH: join(directory, 'test.sqlite'),
+      TRUSTED_ORIGINS: 'https://admin.example.com', DEVICE_API_ENV: 'TEST',
+      DEVICE_DB_ID: randomUUID(), RENTAL_TEST_SIMULATED: simulated,
+    })
+    expect((await createRuntimeSampler(db, testConfig('0'))()).rentalTestSimulation).toBe('disabled')
+    expect((await createRuntimeSampler(db, testConfig('1'))()).rentalTestSimulation).toBe('enabled')
+    const prodConfig = loadConfig({
+      NODE_ENV: 'production', DATABASE_PATH: join(directory, 'test.sqlite'),
+      TRUSTED_ORIGINS: 'https://admin.example.com', DEVICE_API_ENV: 'PROD',
+      DEVICE_DB_ID: randomUUID(), RENTAL_TEST_SIMULATED: '0',
+    })
+    expect((await createRuntimeSampler(db, prodConfig)()).rentalTestSimulation).toBe('not_applicable')
     expect(first.runtime.nodeVersion).toBe(process.version)
     expect(first.process.rssBytes).toBeGreaterThan(0)
     expect(first.system.memoryTotalBytes).toBeGreaterThan(0)

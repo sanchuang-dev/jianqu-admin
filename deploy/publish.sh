@@ -48,5 +48,23 @@ test "$status" = 409
 grep -qi '^cache-control:.*no-store' "$RUNNER_TEMP/bcm-device-headers"
 grep -qi '^x-request-id:' "$RUNNER_TEMP/bcm-device-headers"
 node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));if(!JSON.stringify(x).includes("environment_mismatch"))process.exit(1)' "$RUNNER_TEMP/bcm-device-error"
+if [[ "$target" == test ]]; then
+  # Verify exact method/path routing without a device credential or writing data.
+  sample=00000000-0000-4000-8000-000000000001
+  probe() {
+    local expected="$1" method="$2" path="$3" origin="$4"
+    test "$(curl -sS --max-time 15 -X "$method" -H 'X-Jianqu-Environment: TEST' -o /dev/null -w '%{http_code}' "https://$origin$path")" = "$expected"
+  }
+  probe 401 GET /api/device/v1/rental-plans "$device"
+  probe 401 POST /api/device/v1/rental-orders "$device"
+  probe 401 GET "/api/device/v1/rental-orders/$sample" "$device"
+  probe 401 POST "/api/device/v1/rental-orders/$sample/cancel" "$device"
+  probe 401 POST "/api/device/v1/payment-intents/$sample/simulate" "$device"
+  probe 404 POST /api/device/v1/rental-plans "$device"
+  probe 404 GET "/api/device/v1/payment-intents/$sample/simulate" "$device"
+  probe 404 GET /api/device/v1/rental-orders/unrecognized "$device"
+  probe 404 GET /api/device/v1/rental-plans "$admin"
+  echo BCM_RENT_INGRESS_ISOLATION=PASS
+fi
 remote "rm -rf -- '$stage'"
 echo "BCM_HTTPS_VERIFIED_SHA=$sha target=$target"

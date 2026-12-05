@@ -30,6 +30,7 @@
 
 ## 3. 设备身份、配对与凭证
 
+- RENT-01 后准入读取 `rental_leases` 的最新 `ends_at`，返回 NOT_RENTED/ACTIVE/EXPIRED；租约只由可信支付确认后的唯一履约事务生成。
 - 现有 devices：服务端 UUID deviceId、唯一运营编号 assetCode（已实现：1–64 位 ASCII，字母数字起始，其他字母数字/点/下划线/连字符，trim 后转大写，登记后不变）、displayName、enabled/disabled、revision、createdAt/updatedAt。设备不同于安装实例、员工、使用者、付款人。
 - installationId 由客户端 CSPRNG 生成 UUID v4，按环境和 canonical origin 独立持久化；非硬件 ID，不采 IMEI/MAC，不充当凭证。每个凭证绑定设备及注册时 installationId，installationId 不作为第二密码。
 - admin 为已登记启用、无有效凭证的设备生成一次性 12 位 Crockford Base32 随机码（显示 4-4-4，输入可去空格/连字符并转大写，不模糊替换歧义字母；字符集 0123456789ABCDEFGHJKMNPQRSTVWXYZ），10 分钟有效，服务端仅保存摘要（配对码使用环境独立 HMAC 密钥），仅在签发响应显示一次。每设备最多一枚可用码；签发新码原子废止旧码，生成使用 CSPRNG，摘要碰撞重试。码、token、密钥不得出现在日志、审计正文、URL、公共 fixture 或错误响应。v1 手工输入，不依赖扫码。
