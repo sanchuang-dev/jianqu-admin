@@ -1,0 +1,90 @@
+name: BCM TEST rental simulation activation
+on:
+  push:
+    branches: [feat/rent-01-test-simulation-ops]
+    paths: [.github/workflows/rent-01-test-simulation-ops.yml]
+permissions:
+  contents: read
+jobs:
+  enable:
+    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.ref == 'refs/heads/feat/rent-01-test-simulation-ops' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: bcm-publish-test
+      cancel-in-progress: false
+    steps:
+      - name: Install SSH transport
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
+      - name: Enable only the authorized TEST simulation
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_HOST" && test -n "$SSH_USER" && test -n "$SSH_PORT" && test -n "$SSHPASS"
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$SSH_PORT" =~ ^[0-9]+$ ]]
+          known="$(mktemp)"
+          trap 'rm -f "$known"' EXIT
+          ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
+          test "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" = 'SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw'
+          sshpass -e ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" -o ConnectTimeout=15 -o NumberOfPasswordPrompts=1 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          base=/srv/bcm
+          sha=73044c39a4d20362f18a7969cefab3c018275864
+          test "$(id -u)" = 0
+          test "$(cat "$base/.managed-by-jianqu-admin")" = 'sanchuang-dev/jianqu-admin:TEST'
+          exec 9>"$base/config/deploy.lock"
+          flock -n 9
+          test "$(realpath "$base/current")" = "$base/releases/$sha"
+          systemctl is-active --quiet bcm-api.service
+          pid="$(systemctl show bcm-api.service -p MainPID --value)"
+          test "$(realpath "/proc/$pid/cwd")" = "$base/current/apps/api" || test "$(realpath "/proc/$pid/cwd")" = "$base/releases/$sha/apps/api"
+          tr '\0' '\n' < "/proc/$pid/environ" | grep -Fxq DEVICE_API_ENV=TEST
+          tr '\0' '\n' < "/proc/$pid/environ" | grep -Fxq BUILD_ID="$sha"
+          envfile="$base/config/api.env"
+          test -f "$envfile" && test ! -L "$envfile"
+          test "$(stat -c '%u:%a' "$envfile")" = 0:600
+          grep -Eq '^DEVICE_API_ENV=TEST$' "$envfile"
+          grep -Eq '^DATABASE_PATH=/srv/bcm/data/app\.sqlite$' "$envfile"
+          test "$(grep -c '^RENTAL_TEST_SIMULATED=' "$envfile" || true)" -le 1
+          if grep -Fxq RENTAL_TEST_SIMULATED=1 "$envfile" && tr '\0' '\n' < "/proc/$pid/environ" | grep -Fxq RENTAL_TEST_SIMULATED=1; then
+            echo BCM_TEST_SIMULATION=ALREADY_ENABLED
+            exit 0
+          fi
+          backup="$(mktemp "$base/config/.api.env.rent-01-backup.XXXXXXXX")"
+          cp --preserve=mode,ownership "$envfile" "$backup"
+          candidate="$(mktemp "$base/config/.api.env.rent-01-candidate.XXXXXXXX")"
+          trap 'rm -f "$candidate"' EXIT
+          awk '!/^RENTAL_TEST_SIMULATED=/' "$envfile" > "$candidate"
+          printf '\nRENTAL_TEST_SIMULATED=1\n' >> "$candidate"
+          chmod 600 "$candidate"
+          chown root:root "$candidate"
+          mv -f "$candidate" "$envfile"
+          verify() {
+            local p
+            for i in $(seq 1 25); do
+              if systemctl is-active --quiet bcm-api.service && curl -fsS --max-time 2 http://127.0.0.1:18082/healthz >/dev/null; then
+                p="$(systemctl show bcm-api.service -p MainPID --value)"
+                if tr '\0' '\n' < "/proc/$p/environ" | grep -Fxq RENTAL_TEST_SIMULATED=1 && tr '\0' '\n' < "/proc/$p/environ" | grep -Fxq DEVICE_API_ENV=TEST && tr '\0' '\n' < "/proc/$p/environ" | grep -Fxq BUILD_ID="$sha"; then return 0; fi
+              fi
+              sleep 1
+            done
+            return 1
+          }
+          if ! systemctl restart bcm-api.service || ! verify; then
+            install -o root -g root -m 600 "$backup" "$envfile"
+            systemctl restart bcm-api.service
+            echo BCM_TEST_SIMULATION=FAILED_CONFIG_RESTORED
+            exit 1
+          fi
+          echo BCM_TEST_SIMULATION=ENABLED
+          REMOTE
+          curl -fsS --max-time 15 https://bcm-admin.proto.3cgroup.cn/build-meta.json | jq -e '.sourceSha == "73044c39a4d20362f18a7969cefab3c018275864"' >/dev/null
+          curl -fsS --max-time 15 https://bcm-admin.proto.3cgroup.cn/api/healthz | jq -e '.status == "ok" and .database == "ready"' >/dev/null
