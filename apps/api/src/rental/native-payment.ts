@@ -82,6 +82,22 @@ export async function reconcileNativeOrder(db: Database, protocol: NativeProtoco
   if (!intent) return deny('not_found')
   const order = nativeOrder(intent, protocol)
   if (!order) return deny('payment_mismatch')
+  // 'prepared' is the only state that proves no outbound submit was reserved.
+  // Expiring or cancelling it may close locally, atomically with the CAS.
+  if (intent.providerState === 'prepared' && close) {
+    return run(true, () => db.transaction(async tx => {
+      const [changed] = await tx.update(paymentIntents).set({ state: 'cancelled', providerState: 'closed', codeUrl: null })
+        .where(and(eq(paymentIntents.id, intentId), eq(paymentIntents.providerState, 'prepared'), eq(paymentIntents.state, 'pending'))).returning()
+      if (!changed) return deny('order_not_payable')
+      const now = Date.now()
+      const [row] = await tx.update(rentalOrders).set({ orderState: 'closed', closedAt: now, updatedAt: now })
+        .where(and(eq(rentalOrders.id, intent.orderId), eq(rentalOrders.orderState, 'open'), eq(rentalOrders.paymentState, 'pending'))).returning()
+      if (!row) throw new Error('Prepared payment order is inconsistent')
+      await auditDevice(tx, 'rental_order.cancel', 'rental_order', row.id, row.deviceId, requestId, now)
+      return ok({ orderId: row.id })
+    }, { behavior: 'immediate' }))
+  }
+  if (intent.state !== 'pending') return ok({ orderId: intent.orderId })
   const result = await protocol.query(order)
   if (result.kind === 'paid') return acceptEvidence(db, protocol, result.evidence, requestId, run)
   if (result.kind === 'closed') return run(true, () => db.transaction(async tx => {
@@ -95,6 +111,12 @@ export async function reconcileNativeOrder(db: Database, protocol: NativeProtoco
     return ok({ orderId: intent.orderId })
   }, { behavior: 'immediate' }))
   if (close && result.kind === 'pending' && result.state === 'NOTPAY' && intent.state === 'pending') {
+    // Once close is requested, do not expose the last code while its outcome
+    // remains unknown. A subsequent query must prove a terminal outcome.
+    await run(true, () => db.transaction(async tx => {
+      await tx.update(paymentIntents).set({ providerState: 'uncertain', codeUrl: null })
+        .where(and(eq(paymentIntents.id, intentId), eq(paymentIntents.state, 'pending')))
+    }, { behavior: 'immediate' }))
     await protocol.requestClose(order)
     return reconcileNativeOrder(db, protocol, intentId, requestId, false, run)
   }
