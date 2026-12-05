@@ -79,6 +79,30 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       orderId = order.orderId
       expect(order).toMatchObject({ amountCents: 18000, currency: 'CNY', orderState: 'open', paymentState: 'pending', fulfillmentState: 'pending', planVersion: 1, deviceId })
       expect(order.payment).toMatchObject({ channel: 'simulated_test', simulated: true, state: 'pending', codeUrl: null })
+      // A second legitimately enrolled TEST device must not discover or mutate A's order.
+      const otherDevice = await request('/devices', 'POST', auth(), { assetCode: 'RENT-OTHER', displayName: '跨设备隔离测试' })
+      expect(otherDevice.status).toBe(201)
+      const otherId = (await otherDevice.json() as { deviceId: string }).deviceId
+      const otherPairing = devicePairingSchema.parse(await (await request('/devices/' + otherId + '/pairing-code', 'POST', auth())).json())
+      const otherEnrollment = await request('/device/v1/enroll', 'POST', test, { pairingCode: otherPairing.pairingCode, installationId: randomUUID() })
+      expect(otherEnrollment.status).toBe(201)
+      const otherAuth = { ...test, Authorization: 'Bearer ' + deviceEnrollSchema.parse(await otherEnrollment.json()).deviceToken }
+      expect(deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', otherAuth)).json())).toMatchObject({ deviceId: otherId, accessState: 'NOT_RENTED' })
+      for (const [path, method] of [
+        ['/device/v1/rental-orders/' + orderId, 'GET'],
+        ['/device/v1/rental-orders/' + orderId + '/cancel', 'POST'],
+        ['/device/v1/payment-intents/' + order.payment!.intentId + '/simulate', 'POST'],
+      ] as const) {
+        const denied = await request(path, method, otherAuth)
+        expect(denied.status).toBe(404)
+        expect((await denied.json()).error.code).toBe('not_found')
+      }
+      const unaffected = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders/' + orderId, 'GET', deviceAuth())).json())
+      expect(unaffected).toMatchObject({ orderId, deviceId, orderState: 'open', paymentState: 'pending', fulfillmentState: 'pending', lease: null })
+      expect((await db.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(0)
+      expect((await db.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(0)
+      expect(deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', otherAuth)).json())).toMatchObject({ deviceId: otherId, accessState: 'NOT_RENTED' })
+
       const disabledApp = createApp(db, loadConfig({ ...env, RENTAL_TEST_SIMULATED: '0' }))
       const disabledCreate = await disabledApp.request('/device/v1/rental-orders', {
         method: 'POST', headers: { ...deviceAuth(), 'content-type': 'application/json' },
