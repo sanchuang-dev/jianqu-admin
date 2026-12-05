@@ -8,6 +8,7 @@ import { auditEvents, devices, leaseGrants, paymentEvents, paymentIntents, renta
 import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
 import { actorGuard, type VerifiedSession } from '../auth/session.js'
+import { stableNativeTradeNo } from '../wechat-pay/native-protocol.js'
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 export type Result<T> = { ok: true; value: T } | { ok: false; code: ServerErrorCode }
@@ -107,10 +108,36 @@ export async function createDeviceOrder(
 ): Promise<Result<{ orderId: string; created: boolean }>> {
   const channel = paymentChannel(config)
   if (!channel) return deny('payment_channel_disabled')
+  return prepareOrder(db, config, deviceId, input, requestId, { channel: 'simulated_test' })
+}
+
+type PrepareChannel = { channel: 'simulated_test' } | { channel: 'wechat_native'; appId: string; mchid: string }
+
+/** Internal preparation only; no network calls while holding a write transaction.
+ * Native is not exposed by any runtime route until funding and term policy gates
+ * are established. The adapter must always recover using the persisted number.
+ */
+export async function prepareOrder(
+  db: Database, config: Config, deviceId: string, input: { planId: string; idempotencyKey: string }, requestId: string,
+  channel: PrepareChannel,
+): Promise<Result<{ orderId: string; created: boolean }>> {
   return db.transaction(async tx => {
     const existing = await tx.select({ id: rentalOrders.id, planId: rentalOrders.planId }).from(rentalOrders)
       .where(and(eq(rentalOrders.deviceId, deviceId), eq(rentalOrders.idempotencyKey, input.idempotencyKey))).limit(1)
-    if (existing[0]) return existing[0].planId === input.planId ? ok({ orderId: existing[0].id, created: false }) : deny('conflict')
+    if (existing[0]) {
+      const intent = await latestIntent(tx, existing[0].id)
+      const sameMerchant = channel.channel === 'simulated_test' || (intent?.merchantAppId === channel.appId && intent?.merchantId === channel.mchid)
+      return existing[0].planId === input.planId && intent?.channel === channel.channel && sameMerchant
+        ? ok({ orderId: existing[0].id, created: false }) : deny('conflict')
+    }
+    // Never mint a fresh merchant order while an earlier Native intent can
+    // still receive money, even when its local payment deadline has passed.
+    if (channel.channel === 'wechat_native') {
+      const [pending] = await tx.select({ id: paymentIntents.id }).from(paymentIntents)
+        .innerJoin(rentalOrders, eq(paymentIntents.orderId, rentalOrders.id))
+        .where(and(eq(rentalOrders.deviceId, deviceId), eq(paymentIntents.channel, 'wechat_native'), eq(paymentIntents.state, 'pending'))).limit(1)
+      if (pending) return deny('order_not_payable')
+    }
     const [plan] = await tx.select().from(rentalPlans).where(and(eq(rentalPlans.id, input.planId), eq(rentalPlans.status, 'published'))).limit(1)
     if (!plan) return deny('plan_unavailable')
     const now = Date.now(), id = randomUUID(), expiresAt = now + config.rentalOrderTtlMs
@@ -121,10 +148,13 @@ export async function createDeviceOrder(
       expiresAt, createdAt: now, updatedAt: now, paidAt: null, fulfilledAt: null, closedAt: null,
     }
     await tx.insert(rentalOrders).values(order)
-    const payment = channel.create({ orderId: id, amountCents: plan.amountCents, currency: 'CNY', expiresAt })
+    const intentId = randomUUID()
     await tx.insert(paymentIntents).values({
-      id: randomUUID(), orderId: id, channel: channel.channel, amountCents: plan.amountCents,
-      currency: 'CNY', state: 'pending', codeUrl: payment.codeUrl, createdAt: now, expiresAt: payment.expiresAt, succeededAt: null,
+      id: intentId, orderId: id, channel: channel.channel, amountCents: plan.amountCents,
+      currency: 'CNY', state: 'pending', codeUrl: null, createdAt: now, expiresAt, succeededAt: null,
+      ...(channel.channel === 'wechat_native' ? {
+        merchantAppId: channel.appId, merchantId: channel.mchid, outTradeNo: stableNativeTradeNo(intentId), providerState: 'prepared' as const,
+      } : {}),
     })
     await auditDevice(tx, 'rental_order.create', 'rental_order', id, deviceId, requestId, now)
     return ok({ orderId: id, created: true })
