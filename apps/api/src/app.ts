@@ -17,6 +17,7 @@ import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
 import { NativeProtocol } from './wechat-pay/native-protocol.js'
+import { nativeAdminRoutes } from './rental/native-admin.js'
 import { nativeCoordinator } from './rental/native-coordinator.js'
 import { acceptNativeNotification } from './rental/native-payment.js'
 const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
@@ -36,7 +37,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.use('*', bodyLimit({ maxSize: 16384, onError: c => fail(c, 'body_too_large') }))
   app.use('*',async(c,next)=>{
     // Native routes gate each database phase themselves, never the external I/O.
-    if (c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify') return next()
+    if (c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
     const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
@@ -71,6 +72,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     return c.body(null, 204)
   })
   app.route('/devices', deviceRoutes(db, config))
+  app.route('/rental', nativeAdminRoutes(db,config,run,coordinator))
   app.route('/rental', rentalAdminRoutes(db, config))
   return Object.assign(app, { reconcileNativePayments: () => coordinator?.sweep() ?? Promise.resolve() })
 }
