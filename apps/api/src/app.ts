@@ -74,5 +74,5 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental', nativeAdminRoutes(db,config,run,coordinator))
   app.route('/rental', rentalAdminRoutes(db, config))
-  return Object.assign(app, { reconcileNativePayments: () => coordinator?.sweep() ?? Promise.resolve() })
+  return Object.assign(app, { reconcileNativePayments: () => coordinator?.sweep() ?? Promise.resolve(), stopNativeReconciliation: () => coordinator?.stop() })
 }
