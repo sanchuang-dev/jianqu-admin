@@ -76,7 +76,7 @@ export const rentalLeaseSchema = z.object({
   startsAt: epoch,
   endsAt: epoch,
   termMonths: rentalPlanTermMonthsSchema,
-  termPolicy: z.literal('test_30_day_month'),
+  termPolicy: z.enum(['test_30_day_month', 'fixed_30_day_month']),
   createdAt: epoch,
 }).strict()
 
