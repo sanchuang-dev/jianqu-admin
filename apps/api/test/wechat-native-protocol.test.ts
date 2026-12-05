@@ -289,6 +289,64 @@ describe('PAY-01 persisted Native lifecycle (isolated database and signed provid
       expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(2)
       const admission = deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth)).json())
       expect(admission).toMatchObject({ accessState: 'ACTIVE', leaseExpiresAt: renewed.lease!.endsAt })
+      // Recover an existing reserved submission using only a signed 404.
+      let attempt = 0
+      let trade = ''
+      let originalBody = ''
+      let channelState: 'missing' | 'pending' | 'paid' = 'missing'
+      const recoveryFetch: typeof fetch = async (input, init) => {
+        const path = new URL(String(input)).pathname
+        if (init?.method === 'POST' && path === '/v3/pay/transactions/native') {
+          attempt++
+          const body = String(init.body)
+          if (attempt === 1) {
+            originalBody = body
+            trade = (JSON.parse(body) as { out_trade_no: string }).out_trade_no
+            throw new Error('lost initial submit')
+          }
+          expect(body).toBe(originalBody)
+          if (attempt === 2) throw new Error('lost recovery submit')
+          channelState = 'pending'
+          return response({ code_url: 'weixin://wxpay/bizpayurl?pr=recovered' }, 200, Date.now())
+        }
+        expect(path).toBe('/v3/pay/transactions/out-trade-no/' + trade)
+        if (channelState === 'missing') return response({ code: 'ORDER_NOT_EXIST' }, 404, Date.now())
+        return response({ ...base, out_trade_no: trade, transaction_id: '42000000000000000003',
+          trade_state: channelState === 'paid' ? 'SUCCESS' : 'NOTPAY', success_time: new Date().toISOString() }, 200, Date.now())
+      }
+      app = createApp(client, nativeConfig, recoveryFetch)
+      const fourthResponse = await request('/device/v1/rental-orders', 'POST', deviceAuth, { planId, idempotencyKey: randomUUID() })
+      expect(fourthResponse.status).toBe(201)
+      const fourth = rentalOrderSchema.parse(await fourthResponse.json())
+      expect(fourth.payment).toMatchObject({ providerState: 'uncertain', codeUrl: null })
+      expect(attempt).toBe(1)
+      client.close()
+      client = await openDatabase(config)
+      db = databaseFor(client)
+      app = createApp(client, { ...nativeConfig, nativeEnabled: false }, recoveryFetch)
+      await app.reconcileNativePayments()
+      expect(attempt).toBe(1)
+      app = createApp(client, nativeConfig, recoveryFetch)
+      await app.reconcileNativePayments()
+      expect(attempt).toBe(2)
+      expect(await latestIntent(db, fourth.orderId)).toMatchObject({ submitAttempts: 2, providerState: 'uncertain', outTradeNo: trade })
+      const reconcilePath = '/rental/orders/' + fourth.orderId + '/reconcile'
+      expect((await request(reconcilePath, 'POST', {}, { close: false })).status).toBe(401)
+      expect((await request(reconcilePath, 'POST', { origin, cookie: auth.cookie }, { close: false })).status).toBe(403)
+      expect(attempt).toBe(2)
+      const checked = await request(reconcilePath, 'POST', auth, { close: false })
+      expect(checked.status).toBe(200)
+      expect(rentalOrderSchema.parse(await checked.json()).payment).toMatchObject({ providerState: 'payable', codeUrl: 'weixin://wxpay/bizpayurl?pr=recovered' })
+      expect(await latestIntent(db, fourth.orderId)).toMatchObject({ submitAttempts: 3, outTradeNo: trade })
+      expect(attempt).toBe(3)
+      expect((await client.execute({ sql: "SELECT count(*) AS n FROM audit_events WHERE resource_id=? AND action='rental_order.reconcile' AND actor_role='admin'", args: [fourth.orderId] })).rows[0]?.n).toBe(1)
+      // Payment arrives while no device is polling and no callback was delivered.
+      channelState = 'paid'
+      await app.reconcileNativePayments()
+      expect(await latestIntent(db, fourth.orderId)).toMatchObject({ state: 'succeeded', providerTransactionId: '42000000000000000003' })
+      expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(3)
+      await app.reconcileNativePayments()
+      expect((await client.execute('SELECT count(*) AS n FROM lease_grants')).rows[0]?.n).toBe(3)
       expect((await client.execute('PRAGMA foreign_key_check')).rows).toEqual([])
     } finally { client.close() }
   }, 60000)
