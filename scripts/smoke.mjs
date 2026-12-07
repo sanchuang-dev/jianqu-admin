@@ -3,7 +3,7 @@ import ports from '../dev-ports.json' with { type: 'json' }
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import { resolve, join } from 'node:path'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -17,6 +17,11 @@ const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: 
 // Browser acceptance exercises the dedicated isolated TEST environment, never the real dev database.
 const nativeBrowser = process.argv.includes('--native-browser')
 if (nativeBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
+if (process.argv.includes('--browser')) {
+  const candidateKeyFile = join(directory, 'payment-candidate.key')
+  writeFileSync(candidateKeyFile, randomBytes(32), { mode: 0o600 })
+  env.RENTAL_WECHAT_CANDIDATE_KEY_FILE = candidateKeyFile
+}
 const processes = []
 async function assertFree(port) {
   const server = createServer()

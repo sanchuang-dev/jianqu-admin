@@ -18,7 +18,7 @@ const filters: PanelFilter<AuditFilters>[] = [
   { key: 'resourceId', label: '资源 ID', kind: 'text', placeholder: '完整 UUID', advanced: true },
   { key: 'requestId', label: '请求编号', kind: 'text', placeholder: '完整 UUID', advanced: true },
 ]
-const resourceLabels = { account: '账户', record: '记录', device: '设备', rental_plan: '租赁套餐', rental_order: '租赁订单', lease: '设备租约' } as const
+const resourceLabels = { account: '账户', record: '记录', device: '设备', rental_plan: '租赁套餐', rental_order: '租赁订单', lease: '设备租约', payment_channel: '支付渠道' } as const
 const outcomeColors = { success: 'success', denied: 'warning', failed: 'error' } as const
 const date = (value: number) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 function Outcome({ value }: { value: AuditEvent['outcome'] }) {
