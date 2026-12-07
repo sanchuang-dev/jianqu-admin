@@ -14,3 +14,5 @@ export const listQuerySchema = z.object({ page: z.coerce.number().int().min(1).m
 export type RecordInput = z.infer<typeof recordInputSchema>
 
 export * from './payment-channel.js'
+
+export * from './payment-diagnosis.js'

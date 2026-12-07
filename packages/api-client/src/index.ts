@@ -1,5 +1,5 @@
 import {
-  paymentChannelStatusSchema, type MerchantCandidateInput,
+  paymentChannelStatusSchema, type MerchantCandidateInput, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
   deviceSchema, deviceListSchema, devicePairingSchema, type DeviceCreate, type DeviceEdit, type DeviceStatus, type DeviceListQuery,
@@ -119,6 +119,8 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
   return {
     request,
     paymentChannelStatus: (signal?: AbortSignal) => request('/rental/payment-channel', paymentChannelStatusSchema, { signal }),
+    paymentDiagnosis: (signal?: AbortSignal) => request('/rental/payment-channel/diagnosis', paymentDiagnosisSchema, { signal }),
+    runPaymentDiagnosis: (version: string, csrf: string, signal?: AbortSignal) => request('/rental/payment-channel/diagnosis', paymentDiagnosisSchema, { method:'POST', body:{ version }, csrf, signal }),
     saveMerchantCandidate: (body: MerchantCandidateInput, csrf: string) => request('/rental/payment-channel', paymentChannelStatusSchema, { method: 'POST', body, csrf }),
     health: (signal?: AbortSignal) => request('/healthz', healthSchema, { signal }),
     runtime: (signal?: AbortSignal) => request('/system/runtime', runtimeSchema, { signal }),

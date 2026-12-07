@@ -78,6 +78,13 @@
       "when": 1795730000010,
       "tag": "0010_payment_candidate",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795730000011,
+      "tag": "0011_payment_diagnosis",
+      "breakpoints": true
     }
   ]
 }

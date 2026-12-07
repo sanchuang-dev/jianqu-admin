@@ -21,10 +21,6 @@
   overflow-wrap: anywhere;
 }
 
-.merchant-wizard-form input[type="file"] {
-  max-width: 100%;
-}
-
 @media (max-width: 600px) {
   .merchant-wizard {
     display: flex;
@@ -41,3 +37,9 @@
     padding-right: 0;
   }
 }
+
+.payment-diagnosis-list { display: grid; gap: 12px; }
+.payment-diagnosis-row { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 600px) { .payment-diagnosis-row { grid-template-columns: 1fr; gap: 4px; } }
+
+.payment-diagnosis-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

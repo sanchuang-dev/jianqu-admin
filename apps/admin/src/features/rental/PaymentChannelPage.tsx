@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Descriptions, Form, Input, Modal, Radio, Space, Spin, Steps, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Descriptions, Empty, Form, Input, Modal, Radio, Space, Spin, Steps, Tabs, Tag, Typography, Upload } from 'antd'
+import { UploadOutlined } from '@ant-design/icons'
 import type { MerchantCandidateInput, PaymentChannelStatus, Session } from '@starter/contracts'
 import { api, ApiError } from '../../shared/api'
 import { RequestAlert, RequestPageError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
 import { PageHeader } from '../../components/PageHeader'
+import { PaymentDiagnosisPanel } from './PaymentDiagnosisPanel'
 import './payment-channel.css'
 
 const date = (value: number) => new Date(value).toLocaleString()
@@ -15,23 +17,31 @@ function PemInput({ label, field, description, value, saved, disabled, error, on
   onRead: (field: PemField, value: string | undefined) => void; onError: (field: PemField, error: string) => void
 }) {
   const reading = useRef(0)
+  useEffect(() => () => { reading.current++ }, [])
   return <Form.Item label={label} extra={description} validateStatus={error ? 'error' : undefined} help={error}>
     <Space direction="vertical">
-      <input aria-label={label} type="file" accept=".pem,.crt,.cer,.key" disabled={disabled} onChange={async e => {
-        const file = e.target.files?.[0]
-        const current = ++reading.current
-        e.target.value = ''
-        if (!file) return
-        onRead(field, undefined)
-        if (file.size > 4096 || file.size < 1) { onError(field, '文件大小必须在 1–4096 字节之间，请选择解压后的单个 PEM 文件'); return }
-        onError(field, '正在读取文件，请稍候')
-        try {
-          const text = await file.text()
-          if (current !== reading.current) return
-          if (!text.trimStart().startsWith('-----BEGIN ')) { onError(field, '请选择 PEM 文本文件，不支持压缩包或二进制证书'); return }
-          onRead(field, text)
-        } catch { if (current === reading.current) onError(field, '无法读取文件，请重新选择') }
-      }} />
+      <Upload accept=".pem,.crt,.cer,.key" multiple={false} maxCount={1} disabled={disabled}
+        fileList={[]} showUploadList={false}
+        beforeUpload={async file => {
+          const current = ++reading.current
+          onRead(field, undefined)
+          if (file.size > 4096 || file.size < 1) {
+            onError(field, '文件大小必须在 1–4096 字节之间，请选择解压后的单个 PEM 文件')
+            return Upload.LIST_IGNORE
+          }
+          onError(field, '正在读取文件，请稍候')
+          try {
+            const text = await file.text()
+            if (current !== reading.current) return Upload.LIST_IGNORE
+            if (!text.trimStart().startsWith('-----BEGIN ')) {
+              onError(field, '请选择 PEM 文本文件，不支持压缩包或二进制证书')
+            } else onRead(field, text)
+          } catch { if (current === reading.current) onError(field, '无法读取文件，请重新选择') }
+          // Local selection only. Never let Upload perform its own HTTP request or preview.
+          return Upload.LIST_IGNORE
+        }}>
+        <Button disabled={disabled} icon={<UploadOutlined />} aria-label={'选择' + label}>{value || saved ? '更换文件' : '选择文件'}</Button>
+      </Upload>
       <Typography.Text type="secondary">{value ? '已选择新文件，保存后由服务器校验' : saved ? '已保存，可留空沿用' : '尚未选择文件'}</Typography.Text>
       {(value || error) && <Button size="small" disabled={disabled} onClick={() => { reading.current++; onRead(field, undefined) }}>{saved ? '沿用已保存文件' : '清除本次选择'}</Button>}
     </Space>
@@ -71,7 +81,7 @@ function MerchantWizard({ status, session, onSaved, onCancel }: {
       const invalid: Record<string, string> = {}
       if (!/^[0-9]{6,32}$/.test(draft.mchid)) invalid.mchid = '请输入微信支付商户号'
       if (!/^wx[A-Za-z0-9]{1,64}$/.test(draft.appId)) invalid.appId = '请输入以 wx 开头的已授权 AppID'
-      setFields(invalid)
+      setFields(old => { const next = { ...old }; delete next.mchid; delete next.appId; return { ...next, ...invalid } })
       if (Object.keys(invalid).length) return
     }
     if (step === 1) {
@@ -105,7 +115,7 @@ function MerchantWizard({ status, session, onSaved, onCancel }: {
   }
   const fieldProps = (name: string) => ({ validateStatus: fields[name] ? 'error' as const : undefined, help: fields[name] })
   const pem = (field: PemField, label: string, description: string, saved: boolean) =>
-    <PemInput label={label} field={field} description={description} value={draft[field]} saved={saved} disabled={guard.pending}
+    <PemInput key={label} label={label} field={field} description={description} value={draft[field]} saved={saved} disabled={guard.pending}
       error={fields[field]} onRead={change} onError={fieldError} />
   return <Modal open centered width={1000} title={current ? '更新商户候选配置' : '接入微信支付'}
     closable={!guard.pending} keyboard={!guard.pending} maskClosable={false}
@@ -128,7 +138,7 @@ function MerchantWizard({ status, session, onSaved, onCancel }: {
       <RequestAlert error={error} />
       <Form layout="vertical" disabled={guard.pending}>
         {step === 0 && <>
-          <Alert type="info" showIcon title="普通商户 · Native 扫码支付" description={<span>在 <a href="https://pay.weixin.qq.com/" target="_blank" rel="noreferrer">微信支付商户平台</a> 确认 Native 产品权限和 AppID 绑定。本轮只保存候选资料，不收款。</span>} />
+          <Alert type="info" showIcon style={{ marginBottom: 16 }} title={<span>在 <a href="https://pay.weixin.qq.com/" target="_blank" rel="noreferrer">微信支付商户平台</a> 确认 Native 权限和 AppID 绑定。本次仅保存配置。</span>} />
           <Form.Item label="微信支付商户号" required extra="商户平台 → 账户中心 → 商户信息" {...fieldProps('mchid')}><Input aria-label="微信支付商户号" value={draft.mchid} onChange={e => change('mchid', e.target.value.trim())} /></Form.Item>
           <Form.Item label="已授权 AppID" required extra="商户平台 → 产品中心 → AppID 账号管理" {...fieldProps('appId')}><Input aria-label="已授权 AppID" value={draft.appId} onChange={e => change('appId', e.target.value.trim())} /></Form.Item>
           {current && !same && <Alert type="warning" title="商户身份已改变，需重新导入全部凭据" />}
@@ -151,7 +161,7 @@ function MerchantWizard({ status, session, onSaved, onCancel }: {
           {pem('trustPem', draft.trustMode === 'public_key' ? '微信支付公钥' : '微信支付平台证书', '选择与当前验签方式对应的 PEM 文件', sameTrust)}
         </>}
         {step === 2 && <>
-          <Alert type="info" showIcon title="保存时执行服务端本地校验" description="验证格式、证书有效期和匹配关系。Native 权限、微信连通性、真实通知和资金交易仍需独立验证。" />
+          <Alert type="info" showIcon style={{ marginBottom: 16 }} title="保存时校验证书、密钥与有效期；连接及真实交易需另行验证。" />
           <Descriptions column={1} items={[
             { key: 'mchid', label: '商户号', children: draft.mchid },
             { key: 'appid', label: 'AppID', children: draft.appId },
@@ -168,21 +178,31 @@ function MerchantWizard({ status, session, onSaved, onCancel }: {
 
 export function PaymentChannelPage({ session }: { session: Session }) {
   const [open, setOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState('merchant')
   const query = useQuery({ queryKey: ['account', session.user.id, 'payment-channel'], queryFn: ({ signal }) => api.paymentChannelStatus(signal), gcTime: 0 })
   const status = query.data
   if (query.isError && !status) return <RequestPageError error={query.error} onRetry={() => void query.refetch()} />
   if (!status) return <div className="page-loading"><Spin /></div>
   const candidate = status.candidate
   return <div className="page">
-    <PageHeader title="支付渠道" description="管理商户候选资料，配置不等于启用真实收款" extra={<Button loading={query.isFetching} disabled={open} onClick={() => void query.refetch()}>刷新</Button>} />
+    <PageHeader title="支付渠道" description="管理商户候选资料，配置不等于启用真实收款"
+      extra={<Button loading={query.isFetching} disabled={open} onClick={() => void query.refetch()}>刷新</Button>}
+      subnav={<Tabs activeKey={activeTab} onChange={setActiveTab} items={[
+        { key: 'merchant', label: '商户配置' },
+        { key: 'diagnosis', label: '接入诊断' },
+        { key: 'simulation', label: 'TEST 模拟支付' },
+      ]} />} />
     <div className="page-stack">
       <RequestAlert error={query.error} />
       {status.storage === 'unavailable' && <Alert type="warning" showIcon title="安全配置存储不可用" description="请联系系统管理员检查当前部署身份及独立加密主密钥，现有支付渠道不受影响。" />}
-      <Card title="微信支付 · Native" extra={<Tag color={status.nativeEnabled ? 'success' : 'default'}>{status.nativeEnabled ? '真实收款已启用' : '真实收款未启用'}</Tag>}>
+      <Card>
+        <div hidden={activeTab !== 'merchant'}>
+          <Space direction="vertical" size="middle" style={{width: '100%'}}>
+        <Space wrap><Typography.Text strong>微信支付 · Native</Typography.Text><Tag color={status.nativeEnabled ? 'success' : 'default'}>{status.nativeEnabled ? '真实收款已启用' : '真实收款未启用'}</Tag></Space>
         <Descriptions column={1} items={[
           { key: 'environment', label: '业务环境', children: status.environment ?? '未绑定' },
           { key: 'native', label: '现行运行时凭据', children: status.nativeConfigured ? '已配置' : '未配置' },
-          { key: 'candidate', label: '候选资料', children: candidate ? <Tag color="success">已保存 · 待诊断</Tag> : '未保存' },
+          { key: 'candidate', label: '候选资料', children: candidate ? <Tag color="success">已保存 · 候选</Tag> : '未保存' },
           ...(candidate ? [
             { key: 'merchant', label: '商户号', children: candidate.mchid },
             { key: 'appId', label: 'AppID', children: candidate.appId },
@@ -194,12 +214,23 @@ export function PaymentChannelPage({ session }: { session: Session }) {
             { key: 'saved', label: '保存时间', children: date(candidate.savedAt) },
           ] : []),
           { key: 'notify', label: '支付通知地址', children: status.notifyUrl ? <Typography.Text copyable>{status.notifyUrl}</Typography.Text> : '未绑定' },
-          { key: 'diagnosis', label: '微信连接与真实交易', children: '尚未验证' },
+          { key: 'diagnosis', label: '真实交易验证', children: '尚未验证' },
         ]} />
-        <Button type="primary" disabled={status.storage !== 'ready' || query.isError} onClick={() => setOpen(true)}>{candidate ? '更新候选配置' : '开始接入微信支付'}</Button>
+        <Button type="primary" disabled={status.storage !== 'ready' || query.isError} onClick={() => setOpen(true)}>{candidate ? '更新候选配置' : '开始接入微信支付'}</Button></Space>
+        </div>
+        <div hidden={activeTab !== 'diagnosis'}>
+          {candidate
+            ? <PaymentDiagnosisPanel key={candidate.version} version={candidate.version} session={session} onStale={() => void query.refetch()} />
+            : <Empty description="请先保存商户配置"><Button type="primary" onClick={() => setActiveTab('merchant')}>前往商户配置</Button></Empty>}
+        </div>
+        <div hidden={activeTab !== 'simulation'}>
+          <Space direction="vertical" size="middle">
+            <Tag color={status.simulated ? 'warning' : 'default'}>{status.simulated ? '已启用 · 不产生真实扣款' : '未启用'}</Tag>
+            <Typography.Text type="secondary">仅用于 TEST 环境工程联调，不产生真实资金交易。</Typography.Text>
+          </Space>
+        </div>
       </Card>
-      {open && <MerchantWizard status={status} session={session} onCancel={() => setOpen(false)} onSaved={async () => { setOpen(false); await query.refetch() }} />}
-      <Card title="TEST 模拟支付"><Tag color={status.simulated ? 'warning' : 'default'}>{status.simulated ? '已启用 · 不产生真实扣款' : '未启用'}</Tag></Card>
+      {open && <MerchantWizard status={status} session={session} onCancel={() => setOpen(false)} onSaved={async () => { setOpen(false); await query.refetch(); setActiveTab('diagnosis') }} />}
     </div>
   </div>
 }
