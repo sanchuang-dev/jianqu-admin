@@ -23,8 +23,7 @@ env.RENTAL_WECHAT_MANAGED = '0'
 env.RENTAL_WECHAT_NATIVE_ENABLED = '0'
 delete env.RENTAL_WECHAT_NATIVE_CONFIG_FILE
 delete env.RENTAL_WECHAT_CANDIDATE_KEY_FILE
-// Smoke must never inherit permission to call real merchant services.
-env.RENTAL_WECHAT_DIAGNOSTICS_ENABLED = diagnosisBrowser || runtimeBrowser ? '1' : '0'
+// Only the explicit isolated diagnosis/runtime fixtures exercise the provider; smoke never inherits merchant credentials.
 if (nativeBrowser || diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
 if (diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser')) {
   const candidateKeyFile = join(directory, 'payment-candidate.key')
