@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Descriptions, Form, Input, Radio, Space, Spin, Steps, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Descriptions, Form, Input, Modal, Radio, Space, Spin, Steps, Tag, Typography } from 'antd'
 import type { MerchantCandidateInput, PaymentChannelStatus, Session } from '@starter/contracts'
 import { api, ApiError } from '../../shared/api'
 import { RequestAlert, RequestPageError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
 import { PageHeader } from '../../components/PageHeader'
+import './payment-channel.css'
 
 const date = (value: number) => new Date(value).toLocaleString()
 type PemField = 'merchantCertificate' | 'merchantPrivateKey' | 'trustPem'
@@ -106,9 +107,24 @@ function MerchantWizard({ status, session, onSaved, onCancel }: {
   const pem = (field: PemField, label: string, description: string, saved: boolean) =>
     <PemInput label={label} field={field} description={description} value={draft[field]} saved={saved} disabled={guard.pending}
       error={fields[field]} onRead={change} onError={fieldError} />
-  return <Card title={current ? '更新商户候选配置' : '接入微信支付'} extra={<Button disabled={guard.pending} onClick={onCancel}>取消</Button>}>
-    <Steps current={step} items={[{ title: '商户身份' }, { title: '安全凭据' }, { title: '校验并保存' }]} />
-    <div style={{ maxWidth: 720, marginTop: 24 }}>
+  return <Modal open centered width={1000} title={current ? '更新商户候选配置' : '接入微信支付'}
+    closable={!guard.pending} keyboard={!guard.pending} maskClosable={false}
+    onCancel={() => { if (!guard.pending) onCancel() }}
+    footer={<Space>
+      <Button disabled={guard.pending} onClick={onCancel}>取消</Button>
+      <Button disabled={!step || guard.pending} onClick={() => setStep(step - 1)}>上一步</Button>
+      {step < 2 ? <Button type="primary" onClick={next}>下一步</Button> : <Button type="primary" loading={guard.pending} onClick={() => void save()}>校验并保存候选配置</Button>}
+    </Space>}>
+    <div className="merchant-wizard">
+      <aside className="merchant-wizard-steps" aria-label="接入步骤">
+        <Steps direction="vertical" current={step} items={[
+          { title: '商户身份', description: '商户号与 AppID' },
+          { title: '安全凭据', description: '证书、密钥与验签' },
+          { title: '校验并保存', description: '确认候选配置' },
+        ]} />
+      </aside>
+      <section className="merchant-wizard-form" aria-label={['商户身份表单', '安全凭据表单', '校验并保存表单'][step]}>
+        <Typography.Title level={4} style={{ marginTop: 0 }}>{['商户身份', '安全凭据', '校验并保存'][step]}</Typography.Title>
       <RequestAlert error={error} />
       <Form layout="vertical" disabled={guard.pending}>
         {step === 0 && <>
@@ -144,12 +160,10 @@ function MerchantWizard({ status, session, onSaved, onCancel }: {
             { key: 'receive', label: '真实收款', children: '保存候选不改变现有渠道状态' },
           ]} />
         </>}
-        <Space><Button disabled={!step || guard.pending} onClick={() => setStep(step - 1)}>上一步</Button>
-          {step < 2 ? <Button type="primary" onClick={next}>下一步</Button> : <Button type="primary" loading={guard.pending} onClick={() => void save()}>校验并保存候选配置</Button>}
-        </Space>
       </Form>
+      </section>
     </div>
-  </Card>
+  </Modal>
 }
 
 export function PaymentChannelPage({ session }: { session: Session }) {
@@ -182,7 +196,7 @@ export function PaymentChannelPage({ session }: { session: Session }) {
           { key: 'notify', label: '支付通知地址', children: status.notifyUrl ? <Typography.Text copyable>{status.notifyUrl}</Typography.Text> : '未绑定' },
           { key: 'diagnosis', label: '微信连接与真实交易', children: '尚未验证' },
         ]} />
-        {!open && <Button type="primary" disabled={status.storage !== 'ready' || query.isError} onClick={() => setOpen(true)}>{candidate ? '更新候选配置' : '开始接入微信支付'}</Button>}
+        <Button type="primary" disabled={status.storage !== 'ready' || query.isError} onClick={() => setOpen(true)}>{candidate ? '更新候选配置' : '开始接入微信支付'}</Button>
       </Card>
       {open && <MerchantWizard status={status} session={session} onCancel={() => setOpen(false)} onSaved={async () => { setOpen(false); await query.refetch() }} />}
       <Card title="TEST 模拟支付"><Tag color={status.simulated ? 'warning' : 'default'}>{status.simulated ? '已启用 · 不产生真实扣款' : '未启用'}</Tag></Card>
