@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Collapse, Descriptions, Space, Spin, Tag, Typography } from 'antd'
+import { Alert, Button, Collapse, Descriptions, Space, Spin, Tag, Typography } from 'antd'
 import type { EchoEvidence, PaymentDiagnosis, Session } from '@starter/contracts'
 import { api } from '../../shared/api'
 import { RequestAlert, useSubmitGuard } from '../../shared/feedback'
@@ -82,8 +82,11 @@ export function PaymentDiagnosisPanel({ version, session, onStale }: { version:s
     title:item.title, state:data.local.valid ? 'pass' : item.fields.includes(data.local.field??'') ? 'fail' : 'pending',
     hint:data.local.valid ? '本地校验通过。'+(item.title==='APIv3 密钥格式'?' 密钥正确性仍待验证。':'') : item.hint,
   })) : []
-  return <Card title="接入诊断" extra={<Button type="primary" loading={guard.pending || data?.running} disabled={!data?.remoteAllowed || !data?.local.valid || !!data?.nextAllowedAt || query.isError} onClick={()=>void run()}>{data?.remote?'重新诊断':'运行连接诊断'}</Button>}>
-    <Space direction="vertical" size="middle" style={{width:'100%'}}>
+  return <Space direction="vertical" size="middle" style={{width:'100%'}}>
+      <div className="payment-diagnosis-toolbar">
+        <Typography.Text strong>诊断结果</Typography.Text>
+        <Button type="primary" loading={guard.pending || data?.running} disabled={!data?.remoteAllowed || !data?.local.valid || !!data?.nextAllowedAt || query.isError} onClick={()=>void run()}>{data?.remote?'重新诊断':'运行连接诊断'}</Button>
+      </div>
       <RequestAlert error={query.error??error} onRetry={()=>void query.refetch()}/>
       {stale && <Alert type="warning" title="候选配置已更新，旧诊断不可用" action={<Button size="small" onClick={onStale}>刷新配置</Button>}/>}
       {!data && !stale && query.isPending && <Spin/>}
@@ -107,6 +110,5 @@ export function PaymentDiagnosisPanel({ version, session, onStale }: { version:s
           {key:'version',label:'候选版本',children:data.version},
         ]}/>}]}/>}
       </>}
-    </Space>
-  </Card>
+  </Space>
 }
