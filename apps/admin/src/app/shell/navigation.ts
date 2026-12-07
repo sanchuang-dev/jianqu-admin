@@ -26,6 +26,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { key: '/devices', label: '设备管理' },
     { key: '/records', label: '记录管理' },
   ] },
+  { key: 'rental', label: '租赁与交易', icon: 'business', pages: [
+    { key: '/rental/plans', label: '租赁套餐' },
+    { key: '/rental/orders', label: '租赁订单' },
+    { key: '/rental/leases', label: '设备租约' },
+    { key: '/rental/payment-channel', label: '支付渠道', roles: ['admin'] },
+  ] },
   { key: 'components', label: '界面组件', icon: 'components', pages: [
     { key: '/components/data-panel', label: '数据面板' },
     { key: '/components/charts', label: '图表' },

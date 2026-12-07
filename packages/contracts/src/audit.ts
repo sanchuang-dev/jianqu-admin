@@ -5,16 +5,23 @@ export const auditActionSchema = z.enum([
   'account.create', 'account.edit', 'account.status', 'account.password_reset',
   'record.create', 'record.update', 'record.delete', 'profile.update', 'profile.password_change',
   'device.create', 'device.edit', 'device.status', 'device.pairing_code', 'device.revoke', 'device.enroll',
+  'rental_plan.create', 'rental_plan.edit', 'rental_plan.status',
+  'rental_order.create', 'rental_order.cancel', 'rental_order.close', 'rental_order.payment', 'rental_order.fulfill', 'rental_order.reconcile', 'rental_order.channel_close_request', 'payment_channel.save_candidate', 'payment_channel.diagnose', 'payment_channel.runtime_change',
 ])
 export const auditActionLabels = {
   'account.create': '创建账户', 'account.edit': '编辑账户', 'account.status': '账户启停',
   'account.password_reset': '重置密码', 'record.create': '创建记录', 'record.update': '编辑记录',
   'record.delete': '删除记录', 'profile.update': '修改个人资料', 'profile.password_change': '修改个人密码',
   'device.create': '登记设备', 'device.edit': '编辑设备', 'device.status': '设备启停', 'device.pairing_code': '签发配对码', 'device.revoke': '撤销设备配对', 'device.enroll': '设备注册',
+  'rental_plan.create': '创建租赁套餐', 'rental_plan.edit': '编辑租赁套餐', 'rental_plan.status': '租赁套餐上下架',
+  'rental_order.create': '创建设备租赁订单', 'rental_order.cancel': '取消租赁订单', 'rental_order.close': '关闭租赁订单', 'rental_order.payment': '确认租赁支付', 'rental_order.fulfill': '履约租赁订单', 'rental_order.reconcile': '发起微信查单', 'rental_order.channel_close_request': '发起微信关单请求',
+  'payment_channel.runtime_change': '变更支付渠道运行状态',
+  'payment_channel.diagnose': '发起支付接入诊断',
+  'payment_channel.save_candidate': '保存支付候选配置',
 } as const
 export const auditOutcomeSchema = z.enum(['success', 'denied', 'failed'])
 export const auditOutcomeLabels = { success: '成功', denied: '拒绝', failed: '失败' } as const
-export const auditResourceSchema = z.enum(['account', 'record', 'device'])
+export const auditResourceSchema = z.enum(['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel'])
 export const auditDetailsSchema = z.object({ role: roleSchema.optional(), enabled: z.boolean().optional() }).strict()
 export const auditEventSchema = z.object({
   id: z.uuid(), occurredAt: z.number().int().nonnegative(),

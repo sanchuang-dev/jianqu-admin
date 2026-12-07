@@ -22,6 +22,10 @@ const ProfilePage = lazy(() => import('../features/accounts/ProfilePage').then(m
 const RuntimePage = lazy(() => import('../features/system/RuntimePage').then(module => ({ default: module.RuntimePage })))
 const AuditPage = lazy(() => import('../features/system/AuditPage').then(module => ({ default: module.AuditPage })))
 const ChartPreviewPage = lazy(() => import('../pages/ChartPreviewPage').then(module => ({ default: module.ChartPreviewPage })))
+const PlansPage = lazy(() => import('../features/rental/PlansPage').then(module => ({ default: module.PlansPage })))
+const OrdersPage = lazy(() => import('../features/rental/OrdersPage').then(module => ({ default: module.OrdersPage })))
+const PaymentChannelPage = lazy(() => import('../features/rental/PaymentChannelPage').then(module => ({ default: module.PaymentChannelPage })))
+const LeasesPage = lazy(() => import('../features/rental/LeasesPage').then(module => ({ default: module.LeasesPage })))
 
 export function App() {
   const client = useQueryClient()
@@ -55,6 +59,10 @@ export function App() {
     <Routes><Route element={<AppShell key={value.user.id} />}>
       <Route index element={<OverviewPage session={value} />} />
       <Route path="devices" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><DevicesPage session={value} /></Suspense>} />
+      <Route path="rental/plans" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><PlansPage session={value} /></Suspense>} />
+      <Route path="rental/orders" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><OrdersPage session={value} /></Suspense>} />
+      <Route path="rental/payment-channel" element={value.user.role === 'admin' ? <Suspense fallback={<div className="page-loading"><Spin /></div>}><PaymentChannelPage session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
+      <Route path="rental/leases" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><LeasesPage session={value} /></Suspense>} />
       <Route path="records" element={<RecordsPage session={value} />} />
       <Route path="components/data-panel" element={<DataPanelPreviewPage />} />
       <Route path="components/charts" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><ChartPreviewPage /></Suspense>} />

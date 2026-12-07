@@ -68,6 +68,9 @@ export function RuntimePage({ session }: { session: Session }) {
         <Col xs={24} xl={12}><Card title="运行环境"><Descriptions column={1} size="small" items={[
           { key: 'env', label: '业务环境', children: snapshot.deploymentEnvironment === 'TEST' ? 'TEST · Proto / 隔离联调' : snapshot.deploymentEnvironment === 'PROD' ? 'PROD · 正式环境' : snapshot.environment === 'development' ? '本地开发' : '未绑定' },
           { key: 'runtimeEnv', label: 'Node 运行模式', children: snapshot.environment },
+          { key: 'rentalSim', label: 'TEST 租赁模拟结算', children: snapshot.rentalTestSimulation === 'enabled'
+            ? <Tag color="warning">已启用 · 仅模拟，不产生真实扣款</Tag>
+            : snapshot.rentalTestSimulation === 'disabled' ? <Tag>未启用 · 测试下单不可用</Tag> : '不适用（非 TEST）' },
           { key: 'os', label: '操作系统', children: snapshot.runtime.platform + ' / ' + snapshot.runtime.architecture + ' / ' + snapshot.runtime.osRelease },
           { key: 'node', label: 'Node.js', children: snapshot.runtime.nodeVersion },
           { key: 'version', label: '后台版本', children: snapshot.runtime.appVersion },

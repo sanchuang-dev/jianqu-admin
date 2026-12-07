@@ -43,6 +43,55 @@
       "when": 1795730000005,
       "tag": "0005_device_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795730000006,
+      "tag": "0006_rental_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795730000007,
+      "tag": "0007_native_payment",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795730000008,
+      "tag": "0008_fixed_month_leases",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795730000009,
+      "tag": "0009_native_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1795730000010,
+      "tag": "0010_payment_candidate",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795730000011,
+      "tag": "0011_payment_diagnosis",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1795730000012,
+      "tag": "0012_payment_runtime",
+      "breakpoints": true
     }
   ]
 }

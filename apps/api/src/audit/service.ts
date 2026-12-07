@@ -3,12 +3,13 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Context, MiddlewareHandler } from 'hono'
 import { auditEventSchema, isServerErrorCode, type AuditAction, type AuditDetails, type Identity, type ServerErrorCode } from '@starter/contracts'
+import type { connectionGate } from '../db/connection-gate.js'
 import type { Database } from '../db/client.js'
 import { auditEvents } from '../db/schema.js'
 import type { Env } from '../http.js'
 import { readSession, type VerifiedSession } from '../auth/session.js'
 
-type Subject = { action: AuditAction; resourceType: 'account' | 'record' | 'device'; resourceId: string | null }
+type Subject = { action: AuditAction; resourceType: 'account' | 'record' | 'device' | 'rental_plan' | 'rental_order' | 'lease' | 'payment_channel'; resourceId: string | null }
 function safeId(value: string | undefined | null) {
   const result = z.uuid().safeParse(value)
   return result.success ? result.data : null
@@ -31,9 +32,9 @@ export function auditSuccess(db: Database, c: Context<Env>, actor: VerifiedSessi
 
 /** Observe failures of opted-in write routes. Never persist raw request data
  * or anonymous traffic. Success is recorded only by the atomic write batch. */
-export function auditFailures(db: Database, action: AuditAction, resourceType: Subject['resourceType'], resource: 'none' | 'param' | 'self'): MiddlewareHandler<Env> {
+export function auditFailures(db: Database, action: AuditAction, resourceType: Subject['resourceType'], resource: 'none' | 'param' | 'self', run?: ReturnType<typeof connectionGate>): MiddlewareHandler<Env> {
   return async (c, next) => {
-    const actor = await readSession(c, db)
+    const actor = run ? await run(false, () => readSession(c, db)) : await readSession(c, db)
     const subject = { action, resourceType, resourceId: resource === 'self' ? actor?.user.id ?? null : resource === 'param' ? safeId(c.req.param('id')) : null }
     await next()
     if (c.res.status < 400 || !actor) return
@@ -45,7 +46,8 @@ export function auditFailures(db: Database, action: AuditAction, resourceType: S
     const outcome = c.res.status === 401 || c.res.status === 403 ? 'denied' : 'failed'
     try {
       const row = event(c, subject, actor.user, outcome, code)
-      await db.insert(auditEvents).values({ ...row, details: JSON.stringify(row.details) })
+      const write = async () => { await db.insert(auditEvents).values({ ...row, details: JSON.stringify(row.details) }) }
+      if (run) await run(false, write); else await write()
     } catch {
       // Preserve the original error; failed audit storage has its own diagnostic.
       process.stderr.write(JSON.stringify({ event: 'audit.failure_record_failed', requestId: c.get('requestId') }) + '\n')
