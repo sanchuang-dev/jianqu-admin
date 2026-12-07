@@ -196,3 +196,11 @@ export const paymentCandidates = sqliteTable('payment_candidates', {
   envelope: text('envelope').notNull(),
   createdAt: integer('created_at').notNull(),
 })
+
+export const paymentDiagnosis = sqliteTable('payment_diagnosis', {
+  singleton: integer('singleton').primaryKey(),
+  version: text('version').notNull().references(() => paymentCandidates.version),
+  attemptId: text('attempt_id').notNull(),
+  startedAt: integer('started_at').notNull(),
+  result: text('result'),
+})

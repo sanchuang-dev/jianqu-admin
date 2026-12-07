@@ -16,6 +16,7 @@ import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
+import { diagnosisRoutes } from './wechat-pay/diagnosis-routes.js'
 import { paymentChannelRoutes } from './wechat-pay/candidate-routes.js'
 import { NativeProtocol } from './wechat-pay/native-protocol.js'
 import { nativeAdminRoutes } from './rental/native-admin.js'
@@ -38,7 +39,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.use('*', bodyLimit({ maxSize: 16384, onError: c => fail(c, 'body_too_large') }))
   app.use('*',async(c,next)=>{
     // Native routes gate each database phase themselves, never the external I/O.
-    if (c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
+    if (c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
     const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
@@ -63,6 +64,13 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
   app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator))
+  // Hono dispatches HEAD as GET; the request method still distinguishes the safe probe.
+  app.get('/payments/wechat/notify', c => {
+    c.header('Cache-Control', 'no-store')
+    if (c.req.method !== 'HEAD' || !config.deviceBinding) return fail(c, 'not_found')
+    c.header('X-Jianqu-Notify-Probe', 'v1-' + config.deviceBinding.environment)
+    return c.body(null, 204)
+  })
   app.post('/payments/wechat/notify', async c => {
     c.header('Cache-Control', 'no-store')
     if (!native) return fail(c, 'not_found')
@@ -73,6 +81,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     return c.body(null, 204)
   })
   app.route('/devices', deviceRoutes(db, config))
+  app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
   app.route('/rental/payment-channel', paymentChannelRoutes(db, config))
   app.route('/rental', nativeAdminRoutes(db,config,run,coordinator))
   app.route('/rental', rentalAdminRoutes(db, config))

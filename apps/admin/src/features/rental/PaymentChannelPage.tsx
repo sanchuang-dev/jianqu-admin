@@ -5,6 +5,7 @@ import type { MerchantCandidateInput, PaymentChannelStatus, Session } from '@sta
 import { api, ApiError } from '../../shared/api'
 import { RequestAlert, RequestPageError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
 import { PageHeader } from '../../components/PageHeader'
+import { PaymentDiagnosisPanel } from './PaymentDiagnosisPanel'
 import './payment-channel.css'
 
 const date = (value: number) => new Date(value).toLocaleString()
@@ -182,7 +183,7 @@ export function PaymentChannelPage({ session }: { session: Session }) {
         <Descriptions column={1} items={[
           { key: 'environment', label: '业务环境', children: status.environment ?? '未绑定' },
           { key: 'native', label: '现行运行时凭据', children: status.nativeConfigured ? '已配置' : '未配置' },
-          { key: 'candidate', label: '候选资料', children: candidate ? <Tag color="success">已保存 · 待诊断</Tag> : '未保存' },
+          { key: 'candidate', label: '候选资料', children: candidate ? <Tag color="success">已保存 · 候选</Tag> : '未保存' },
           ...(candidate ? [
             { key: 'merchant', label: '商户号', children: candidate.mchid },
             { key: 'appId', label: 'AppID', children: candidate.appId },
@@ -194,11 +195,12 @@ export function PaymentChannelPage({ session }: { session: Session }) {
             { key: 'saved', label: '保存时间', children: date(candidate.savedAt) },
           ] : []),
           { key: 'notify', label: '支付通知地址', children: status.notifyUrl ? <Typography.Text copyable>{status.notifyUrl}</Typography.Text> : '未绑定' },
-          { key: 'diagnosis', label: '微信连接与真实交易', children: '尚未验证' },
+          { key: 'diagnosis', label: '真实交易验证', children: '尚未验证' },
         ]} />
         <Button type="primary" disabled={status.storage !== 'ready' || query.isError} onClick={() => setOpen(true)}>{candidate ? '更新候选配置' : '开始接入微信支付'}</Button>
       </Card>
       {open && <MerchantWizard status={status} session={session} onCancel={() => setOpen(false)} onSaved={async () => { setOpen(false); await query.refetch() }} />}
+      {candidate && <PaymentDiagnosisPanel key={candidate.version} version={candidate.version} session={session} onStale={() => void query.refetch()} />}
       <Card title="TEST 模拟支付"><Tag color={status.simulated ? 'warning' : 'default'}>{status.simulated ? '已启用 · 不产生真实扣款' : '未启用'}</Tag></Card>
     </div>
   </div>

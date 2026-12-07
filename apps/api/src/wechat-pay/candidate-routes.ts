@@ -8,12 +8,13 @@ import type { Database } from '../db/client.js'
 import { paymentCandidates } from '../db/schema.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import { paymentNotifyUrl } from './candidate-diagnosis.js'
 import { CandidateFieldError, decryptCandidate, encryptCandidate, readCandidateKey, validateCandidate } from './candidate-credentials.js'
 
 export function paymentChannelRoutes(db: Database, config: Config) {
   const routes = new Hono<Env>()
   const binding = config.deviceBinding
-  const notifyUrl = binding ? (binding.environment === 'TEST' ? 'https://bcm-api.proto.3cgroup.cn' : 'https://bcm-api.3cgroup.cn') + '/api/payments/wechat/notify' : null
+  const notifyUrl = binding ? paymentNotifyUrl(binding.environment) : null
   const latest = async () => (await db.select().from(paymentCandidates).orderBy(desc(paymentCandidates.sequence)).limit(1))[0]
   const status = (storage: 'ready' | 'unavailable', candidate: ReturnType<typeof validateCandidate>['metadata'] | null) =>
     paymentChannelStatusSchema.parse({

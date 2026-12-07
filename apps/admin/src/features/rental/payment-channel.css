@@ -41,3 +41,7 @@
     padding-right: 0;
   }
 }
+
+.payment-diagnosis-list { display: grid; gap: 12px; }
+.payment-diagnosis-row { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 600px) { .payment-diagnosis-row { grid-template-columns: 1fr; gap: 4px; } }
