@@ -104,7 +104,7 @@ async function readBounded(response: Response): Promise<Buffer> {
 }
 
 export class NativeProtocol {
-  constructor(private readonly credentials: NativeCredentials, private readonly fetcher: typeof fetch = fetch, private readonly clock = Date.now) {
+  constructor(private readonly credentials: NativeCredentials, private readonly fetcher: typeof fetch = fetch, private readonly clock = Date.now, readonly credentialVersion: string | null = null) {
     validate(credentials)
   }
 
@@ -119,6 +119,7 @@ export class NativeProtocol {
     try {
       const response = await this.fetcher(origin + path, {
         method, headers: { Authorization: authorization(c, method, path, body, this.clock()), Accept: 'application/json',
+          ...(this.credentialVersion && c.trust.size === 1 ? { 'Wechatpay-Serial': [...c.trust.keys()][0]! } : {}),
           ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
         ...(method === 'POST' ? { body } : {}), redirect: 'error', signal: AbortSignal.timeout(10_000),
       })

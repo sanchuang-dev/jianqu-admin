@@ -3,14 +3,14 @@ import { and, asc, eq, gt, or } from 'drizzle-orm'
 import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
 import { paymentIntents } from '../db/schema.js'
-import type { NativeProtocol } from '../wechat-pay/native-protocol.js'
+import type { ChannelRuntime } from '../wechat-pay/channel-runtime.js'
 import { reconcileNativeOrder, submitNativeOrder } from './native-payment.js'
 import { deny } from './service.js'
 
 type Run = ReturnType<typeof connectionGate>
 
 /** Shared across device requests, manual reconciliation and the periodic sweep. */
-export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: Run, allowRecovery: boolean) {
+export function nativeCoordinator(db: Database, runtime: ChannelRuntime, run: Run) {
   const active = new Set<string>()
   async function exclusive<T>(id: string, operation: () => Promise<T>) {
     if (active.has(id)) return deny('payment_status_uncertain')
@@ -42,10 +42,25 @@ export function nativeCoordinator(db: Database, protocol: NativeProtocol, run: R
       if (rows.length < 10) cursor = undefined
     } finally { sweeping = false }
   }
-  function reconcile(id: string, requestId: string, close = false) {
-    return exclusive(id, () => reconcileNativeOrder(db, protocol, id, requestId, close, run, allowRecovery))
+  async function protocol(id: string) {
+    return run(false, async () => {
+      const [intent] = await db.select().from(paymentIntents).where(eq(paymentIntents.id,id)).limit(1)
+      return intent ? runtime.orderProtocol(intent) : null
+    })
   }
-  return { submit: (id: string) => exclusive(id, () => submitNativeOrder(db, protocol, id, run)), reconcile, sweep, stop: () => { stopped = true } }
+  function reconcile(id: string, requestId: string, close = false) {
+    return exclusive(id, async () => {
+      const selected = await protocol(id)
+      if (!selected) return deny('payment_status_uncertain')
+      const recovery = await run(false, () => runtime.maySubmit(selected.credentialVersion))
+      return reconcileNativeOrder(db, selected, id, requestId, close, run, recovery, false, () => runtime.maySubmit(selected.credentialVersion))
+    })
+  }
+  return { submit: (id: string) => exclusive(id, async () => {
+    const selected = await protocol(id)
+    if (!selected) return deny('payment_status_uncertain')
+    return submitNativeOrder(db, selected, id, run, false, () => runtime.maySubmit(selected.credentialVersion))
+  }), reconcile, sweep, stop: () => { stopped = true } }
 }
 
 export type NativeCoordinator = ReturnType<typeof nativeCoordinator>

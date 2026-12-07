@@ -17,10 +17,16 @@ const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: 
 // Browser acceptance exercises the dedicated isolated TEST environment, never the real dev database.
 const nativeBrowser = process.argv.includes('--native-browser')
 const diagnosisBrowser = process.argv.includes('--diagnosis-browser')
+const runtimeBrowser = process.argv.includes('--runtime-browser')
+// Never inherit permission or actual merchant configuration into a smoke test.
+env.RENTAL_WECHAT_MANAGED = '0'
+env.RENTAL_WECHAT_NATIVE_ENABLED = '0'
+delete env.RENTAL_WECHAT_NATIVE_CONFIG_FILE
+delete env.RENTAL_WECHAT_CANDIDATE_KEY_FILE
 // Smoke must never inherit permission to call real merchant services.
-env.RENTAL_WECHAT_DIAGNOSTICS_ENABLED = diagnosisBrowser ? '1' : '0'
-if (nativeBrowser || diagnosisBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
-if (diagnosisBrowser || process.argv.includes('--browser')) {
+env.RENTAL_WECHAT_DIAGNOSTICS_ENABLED = diagnosisBrowser || runtimeBrowser ? '1' : '0'
+if (nativeBrowser || diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
+if (diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser')) {
   const candidateKeyFile = join(directory, 'payment-candidate.key')
   writeFileSync(candidateKeyFile, randomBytes(32), { mode: 0o600 })
   env.RENTAL_WECHAT_CANDIDATE_KEY_FILE = candidateKeyFile
@@ -30,6 +36,7 @@ if (diagnosisBrowser) {
   env.RENTAL_WECHAT_NATIVE_ENABLED = '0'
   delete env.RENTAL_WECHAT_NATIVE_CONFIG_FILE
 }
+if(runtimeBrowser)env.RENTAL_TEST_SIMULATED='0'
 const processes = []
 async function assertFree(port) {
   const server = createServer()
@@ -96,7 +103,7 @@ try {
     finally { client.close() }
   `], { cwd: root, env, input: password, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15000 })
   assert.equal(bootstrap.status, 0, 'Isolated admin bootstrap failed: ' + bootstrap.stderr?.toString())
-  const apiEntry = nativeBrowser ? 'test/fixtures/native-browser-server.mjs' : diagnosisBrowser ? 'test/fixtures/diagnosis-browser-server.mjs' : 'dist/index.js'
+  const apiEntry = nativeBrowser ? 'test/fixtures/native-browser-server.mjs' : diagnosisBrowser ? 'test/fixtures/diagnosis-browser-server.mjs' : runtimeBrowser ? 'test/fixtures/runtime-browser-server.mjs' : 'dist/index.js'
   let api = start('api', 'apps/api', apiEntry)
   const expected = { status: 'ok', database: 'ready' }
   assert.deepEqual(await (await fetchReady('http://127.0.0.1:' + ports.api + '/healthz', api)).json(), expected)
@@ -137,6 +144,9 @@ try {
   } else if (diagnosisBrowser) {
     const { checkDiagnosisBrowser } = await import('./diagnosis-browser.mjs')
     await checkDiagnosisBrowser(origin, password, directory)
+  } else if (runtimeBrowser) {
+    const { checkRuntimeBrowser } = await import('./runtime-browser.mjs')
+    await checkRuntimeBrowser(origin, password, directory)
   } else if (process.argv.includes('--pairing-only')) {
     const { chromium, expect } = await import('@playwright/test')
     const { checkPairingBrowser } = await import('./pairing-browser.mjs')

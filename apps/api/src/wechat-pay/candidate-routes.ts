@@ -8,18 +8,19 @@ import type { Database } from '../db/client.js'
 import { paymentCandidates } from '../db/schema.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import type { ChannelRuntime } from './channel-runtime.js'
 import { paymentNotifyUrl } from './candidate-diagnosis.js'
 import { CandidateFieldError, decryptCandidate, encryptCandidate, readCandidateKey, validateCandidate } from './candidate-credentials.js'
 
-export function paymentChannelRoutes(db: Database, config: Config) {
+export function paymentChannelRoutes(db: Database, config: Config, runtime: ChannelRuntime) {
   const routes = new Hono<Env>()
   const binding = config.deviceBinding
   const notifyUrl = binding ? paymentNotifyUrl(binding.environment) : null
   const latest = async () => (await db.select().from(paymentCandidates).orderBy(desc(paymentCandidates.sequence)).limit(1))[0]
-  const status = (storage: 'ready' | 'unavailable', candidate: ReturnType<typeof validateCandidate>['metadata'] | null) =>
+  const status = async (storage: 'ready' | 'unavailable', candidate: ReturnType<typeof validateCandidate>['metadata'] | null) =>
     paymentChannelStatusSchema.parse({
       environment: binding?.environment ?? null, storage, simulated: config.rentalTestSimulated,
-      nativeConfigured: config.nativeCredentials !== null, nativeEnabled: config.nativeEnabled,
+      nativeConfigured: config.nativeCredentials !== null || (await runtime.snapshot()).activeVersion !== null, nativeEnabled: !!await runtime.newOrderContext(),
       notifyUrl, candidate,
     })
   routes.post('/', auditFailures(db, 'payment_channel.save_candidate', 'payment_channel', 'none'))
@@ -33,12 +34,12 @@ export function paymentChannelRoutes(db: Database, config: Config) {
   })
   routes.get('/', async c => {
     const key = readCandidateKey(config.candidateKeyFile)
-    if (!binding || !key) return c.json(status('unavailable', null))
+    if (!binding || !key) return c.json(await status('unavailable', null))
     try {
       const row = await latest()
       const previous = row ? decryptCandidate(key, binding, row.version, row.envelope) : null
-      return c.json(status('ready', previous?.metadata ?? null))
-    } catch { return c.json(status('unavailable', null)) }
+      return c.json(await status('ready', previous?.metadata ?? null))
+    } catch { return c.json(await status('unavailable', null)) }
     finally { key.fill(0) }
   })
   routes.post('/', async c => {
@@ -65,7 +66,7 @@ export function paymentChannelRoutes(db: Database, config: Config) {
         auditSuccess(db, c, actor, { action: 'payment_channel.save_candidate', resourceType: 'payment_channel', resourceId: id }),
       ])
       if (!result.rowsAffected) return fail(c, 'conflict')
-      return c.json(status('ready', candidate.metadata), 201)
+      return c.json(await status('ready', candidate.metadata), 201)
     } catch (error) {
       if (error instanceof CandidateFieldError) return fail(c, 'invalid_input', [{ field: error.field, message: error.message }])
       throw error
