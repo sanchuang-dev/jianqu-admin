@@ -45,7 +45,7 @@ it('real HTTP + SQLite diagnostics enforce version, authorization, cooldown and 
   writeFileSync(keyFile,randomBytes(32),{mode:0o600})
   const config=loadConfig({NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),
     DEVICE_PAIRING_KEY:randomBytes(32).toString('hex'),DATABASE_PATH:join(dir,'test.sqlite'),
-    RENTAL_WECHAT_CANDIDATE_KEY_FILE:keyFile,RENTAL_TEST_SIMULATED:'1',RENTAL_WECHAT_DIAGNOSTICS_ENABLED:'1'})
+    RENTAL_WECHAT_CANDIDATE_KEY_FILE:keyFile,RENTAL_TEST_SIMULATED:'1'})
   const f=diagnosisFixture(), db=await openDatabase(config)
   const app=createApp(db,config,f.fetcher)
   const server=serve({fetch:app.fetch,hostname:'127.0.0.1',port:0})
@@ -83,11 +83,10 @@ it('real HTTP + SQLite diagnostics enforce version, authorization, cooldown and 
     expect((await request(route,'POST',{version:v},{cookie:auth.cookie})).status).toBe(403)
     expect((await request(route,'POST',{version:v,url:'https://example.invalid'},auth)).status).toBe(400)
     expect((await request(route,'POST',{version:randomUUID()},auth)).status).toBe(409)
-    const disabled=createApp(db,{...config,diagnosticsEnabled:false},f.fetcher)
-    const denied=await disabled.request(route,{method:'POST',headers:{...auth,origin:config.trustedOrigins[0]!,'content-type':'application/json'},body:JSON.stringify({version:v})})
-    expect(denied.status).toBe(403)
+    expect((await request(route,'POST',{version:v})).status).toBe(401)
+    expect((await request(route,'POST',{version:v},{...auth,origin:'https://example.invalid'})).status).toBe(403)
     const local=paymentDiagnosisSchema.parse(await (await request(route,'GET',undefined,auth)).json())
-    expect(local).toMatchObject({version:v,local:{valid:true},remoteAllowed:true,remote:null})
+    expect(local).toMatchObject({version:v,local:{valid:true},remote:null})
     expect(f.calls).toBe(0)
     const results=await Promise.all([request(route,'POST',{version:v},auth),request(route,'POST',{version:v},auth)])
     expect(results.map(r=>r.status).sort()).toEqual([200,429])

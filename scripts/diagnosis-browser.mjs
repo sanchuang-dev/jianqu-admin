@@ -43,7 +43,7 @@ export async function checkDiagnosisBrowser(origin,password,directory) {
       return JSON.parse(raw)
     }
     const initial=await getDiagnosis()
-    expect(initial).toMatchObject({remoteAllowed:true,local:{valid:true},remote:null})
+    expect(initial).toMatchObject({local:{valid:true},remote:null})
     await page.getByRole('button',{name:'运行连接诊断'}).click()
     await expect(page.getByText('请在商户平台核对接口权限及商户状态。',{exact:true})).toBeVisible()
     await page.getByText('高级诊断详情',{exact:true}).click()

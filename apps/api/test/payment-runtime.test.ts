@@ -18,7 +18,7 @@ it('managed runtime gates, pauses and rotates exact credential versions through 
   const env={NODE_ENV:'production',TRUSTED_ORIGINS:'https://admin.example.invalid',
     DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex'),
     DATABASE_PATH:join(dir,'runtime.sqlite'),RENTAL_WECHAT_CANDIDATE_KEY_FILE:keyFile,
-    RENTAL_WECHAT_MANAGED:'1',RENTAL_WECHAT_NATIVE_ENABLED:'1',RENTAL_WECHAT_DIAGNOSTICS_ENABLED:'1'}
+    RENTAL_WECHAT_MANAGED:'1',RENTAL_WECHAT_NATIVE_ENABLED:'1'}
   expect(()=>loadConfig({...env,RENTAL_TEST_SIMULATED:'1'})).toThrow(/non-simulated/)
   expect(()=>loadConfig({...env,RENTAL_WECHAT_MANAGED:'0'})).toThrow(/requires merchant credentials/)
   const config=loadConfig(env),fixture=managedFixture(),first=fixture.candidate(),second=fixture.candidate()

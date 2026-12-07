@@ -8,7 +8,7 @@ import { createApp } from '../../dist/app.js'
 import { managedFixture } from './payment-runtime-fixture.mjs'
 const base=loadConfig(), dir=dirname(base.databasePath)
 if(process.env.NODE_ENV!=='test'||base.deviceBinding?.environment!=='TEST'||
-    !basename(dir).startsWith('starter-smoke-')||!base.diagnosticsEnabled||
+    !basename(dir).startsWith('starter-smoke-')||
     base.rentalTestSimulated||base.nativeCredentials||base.nativeEnabled||base.managedNative||
     base.candidateKeyFile!==join(dir,'payment-candidate.key'))throw Error('Runtime browser fixture requires isolated TEST smoke DB')
 const config={...base,environment:'production',managedNative:true,nativeEnabled:true}
