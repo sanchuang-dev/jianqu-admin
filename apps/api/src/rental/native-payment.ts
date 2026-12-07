@@ -12,7 +12,7 @@ const direct: Run = async (_exclusive, operation) => operation()
 type Intent = typeof paymentIntents.$inferSelect
 function nativeOrder(intent: Intent, protocol: NativeProtocol) {
   if (intent.channel !== 'wechat_native' || !intent.outTradeNo ||
-      !protocol.merchantMatches(intent.merchantAppId, intent.merchantId)) return null
+      intent.credentialVersion !== protocol.credentialVersion || !protocol.merchantMatches(intent.merchantAppId, intent.merchantId)) return null
   return { outTradeNo: intent.outTradeNo, amountCents: intent.amountCents }
 }
 
@@ -23,8 +23,10 @@ async function findIntent(db: Database, intentId: string) {
 /** Reserve the one submission before I/O. A crash or timeout leaves uncertain;
  * subsequent work may query but never blindly submit a new merchant number.
  */
-export async function submitNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, run: Run = direct, retryMissing = false) {
-  const reserved = await run(true, () => db.transaction(async tx => {
+export async function submitNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, run: Run = direct, retryMissing = false, maySubmit: () => Promise<boolean> = async () => true) {
+  const reserved = await run(true, async () => {
+    if (!await maySubmit()) return null
+    return db.transaction(async tx => {
     const [intent] = await tx.select().from(paymentIntents).where(eq(paymentIntents.id, intentId)).limit(1)
     if (!intent || !nativeOrder(intent, protocol) || intent.state !== 'pending' || intent.closeRequestedAt !== null) return null
     const first = intent.providerState === 'prepared' && intent.submitAttempts === 0
@@ -38,7 +40,8 @@ export async function submitNativeOrder(db: Database, protocol: NativeProtocol, 
     }).where(and(eq(paymentIntents.id, intentId), eq(paymentIntents.providerState, intent.providerState!), eq(paymentIntents.state, 'pending'),
       eq(paymentIntents.submitAttempts, intent.submitAttempts))).returning()
     return changed ? { intent, order } : null
-  }, { behavior: 'immediate' }))
+  }, { behavior: 'immediate' })
+  })
   if (!reserved) return deny('order_not_payable')
   const order = nativeOrder(reserved.intent, protocol)!
   let result: Awaited<ReturnType<NativeProtocol['create']>>
@@ -83,7 +86,7 @@ export async function acceptNativeNotification(db: Database, protocol: NativePro
 /** No local cancellation from a mere clock, HTTP close reply or timeout.
  * CLOSED must come from an authenticated query of the same merchant order.
  */
-export async function reconcileNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, requestId: string, close = false, run: Run = direct, allowRecovery = false, afterClose = false) {
+export async function reconcileNativeOrder(db: Database, protocol: NativeProtocol, intentId: string, requestId: string, close = false, run: Run = direct, allowRecovery = false, afterClose = false, maySubmit: () => Promise<boolean> = async () => true) {
   const intent = await run(false, () => findIntent(db, intentId))
   if (!intent) return deny('not_found')
   const order = nativeOrder(intent, protocol)
@@ -119,7 +122,7 @@ export async function reconcileNativeOrder(db: Database, protocol: NativeProtoco
     // it is NOT proof that a previously submitted payment is terminal.
     if (!close && allowRecovery && intent.providerState === 'uncertain' &&
         intent.submitNotifyUrl === protocol.notifyUrl && intent.submitAttempts > 0 && intent.submitAttempts < 3 &&
-        intent.expiresAt > Date.now()) return submitNativeOrder(db, protocol, intentId, run, true)
+        intent.expiresAt > Date.now()) return submitNativeOrder(db, protocol, intentId, run, true, maySubmit)
     return deny('payment_status_uncertain')
   }
   if (result.kind === 'uncertain') return deny('payment_status_uncertain')

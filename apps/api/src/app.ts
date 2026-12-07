@@ -18,7 +18,8 @@ import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
 import { diagnosisRoutes } from './wechat-pay/diagnosis-routes.js'
 import { paymentChannelRoutes } from './wechat-pay/candidate-routes.js'
-import { NativeProtocol } from './wechat-pay/native-protocol.js'
+import { channelRuntime } from './wechat-pay/channel-runtime.js'
+import { runtimeRoutes } from './wechat-pay/runtime-routes.js'
 import { nativeAdminRoutes } from './rental/native-admin.js'
 import { nativeCoordinator } from './rental/native-coordinator.js'
 import { acceptNativeNotification } from './rental/native-payment.js'
@@ -26,10 +27,10 @@ const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
 export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch) {
   const db = databaseFor(database)
   const app = new Hono<Env>()
-  const native = config.nativeCredentials ? new NativeProtocol(config.nativeCredentials, nativeFetch) : null
+  const runtime = channelRuntime(db, config, nativeFetch)
   const run = gates.get(database) ?? connectionGate()
   gates.set(database, run)
-  const coordinator = native ? nativeCoordinator(db, native, run, config.nativeEnabled) : null
+  const coordinator = runtime.mode !== 'disabled' ? nativeCoordinator(db, runtime, run) : null
   app.use('*', async (c, next) => {
     c.set('requestId', randomUUID())
     c.header('X-Request-Id', c.get('requestId'))
@@ -39,7 +40,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.use('*', bodyLimit({ maxSize: 16384, onError: c => fail(c, 'body_too_large') }))
   app.use('*',async(c,next)=>{
     // Native routes gate each database phase themselves, never the external I/O.
-    if (c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
+    if (c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
     const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
@@ -63,7 +64,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
-  app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator))
+  app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator,runtime))
   // Hono dispatches HEAD as GET; the request method still distinguishes the safe probe.
   app.get('/payments/wechat/notify', c => {
     c.header('Cache-Control', 'no-store')
@@ -73,16 +74,25 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   })
   app.post('/payments/wechat/notify', async c => {
     c.header('Cache-Control', 'no-store')
-    if (!native) return fail(c, 'not_found')
-    // Signature verification requires the original, unparsed request bytes.
+    const protocols = await run(false, () => runtime.notificationProtocols(c.req.header('Wechatpay-Serial')??''))
+    if (!protocols.length) return fail(c, 'not_found')
     const raw = Buffer.from(await c.req.arrayBuffer())
-    const result = await acceptNativeNotification(db, native, raw, c.req.raw.headers, c.get('requestId'), run)
-    if (!result.ok) return fail(c, result.code)
-    return c.body(null, 204)
+    if (runtime.mode === 'legacy') {
+      const result = await acceptNativeNotification(db, protocols[0]!, raw, c.req.raw.headers, c.get('requestId'), run)
+      return result.ok ? c.body(null,204) : fail(c,result.code)
+    }
+    for (const protocol of protocols) {
+      const decoded = protocol.decodeNotification(raw,c.req.raw.headers)
+      if (!decoded) continue
+      const result = await acceptNativeNotification(db, protocol, raw, c.req.raw.headers, c.get('requestId'), run)
+      if (result.ok) return c.body(null, 204)
+    }
+    return fail(c, 'payment_mismatch')
   })
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
-  app.route('/rental/payment-channel', paymentChannelRoutes(db, config))
+  app.route('/rental/payment-channel/runtime', runtimeRoutes(db, config, run, runtime))
+  app.route('/rental/payment-channel', paymentChannelRoutes(db, config, runtime))
   app.route('/rental', nativeAdminRoutes(db,config,run,coordinator))
   app.route('/rental', rentalAdminRoutes(db, config))
   return Object.assign(app, { reconcileNativePayments: () => coordinator?.sweep() ?? Promise.resolve(), stopNativeReconciliation: () => coordinator?.stop() })

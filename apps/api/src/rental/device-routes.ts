@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { rentalOrderCreateSchema, rentalPlanPublicListSchema, rentalPlanPublicSchema } from '@starter/contracts'
 import type { Database } from '../db/client.js'
@@ -7,13 +7,14 @@ import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { authenticatedDevice } from '../devices/identity-service.js'
 import { cancelDeviceOrder, createDeviceOrder, latestIntent, orderForDevice, prepareOrder, readDeviceOrder, settlePayment } from './service.js'
-import { rentalPlans } from '../db/schema.js'
+import { rentalOrders, rentalPlans } from '../db/schema.js'
 import type { connectionGate } from '../db/connection-gate.js'
+import type { ChannelRuntime } from '../wechat-pay/channel-runtime.js'
 import type { NativeCoordinator } from './native-coordinator.js'
 
 const uuid = z.uuid()
 
-export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>, native: NativeCoordinator | null) {
+export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>, native: NativeCoordinator | null, runtime: ChannelRuntime) {
   const routes = new Hono<Env>()
   const binding = config.deviceBinding
   async function device(c: Context<Env>) {
@@ -47,10 +48,19 @@ export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType
       const actor = await device(c)
       if (actor instanceof Response) return actor
       if (!parsed.success) return invalidInput(c, parsed.error.issues)
-      const credentials = config.nativeCredentials
-      const result = native && config.nativeEnabled && credentials
-        ? await prepareOrder(db, config, actor.deviceId, parsed.data, c.get('requestId'), { channel: 'wechat_native', appId: credentials.appId, mchid: credentials.mchid })
-        : await createDeviceOrder(db, config, actor.deviceId, parsed.data, c.get('requestId'))
+      const credentials = await runtime.newOrderContext()
+      if (!credentials && runtime.mode !== 'disabled') {
+        // A lost response must be recoverable by the original idempotency key even when paused.
+        const [existing] = await db.select().from(rentalOrders).where(and(eq(rentalOrders.deviceId,actor.deviceId),eq(rentalOrders.idempotencyKey,parsed.data.idempotencyKey))).limit(1)
+        if(existing) {
+          const intent=await latestIntent(db,existing.id)
+          if(existing.planId!==parsed.data.planId||intent?.channel!=='wechat_native')return fail(c,'conflict')
+          return {actor,result:{orderId:existing.id,created:false},intent}
+        }
+      }
+      const result = native && credentials
+        ? await prepareOrder(db, config, actor.deviceId, parsed.data, c.get('requestId'), { channel: 'wechat_native', ...credentials })
+        : await runtime.maySimulate() ? await createDeviceOrder(db, config, actor.deviceId, parsed.data, c.get('requestId')) : {ok:false as const,code:'payment_channel_disabled' as const}
       if (!result.ok) return fail(c, result.code)
       return { actor, result: result.value, intent: await latestIntent(db, result.value.orderId) }
     })
@@ -79,6 +89,7 @@ export function rentalDeviceRoutes(db: Database, config: Config, run: ReturnType
       return { row, intent: await latestIntent(db, row.id) }
     })
     if (selected instanceof Response) return selected
+    if (!native && selected.intent?.credentialVersion && selected.intent.state === 'pending') return fail(c,'payment_status_uncertain')
     if (native && selected.intent?.channel === 'wechat_native' && selected.intent.state === 'pending') {
       const intentId = selected.intent.id
       const result = await native.reconcile(intentId, c.get('requestId'), selected.row.expiresAt <= Date.now())

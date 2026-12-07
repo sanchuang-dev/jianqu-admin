@@ -112,7 +112,7 @@ export async function createDeviceOrder(
   return prepareOrder(db, config, deviceId, input, requestId, { channel: 'simulated_test' })
 }
 
-type PrepareChannel = { channel: 'simulated_test' } | { channel: 'wechat_native'; appId: string; mchid: string }
+type PrepareChannel = { channel: 'simulated_test' } | { channel: 'wechat_native'; appId: string; mchid: string; credentialVersion?: string | null }
 
 /** Internal preparation only; no network calls while holding a write transaction.
  * Native is not exposed by any runtime route until funding and term policy gates
@@ -154,7 +154,7 @@ export async function prepareOrder(
       id: intentId, orderId: id, channel: channel.channel, amountCents: plan.amountCents,
       currency: 'CNY', state: 'pending', codeUrl: null, createdAt: now, expiresAt, succeededAt: null,
       ...(channel.channel === 'wechat_native' ? {
-        merchantAppId: channel.appId, merchantId: channel.mchid, outTradeNo: stableNativeTradeNo(intentId), providerState: 'prepared' as const,
+        merchantAppId: channel.appId, merchantId: channel.mchid, credentialVersion: channel.credentialVersion ?? null, outTradeNo: stableNativeTradeNo(intentId), providerState: 'prepared' as const,
       } : {}),
     })
     await auditDevice(tx, 'rental_order.create', 'rental_order', id, deviceId, requestId, now)

@@ -6,6 +6,7 @@ import type { MerchantCandidateInput, PaymentChannelStatus, Session } from '@sta
 import { api, ApiError } from '../../shared/api'
 import { RequestAlert, RequestPageError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
 import { PageHeader } from '../../components/PageHeader'
+import { PaymentRuntimePanel } from './PaymentRuntimePanel'
 import { PaymentDiagnosisPanel } from './PaymentDiagnosisPanel'
 import './payment-channel.css'
 
@@ -190,6 +191,7 @@ export function PaymentChannelPage({ session }: { session: Session }) {
       subnav={<Tabs activeKey={activeTab} onChange={setActiveTab} items={[
         { key: 'merchant', label: '商户配置' },
         { key: 'diagnosis', label: '接入诊断' },
+        { key: 'runtime', label: '渠道启停' },
         { key: 'simulation', label: 'TEST 模拟支付' },
       ]} />} />
     <div className="page-stack">
@@ -222,6 +224,9 @@ export function PaymentChannelPage({ session }: { session: Session }) {
           {candidate
             ? <PaymentDiagnosisPanel key={candidate.version} version={candidate.version} session={session} onStale={() => void query.refetch()} />
             : <Empty description="请先保存商户配置"><Button type="primary" onClick={() => setActiveTab('merchant')}>前往商户配置</Button></Empty>}
+        </div>
+        <div hidden={activeTab !== 'runtime'}>
+          {activeTab==='runtime' && <PaymentRuntimePanel key={candidate?.version??'empty'} session={session} onChanged={()=>query.refetch()} />}
         </div>
         <div hidden={activeTab !== 'simulation'}>
           <Space direction="vertical" size="middle">
