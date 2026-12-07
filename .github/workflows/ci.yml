@@ -39,6 +39,12 @@ jobs:
       - name: Native payment admin browser acceptance (signed fixture, no money)
         if: runner.os == 'Linux'
         run: node scripts/smoke.mjs --native-browser
+      - name: Payment diagnostics browser acceptance (signed fixture, no money)
+        if: runner.os == 'Linux'
+        run: node scripts/smoke.mjs --diagnosis-browser
+      - name: Managed payment runtime browser acceptance (isolated signed fixture)
+        if: runner.os == 'Linux'
+        run: node scripts/smoke.mjs --runtime-browser
       - name: Assemble and verify immutable Linux release
         if: runner.os == 'Linux'
         shell: bash

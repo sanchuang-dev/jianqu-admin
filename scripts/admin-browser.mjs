@@ -2,6 +2,7 @@ import { chromium, expect } from '@playwright/test'
 import { checkAccountsBrowser } from './accounts-browser.mjs'
 import { checkAuditBrowser } from './audit-browser.mjs'
 import { checkDevicesBrowser } from './devices-browser.mjs'
+import { checkPaymentCandidateBrowser } from './payment-candidate-browser.mjs'
 import { checkPairingBrowser } from './pairing-browser.mjs'
 
 export async function checkAdminBrowser(origin, password) {
@@ -54,6 +55,7 @@ export async function checkAdminBrowser(origin, password) {
     await checkAuditBrowser(page, origin)
     await checkDevicesBrowser(page, origin, password)
     await checkPairingBrowser(page, origin)
+    await checkPaymentCandidateBrowser(page, origin)
     await page.goto(origin + '/system/runtime')
     await expect(page.getByText('后台版本', { exact: true })).toBeVisible()
     const runtimeResponse = await page.request.get(origin + '/api/system/runtime')
@@ -82,6 +84,9 @@ export async function checkAdminBrowser(origin, password) {
     await expect(page.getByText('没有访问权限', { exact: true })).toBeVisible()
     await page.goto(origin + '/system/audit')
     await expect(page.getByText('没有访问权限', { exact: true })).toBeVisible()
+    await page.goto(origin + '/rental/payment-channel')
+    await expect(page.getByText('没有访问权限', { exact: true })).toBeVisible()
+    expect((await page.request.get(origin + '/api/rental/payment-channel')).status()).toBe(403)
     const auditDenied = await page.request.get(origin + '/api/system/audit')
     expect(auditDenied.status()).toBe(403)
     if (errors.length) throw new Error('Browser page errors: ' + errors.join('; '))

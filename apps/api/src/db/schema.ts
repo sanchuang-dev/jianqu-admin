@@ -83,7 +83,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -157,6 +157,7 @@ export const paymentIntents = sqliteTable('payment_intents', {
   submitNotifyUrl: text('submit_notify_url'),
   submitAttempts: integer('submit_attempts').notNull().default(0),
   closeRequestedAt: integer('close_requested_at'),
+  credentialVersion: text('credential_version').references(() => paymentCandidates.version),
 }, table => [
   uniqueIndex('payment_intents_payable').on(table.orderId).where(sql`${table.state} = 'pending'`),
   index('payment_intents_order_created').on(table.orderId, table.createdAt, table.id),
@@ -188,4 +189,27 @@ export const leaseGrants = sqliteTable('lease_grants', {
   orderId: text('order_id').notNull().unique().references(() => rentalOrders.id),
   deviceId: text('device_id').notNull().references(() => devices.id),
   createdAt: integer('created_at').notNull(),
+})
+
+export const paymentCandidates = sqliteTable('payment_candidates', {
+  sequence: integer('sequence').primaryKey({ autoIncrement: true }),
+  version: text('version').notNull().unique(),
+  envelope: text('envelope').notNull(),
+  createdAt: integer('created_at').notNull(),
+})
+
+export const paymentDiagnosis = sqliteTable('payment_diagnosis', {
+  singleton: integer('singleton').primaryKey(),
+  version: text('version').notNull().references(() => paymentCandidates.version),
+  attemptId: text('attempt_id').notNull(),
+  startedAt: integer('started_at').notNull(),
+  result: text('result'),
+})
+
+export const paymentRuntime = sqliteTable('payment_runtime', {
+  singleton: integer('singleton').primaryKey(),
+  version: text('version').notNull().references(() => paymentCandidates.version),
+  accepting: integer('accepting', { mode:'boolean' }).notNull(),
+  revision: integer('revision').notNull(),
+  changedAt: integer('changed_at').notNull(),
 })

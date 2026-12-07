@@ -20,7 +20,7 @@ bcm-admin.proto.3cgroup.cn {
 
 bcm-api.proto.3cgroup.cn {
   @wechatNotify {
-    method POST
+    method POST HEAD
     path /api/payments/wechat/notify
   }
   handle @wechatNotify {

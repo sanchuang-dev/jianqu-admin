@@ -1,5 +1,6 @@
 import { createDecipheriv, randomBytes, sign, verify, type KeyObject } from 'node:crypto'
 import { z } from 'zod'
+import { echoEvidenceSchema, type EchoEvidence } from '@starter/contracts'
 
 // PAY-01: protocol-only boundary. No environment enablement, order mutation or
 // settlement is performed here. A signed code URL is NOT proof of payment.
@@ -103,7 +104,7 @@ async function readBounded(response: Response): Promise<Buffer> {
 }
 
 export class NativeProtocol {
-  constructor(private readonly credentials: NativeCredentials, private readonly fetcher: typeof fetch = fetch, private readonly clock = Date.now) {
+  constructor(private readonly credentials: NativeCredentials, private readonly fetcher: typeof fetch = fetch, private readonly clock = Date.now, readonly credentialVersion: string | null = null) {
     validate(credentials)
   }
 
@@ -118,6 +119,7 @@ export class NativeProtocol {
     try {
       const response = await this.fetcher(origin + path, {
         method, headers: { Authorization: authorization(c, method, path, body, this.clock()), Accept: 'application/json',
+          ...(this.credentialVersion && c.trust.size === 1 ? { 'Wechatpay-Serial': [...c.trust.keys()][0]! } : {}),
           ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
         ...(method === 'POST' ? { body } : {}), redirect: 'error', signal: AbortSignal.timeout(10_000),
       })
@@ -132,6 +134,38 @@ export class NativeProtocol {
       }
       return parsed
     } catch { return undefined }
+  }
+
+  /** Official no-money signature echo; deliberately omit notify_url and never call a payment API. */
+  async diagnoseSignature(trustId: string, signal: AbortSignal): Promise<EchoEvidence> {
+    const c = this.credentials, path = '/v3/security/echo'
+    const echo = randomBytes(16).toString('hex')
+    const body = JSON.stringify({ echo_message: echo })
+    const timeout = AbortSignal.timeout(5000)
+    let httpStatus: number | null = null, requestId: string | null = null
+    try {
+      const response = await this.fetcher(origin + path, {
+        method: 'POST', headers: { Authorization: authorization(c, 'POST', path, body, this.clock()),
+          Accept:'application/json', 'Content-Type':'application/json', 'Wechatpay-Serial': trustId },
+        body, redirect:'error', signal: AbortSignal.any([signal, timeout]),
+      })
+      httpStatus = response.status
+      const rid = response.headers.get('Request-ID')
+      requestId = rid && /^[A-Za-z0-9_-]{1,128}$/.test(rid) ? rid : null
+      const raw = await readBounded(response)
+      // Even an authentic-looking error string is not trusted without signature verification.
+      if (!verified(c, response.headers, raw, this.clock())) return { outcome:'untrusted', httpStatus, code:null, requestId }
+      let data: unknown
+      try { data = JSON.parse(raw.toString('utf8')) } catch { return { outcome:'unexpected_echo', httpStatus, code:null, requestId } }
+      if (!response.ok) {
+        const code = z.object({ code: echoEvidenceSchema.shape.code.unwrap() }).safeParse(data)
+        return { outcome:'provider_error', httpStatus, code:code.success ? code.data.code : 'OTHER', requestId }
+      }
+      const accepted = z.object({ echo_message:z.literal(echo) }).safeParse(data).success
+      return { outcome:accepted ? 'verified' : 'unexpected_echo', httpStatus, code:null, requestId }
+    } catch {
+      return { outcome:timeout.aborted ? 'timeout' : 'network_error', httpStatus, code:null, requestId }
+    }
   }
 
   async create(order: NativeOrder & { description: string; expiresAt: number }): Promise<{ kind: 'code'; codeUrl: string } | Uncertain> {

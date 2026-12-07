@@ -1,4 +1,5 @@
 import {
+  paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
   deviceSchema, deviceListSchema, devicePairingSchema, type DeviceCreate, type DeviceEdit, type DeviceStatus, type DeviceListQuery,
@@ -117,6 +118,12 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
 
   return {
     request,
+    paymentChannelStatus: (signal?: AbortSignal) => request('/rental/payment-channel', paymentChannelStatusSchema, { signal }),
+    paymentRuntime: (signal?: AbortSignal) => request('/rental/payment-channel/runtime', paymentRuntimeSchema, { signal }),
+    changePaymentRuntime: (body: PaymentRuntimeAction, csrf: string) => request('/rental/payment-channel/runtime', paymentRuntimeSchema, { method:'POST', body, csrf }),
+    paymentDiagnosis: (signal?: AbortSignal) => request('/rental/payment-channel/diagnosis', paymentDiagnosisSchema, { signal }),
+    runPaymentDiagnosis: (version: string, csrf: string, signal?: AbortSignal) => request('/rental/payment-channel/diagnosis', paymentDiagnosisSchema, { method:'POST', body:{ version }, csrf, signal }),
+    saveMerchantCandidate: (body: MerchantCandidateInput, csrf: string) => request('/rental/payment-channel', paymentChannelStatusSchema, { method: 'POST', body, csrf }),
     health: (signal?: AbortSignal) => request('/healthz', healthSchema, { signal }),
     runtime: (signal?: AbortSignal) => request('/system/runtime', runtimeSchema, { signal }),
     listAuditEvents: (query: AuditListQuery, signal?: AbortSignal) => request('/system/audit?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), auditListSchema, { signal }),
