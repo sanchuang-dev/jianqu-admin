@@ -16,6 +16,7 @@ import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
 import { loadConfig, type Config } from './config.js'
 import { fail, type Env } from './http.js'
+import { paymentChannelRoutes } from './wechat-pay/candidate-routes.js'
 import { NativeProtocol } from './wechat-pay/native-protocol.js'
 import { nativeAdminRoutes } from './rental/native-admin.js'
 import { nativeCoordinator } from './rental/native-coordinator.js'
@@ -72,6 +73,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     return c.body(null, 204)
   })
   app.route('/devices', deviceRoutes(db, config))
+  app.route('/rental/payment-channel', paymentChannelRoutes(db, config))
   app.route('/rental', nativeAdminRoutes(db,config,run,coordinator))
   app.route('/rental', rentalAdminRoutes(db, config))
   return Object.assign(app, { reconcileNativePayments: () => coordinator?.sweep() ?? Promise.resolve(), stopNativeReconciliation: () => coordinator?.stop() })

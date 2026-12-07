@@ -83,7 +83,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -187,5 +187,12 @@ export const leaseGrants = sqliteTable('lease_grants', {
   leaseId: text('lease_id').notNull().unique().references(() => rentalLeases.id),
   orderId: text('order_id').notNull().unique().references(() => rentalOrders.id),
   deviceId: text('device_id').notNull().references(() => devices.id),
+  createdAt: integer('created_at').notNull(),
+})
+
+export const paymentCandidates = sqliteTable('payment_candidates', {
+  sequence: integer('sequence').primaryKey({ autoIncrement: true }),
+  version: text('version').notNull().unique(),
+  envelope: text('envelope').notNull(),
   createdAt: integer('created_at').notNull(),
 })
