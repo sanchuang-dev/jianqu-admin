@@ -30,7 +30,7 @@ const providerHints: Record<NonNullable<EchoEvidence['code']>, string> = {
 function remoteCheck(diagnosis: PaymentDiagnosis): Check[] {
   const remote = diagnosis.remote
   if (!remote) return [
-    { title:'微信服务通信与签名', state:'pending', hint:diagnosis.remoteAllowed ? '执行连接诊断，使用官方签名测试接口，不创建交易。' : '尚未获准访问真实微信服务。' },
+    { title:'微信服务通信与签名', state:'pending', hint:'执行连接诊断，使用官方签名测试接口，不创建交易。' },
     { title:'支付通知入口', state:'pending', hint:'尚未探测固定 HTTPS 通知路径。' },
   ]
   const echo = remote.echo
@@ -85,14 +85,13 @@ export function PaymentDiagnosisPanel({ version, session, onStale }: { version:s
   return <Space direction="vertical" size="middle" style={{width:'100%'}}>
       <div className="payment-diagnosis-toolbar">
         <Typography.Text strong>诊断结果</Typography.Text>
-        <Button type="primary" loading={guard.pending || data?.running} disabled={!data?.remoteAllowed || !data?.local.valid || !!data?.nextAllowedAt || query.isError} onClick={()=>void run()}>{data?.remote?'重新诊断':'运行连接诊断'}</Button>
+        <Button type="primary" loading={guard.pending || data?.running} disabled={!data?.local.valid || !!data?.nextAllowedAt || query.isError} onClick={()=>void run()}>{data?.remote?'重新诊断':'运行连接诊断'}</Button>
       </div>
       <RequestAlert error={query.error??error} onRetry={()=>void query.refetch()}/>
       {stale && <Alert type="warning" title="候选配置已更新，旧诊断不可用" action={<Button size="small" onClick={onStale}>刷新配置</Button>}/>}
       {!data && !stale && query.isPending && <Spin/>}
       {data && <>
         <Typography.Text type="secondary">本地检查：{new Date(data.localCheckedAt).toLocaleString()}（本地时间） · 当前候选版本</Typography.Text>
-        {!data.remoteAllowed && <Alert type="info" showIcon title="真实微信连接尚未授权" description="本地校验已自动执行。连接诊断不产生订单，但需部署运维授权后才可调用真实微信接口。"/>}
         {data.local.field==='configuration' && <Alert type="error" showIcon title="候选配置无法通过完整校验，请重新保存商户资料"/>}
         {(data.local.merchantExpiring || data.local.trustExpiring) && <Alert type="warning" showIcon title="证书已过期或将在 30 天内到期" description="请及时准备有效证书并更新候选配置。"/>}
         <div className="payment-diagnosis-list">{checks.map(check=><CheckRow key={check.title} check={check}/>)}

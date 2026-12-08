@@ -10,7 +10,7 @@ import { diagnosisFixture } from './payment-diagnosis-fixture.mjs'
 const config=loadConfig()
 const dir=dirname(config.databasePath)
 if(process.env.NODE_ENV!=='test'||config.deviceBinding?.environment!=='TEST'||
-    !basename(dir).startsWith('starter-smoke-')||!config.diagnosticsEnabled||!config.rentalTestSimulated||
+    !basename(dir).startsWith('starter-smoke-')||!config.rentalTestSimulated||
     config.nativeEnabled||config.nativeCredentials||config.candidateKeyFile!==join(dir,'payment-candidate.key')) {
   throw Error('Diagnosis browser fixture requires isolated TEST smoke database')
 }

@@ -34,7 +34,6 @@ export function diagnosisRoutes(db: Database, config: Config, run: ReturnType<ty
     const parsed = remoteDiagnosisSchema.safeParse(stored)
     return paymentDiagnosisSchema.parse({
       version, localCheckedAt: now, local: localDiagnosis(candidate, now),
-      remoteAllowed: config.diagnosticsEnabled,
       nextAllowedAt: row && row.startedAt + diagnosticCooldown > now ? row.startedAt + diagnosticCooldown : null,
       running: Boolean(current && !current.result && current.startedAt + diagnosticCooldown > now),
       remote: parsed.success && parsed.data.version === version ? parsed.data : null,
@@ -54,7 +53,7 @@ export function diagnosisRoutes(db: Database, config: Config, run: ReturnType<ty
     const prepared = await run(true, async () => {
       const actor = await readSession(c, db)
       if (!actor) return { error: fail(c, 'unauthenticated') }
-      if (actor.user.role !== 'admin' || !config.diagnosticsEnabled || !binding) return { error: fail(c, 'forbidden') }
+      if (actor.user.role !== 'admin' || !binding) return { error: fail(c, 'forbidden') }
       if (!validWrite(c, config, actor.token)) return { error: fail(c, 'csrf_denied') }
       const parsed = diagnosisRequestSchema.safeParse(await jsonInput(c))
       if (!parsed.success) return { error: invalidInput(c, parsed.error.issues) }

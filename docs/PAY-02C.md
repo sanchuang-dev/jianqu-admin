@@ -4,7 +4,7 @@
 
 ## 部署选择及单一运行时来源
 
-默认 RENTAL_WECHAT_MANAGED=0、RENTAL_WECHAT_NATIVE_ENABLED=0。既有文件式配置继续兼容；不得在同一部署同时配置文件和 managed 模式。启用 managed 需独立绑定的非模拟 NODE_ENV=production 部署、独立主密钥文件（见 PAY-02A），由运维一次性设置 RENTAL_WECHAT_MANAGED=1；仅在获准真实收款后设置 RENTAL_WECHAT_NATIVE_ENABLED=1。关闭后者阻止新交易和重提，保留 managed 模式的原单处理。诊断开关独立。不能因为代码部署或 UI 操作自动授予真实收款权限。
+默认 RENTAL_WECHAT_MANAGED=0、RENTAL_WECHAT_NATIVE_ENABLED=0。既有文件式配置继续兼容；不得在同一部署同时配置文件和 managed 模式。启用 managed 需独立绑定的非模拟 NODE_ENV=production 部署、独立主密钥文件（见 PAY-02A），由运维一次性设置 RENTAL_WECHAT_MANAGED=1；仅在获准真实收款后设置 RENTAL_WECHAT_NATIVE_ENABLED=1。关闭后者阻止新交易和重提，保留 managed 模式的原单处理。无资金连接诊断由超级管理员直接运行，不另设部署开关。不能因为代码部署或 UI 操作自动授予真实收款权限。
 
 保守迁移规则：存在任何历史文件式 Native 意图（credential_version IS NULL）时拒绝激活 managed 版本，不能猜测旧订单对应哪套凭据。需要先用原文件配置核清历史，另行授权明确迁移方案；当前不自动迁移。已有 managed 运行记录时禁止文件式或模拟新单回退。
 

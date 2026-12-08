@@ -27,7 +27,6 @@ export const paymentDiagnosisSchema = z.object({
     merchantExpiring: z.boolean(),
     trustExpiring: z.boolean(),
   }).strict(),
-  remoteAllowed: z.boolean(),
   nextAllowedAt: z.number().int().nonnegative().nullable(),
   running: z.boolean(),
   remote: remoteDiagnosisSchema.nullable(),
