@@ -48,6 +48,16 @@ test "$status" = 409
 grep -qi '^cache-control:.*no-store' "$RUNNER_TEMP/bcm-device-headers"
 grep -qi '^x-request-id:' "$RUNNER_TEMP/bcm-device-headers"
 node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));if(!JSON.stringify(x).includes("environment_mismatch"))process.exit(1)' "$RUNNER_TEMP/bcm-device-error"
+# Prove the exact notification ingress reaches this environment, without creating a payment.
+notify_path=/api/payments/wechat/notify
+notify_headers="$RUNNER_TEMP/bcm-notify-headers"
+test "$(curl -sS -I --max-time 15 -D "$notify_headers" -o /dev/null -w '%{http_code}' "https://$device$notify_path")" = 204
+grep -qi "^x-jianqu-notify-probe: v1-${target^^}" "$notify_headers"
+grep -qi '^cache-control:.*no-store' "$notify_headers"
+test "$(curl -sS -I --max-time 15 -o /dev/null -w '%{http_code}' "https://$admin$notify_path")" = 404
+notify_get="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "https://$device$notify_path")"
+case "$target:$notify_get" in test:404|prod:405) ;; *) exit 1 ;; esac
+echo BCM_PAYMENT_NOTIFY_INGRESS=PASS
 if [[ "$target" == test ]]; then
   # Verify exact method/path routing without a device credential or writing data.
   sample=00000000-0000-4000-8000-000000000001

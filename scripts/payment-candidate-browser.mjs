@@ -33,8 +33,9 @@ export async function checkPaymentCandidateBrowser(page, origin) {
   await page.getByRole('button', { name: '下一步' }).click()
   await page.getByRole('button', { name: '校验并保存候选配置' }).click()
   await expect(page.getByRole('tab', { name: '接入诊断' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByText('真实微信连接尚未授权', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '运行连接诊断' })).toBeDisabled()
+  // Candidate save never triggers external diagnosis automatically. Only the isolated diagnosis fixture clicks this button.
+  await expect(page.getByText('执行连接诊断，使用官方签名测试接口，不创建交易。', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '运行连接诊断' })).toBeEnabled()
   await expect(page.getByText('商户私钥匹配', { exact: true })).toBeVisible()
   await expect(page.getByText('AppID 绑定与 Native 产品权限', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'TEST 模拟支付' }).click()
