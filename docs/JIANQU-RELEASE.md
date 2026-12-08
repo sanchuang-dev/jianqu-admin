@@ -58,4 +58,4 @@ dev/test/prod push 与 PR 均检查；Linux 完整检查、真实浏览器 smoke
 
 ## 当前未决
 
-首次 Proto 已通过 [47304511860](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47304511860)，实际 SHA 22444c8；[47307333373](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47307333373) 验证 HTTPS 管理员登录和联调设备登记。后续升级验收、宝塔证书自动续期与 reload（首次已签发但续期链未验证）、PROD 首次管理员 bootstrap、Android 真实配对和租赁/支付联调。生产商户配置和真实交易授权独立未决。
+首次 Proto 已通过 [47304511860](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47304511860)，实际 SHA 22444c8；[47307333373](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47307333373) 验证 HTTPS 管理员登录和联调设备登记。2026-12-08 已完成首次 PROD 商户配置、独立真实收款授权、Android 模拟器配对及小额真实支付履约解锁主链路。操作与实测记录见 [微信 Native 支付接入与生产验收指南](WECHAT-NATIVE-ONBOARDING.md)。后续仍需补验真实回调独立证据、真实重复通知、重启权益恢复、独立账单对账及宝塔证书自动续期与 reload（首次已签发但续期链未验证）；后续生产资金操作仍需按任务独立授权。
