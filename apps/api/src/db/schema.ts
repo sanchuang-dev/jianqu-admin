@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
+import { sqliteTable, text, integer, index, uniqueIndex, primaryKey, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { sql } from 'drizzle-orm'
 
 export const users = sqliteTable('users', {
@@ -32,6 +32,8 @@ export const records = sqliteTable('records', {
 
 export const devices = sqliteTable('devices', {
   id: text('id').primaryKey(),
+  appOpsEnabled: integer('app_ops_enabled',{mode:'boolean'}).notNull().default(false),
+  appOpsRevision: integer('app_ops_revision').notNull().default(1),
   assetCode: text('asset_code').notNull().unique(),
   displayName: text('display_name').notNull(),
   status: text('status', { enum: ['enabled', 'disabled'] }).notNull().default('enabled'),
@@ -255,3 +257,29 @@ export const appOpsUploadLimits = sqliteTable('app_ops_upload_limits', {
   window: integer('window').notNull(),
   attempts: integer('attempts').notNull(),
 })
+
+export const appOpsTasks = sqliteTable('app_ops_tasks', {
+  id: text('id').primaryKey(), deviceId: text('device_id').notNull().references(()=>devices.id),
+  credentialId: text('credential_id').notNull().references(()=>devicePairingCodes.id),
+  revision: integer('revision').notNull(), environment: text('environment',{enum:['TEST','PROD']}).notNull(),
+  action: text('action',{enum:['INSTALL','UPDATE','UNINSTALL','SELF_UPDATE']}).notNull(),
+  appId:text('app_id').notNull().references(()=>appOpsApps.id), packageName:text('package_name').notNull(),
+  versionId:text('version_id').references(()=>appOpsVersions.id), target:text('target'), expectedVersion:integer('expected_version'), expectedSigner:text('expected_signer'),
+  status:text('status',{enum:['QUEUED','CLAIMED','DOWNLOADING','READY','AUTHORIZED','AWAITING_USER','SUBMITTED','VERIFYING','UNKNOWN','SUCCEEDED','FAILED','CANCELLED','ABANDONED']}).notNull(),
+  stopRequested:integer('stop_requested',{mode:'boolean'}).notNull().default(false),
+  createdAt:integer('created_at').notNull(),updatedAt:integer('updated_at').notNull(),claimedAt:integer('claimed_at'),
+  lastEventSeq:integer('last_event_seq').notNull().default(0),lastObserved:text('last_observed'),failureReason:text('failure_reason'),
+  sessionId:integer('session_id'),permitId:text('permit_id'),permitExpiresAt:integer('permit_expires_at'),permitSeq:integer('permit_seq'),evidenceNote:text('evidence_note'),
+},t=>[uniqueIndex('app_ops_one_active_task').on(t.deviceId).where(sql`${t.status} not in ('SUCCEEDED','FAILED','CANCELLED','ABANDONED')`),index('app_ops_task_history').on(t.deviceId,t.createdAt,t.id)])
+export const appOpsEvents=sqliteTable('app_ops_events',{
+  id:text('id').primaryKey(),taskId:text('task_id').notNull().references(()=>appOpsTasks.id),seq:integer('seq'),
+  kind:text('kind',{enum:['RECEIPT','AUTHORIZE']}).notNull(),payload:text('payload').notNull(),receivedAt:integer('received_at').notNull(),
+},t=>[uniqueIndex('app_ops_event_seq').on(t.taskId,t.seq)])
+export const appOpsContacts=sqliteTable('app_ops_contacts',{
+  deviceId:text('device_id').primaryKey().references(()=>devices.id),credentialId:text('credential_id').notNull().references(()=>devicePairingCodes.id),
+  contactedAt:integer('contacted_at').notNull(),capabilities:text('capabilities'),observations:text('observations'),
+})
+export const appOpsManaged=sqliteTable('app_ops_managed',{
+  deviceId:text('device_id').notNull().references(()=>devices.id),credentialId:text('credential_id').notNull().references(()=>devicePairingCodes.id),
+  appId:text('app_id').notNull().references(()=>appOpsApps.id),versionCode:integer('version_code').notNull(),signerSha256:text('signer_sha256').notNull(),
+},t=>[primaryKey({columns:[t.deviceId,t.credentialId,t.appId]})])

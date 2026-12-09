@@ -7,6 +7,7 @@ import {
   rentalPlanSchema, rentalPlanListSchema, rentalOrderSchema, rentalOrderListSchema, rentalLeaseListSchema,
   type RentalPlanCreate, type RentalPlanEdit, type RentalPlanListQuery, type RentalOrderListQuery, type RentalLeaseListQuery,
   appOpsAppSchema, appOpsAppListSchema, appOpsVersionSchema, appOpsVersionListSchema,
+  appOpsTaskSchema,appOpsTaskListSchema,appOpsDeviceDetailSchema,appOpsDeviceStateSchema,type AppOpsTaskCreate,type AppOpsTaskListQuery,
   type AppOpsAppCreate, type AppOpsAppEdit, type AppOpsAppListQuery, type AppOpsVersionListQuery, type AppOpsVersionStatus,
 } from '@starter/contracts'
 
@@ -150,6 +151,13 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     setDeviceStatus: (id: string, status: DeviceStatus, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/status', deviceSchema, { method: 'PUT', body: { status }, csrf }),
     issueDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/pairing-code', devicePairingSchema, {method:'POST', csrf}),
     revokeDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/revoke', null, {method:'POST', csrf}),
+    getDeviceAppOps: (id:string,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceDetailSchema,{signal}),
+    setDeviceAppOps: (id:string,enabled:boolean,csrf:string)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceStateSchema,{method:'PUT',body:{enabled},csrf}),
+    listAppOpsTasks: (query:AppOpsTaskListQuery,signal?:AbortSignal)=>request('/app-ops/tasks?'+new URLSearchParams(Object.entries(query).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)])).toString(),appOpsTaskListSchema,{signal}),
+    createAppOpsTask: (body:AppOpsTaskCreate,csrf:string)=>request('/app-ops/tasks',appOpsTaskSchema,{method:'POST',body,csrf}),
+    getAppOpsTask: (id:string,signal?:AbortSignal)=>request('/app-ops/tasks/'+encodeURIComponent(id),appOpsTaskSchema,{signal}),
+    stopAppOpsTask: (id:string,csrf:string)=>request('/app-ops/tasks/'+encodeURIComponent(id)+'/stop',appOpsTaskSchema,{method:'POST',csrf}),
+    resolveAppOpsTask: (id:string,evidenceNote:string,csrf:string)=>request('/app-ops/tasks/'+encodeURIComponent(id)+'/resolve',appOpsTaskSchema,{method:'POST',body:{evidenceNote},csrf}),
     listAppOpsApps: (query: AppOpsAppListQuery, signal?: AbortSignal) => request('/app-ops/apps?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), appOpsAppListSchema, { signal }),
     createAppOpsApp: (body: AppOpsAppCreate, csrf: string) => request('/app-ops/apps', appOpsAppSchema, { method: 'POST', body, csrf }),
     editAppOpsApp: (id: string, body: AppOpsAppEdit, csrf: string) => request('/app-ops/apps/' + encodeURIComponent(id), appOpsAppSchema, { method: 'PUT', body, csrf }),
