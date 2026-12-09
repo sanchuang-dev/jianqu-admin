@@ -165,6 +165,7 @@ export function DevicesPage({ session }: { session: Session }) {
       </Form>
     </Modal>
     <Modal title="设备详情" open={detailId !== null} onCancel={() => setDetailId(null)} footer={<Space>
+      {detail.data && <Button onClick={()=>{setDetailId(null);navigate('/device-ops?deviceId='+encodeURIComponent(detail.data!.deviceId))}}>设备运维</Button>}
       {admin && detail.data?.pairingAvailable && detail.data.status==='enabled' && !detail.data.paired && <Button onClick={()=>pairingAction(detail.data!,false)}>签发配对码</Button>}
       {admin && detail.data?.pairingAvailable && (detail.data.paired || detail.data.pairingCodeExpiresAt!==null) && <Button danger onClick={()=>pairingAction(detail.data!,true)}>撤销配对</Button>}
       {admin && detail.data && <Button onClick={() => { setDetailId(null); navigate('/system/audit?resourceId=' + encodeURIComponent(detail.data.deviceId)) }}>查看操作日志</Button>}
