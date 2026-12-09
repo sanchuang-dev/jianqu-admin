@@ -6,6 +6,8 @@ import {
   type FieldError, type RecordInput, type Session, accountSchema, accountListSchema, type AccountListQuery, type AccountCreate, type AccountEdit, type Profile, type PasswordChange,
   rentalPlanSchema, rentalPlanListSchema, rentalOrderSchema, rentalOrderListSchema, rentalLeaseListSchema,
   type RentalPlanCreate, type RentalPlanEdit, type RentalPlanListQuery, type RentalOrderListQuery, type RentalLeaseListQuery,
+  appOpsAppSchema, appOpsAppListSchema, appOpsVersionSchema, appOpsVersionListSchema,
+  type AppOpsAppCreate, type AppOpsAppEdit, type AppOpsAppListQuery, type AppOpsVersionListQuery, type AppOpsVersionStatus,
 } from '@starter/contracts'
 
 export class ApiError extends Error {
@@ -32,17 +34,18 @@ export function errorMessage(error: unknown): string {
 }
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+export type TransportBody = string | FormData
 export type TransportRequest = {
   url: string
   method: Method
   headers: Record<string, string>
-  body?: string
+  body?: TransportBody
   signal: AbortSignal
 }
 export type TransportResponse = { status: number; body: unknown; requestId?: string }
 export type Transport = (request: TransportRequest) => Promise<TransportResponse>
 type Parser<T> = { parse(input: unknown): T }
-type Options = { method?: Method; body?: unknown; csrf?: string; signal?: AbortSignal }
+type Options = { method?: Method; body?: unknown; rawBody?: TransportBody; csrf?: string; signal?: AbortSignal; timeoutMs?: number }
 
 function canceled() {
   const error = new Error('Request canceled')
@@ -91,11 +94,11 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
       url: '/api' + path,
       method: options.method ?? 'GET',
       headers: {
-        ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(options.rawBody !== undefined || options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...(options.csrf ? { 'X-CSRF-Token': options.csrf } : {}),
       },
-      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-    }, options.signal, timeoutMs)
+      ...(options.rawBody !== undefined ? { body: options.rawBody } : options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    }, options.signal, options.timeoutMs ?? timeoutMs)
 
     const { status, requestId } = response
     if (status < 200 || status >= 300) {
@@ -147,6 +150,17 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     setDeviceStatus: (id: string, status: DeviceStatus, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/status', deviceSchema, { method: 'PUT', body: { status }, csrf }),
     issueDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/pairing-code', devicePairingSchema, {method:'POST', csrf}),
     revokeDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/revoke', null, {method:'POST', csrf}),
+    listAppOpsApps: (query: AppOpsAppListQuery, signal?: AbortSignal) => request('/app-ops/apps?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), appOpsAppListSchema, { signal }),
+    createAppOpsApp: (body: AppOpsAppCreate, csrf: string) => request('/app-ops/apps', appOpsAppSchema, { method: 'POST', body, csrf }),
+    editAppOpsApp: (id: string, body: AppOpsAppEdit, csrf: string) => request('/app-ops/apps/' + encodeURIComponent(id), appOpsAppSchema, { method: 'PUT', body, csrf }),
+    listAppOpsVersions: (id: string, query: AppOpsVersionListQuery, signal?: AbortSignal) => request('/app-ops/apps/' + encodeURIComponent(id) + '/versions?' + new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString(), appOpsVersionListSchema, { signal }),
+    uploadAppOpsVersion: (id: string, file: Blob, csrf: string) => {
+      const form = new FormData()
+      form.append('file', file)
+      return request('/app-ops/apps/' + encodeURIComponent(id) + '/versions', appOpsVersionSchema, { method: 'POST', rawBody: form, csrf, timeoutMs: 15 * 60 * 1000 })
+    },
+    setAppOpsVersionStatus: (id: string, status: AppOpsVersionStatus, csrf: string) => request('/app-ops/versions/' + encodeURIComponent(id) + '/status', appOpsVersionSchema, { method: 'PUT', body: { status }, csrf }),
+    updateAppOpsDistribution: (id: string, body: { listed: boolean; currentVersionId: string | null }, csrf: string) => request('/app-ops/apps/' + encodeURIComponent(id) + '/distribution', appOpsAppSchema, { method: 'PUT', body, csrf }),
     listRentalPlans: (query: RentalPlanListQuery, signal?: AbortSignal) => request('/rental/plans?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalPlanListSchema, { signal }),
     createRentalPlan: (body: RentalPlanCreate, csrf: string) => request('/rental/plans', rentalPlanSchema, { method: 'POST', body, csrf }),
     editRentalPlan: (id: string, body: RentalPlanEdit, csrf: string) => request('/rental/plans/' + encodeURIComponent(id), rentalPlanSchema, { method: 'PUT', body, csrf }),

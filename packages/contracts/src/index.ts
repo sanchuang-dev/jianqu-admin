@@ -6,6 +6,7 @@ export * from './runtime.js'
 export * from './identity.js'
 export * from './audit.js'
 export * from './devices.js'
+export * from './app-ops.js'
 export * from './rental.js'
 export const recordInputSchema = z.object({ title: z.string().trim().min(1).max(160), description: z.string().max(2000) }).strict()
 export const recordSchema = recordInputSchema.extend({ id: z.uuid(), createdAt: z.number().int(), updatedAt: z.number().int() })

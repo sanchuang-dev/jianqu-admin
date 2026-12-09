@@ -36,6 +36,8 @@ The actual API config is in apps/api/src/config.ts. For both a public test envir
 | TRUSTED_ORIGINS | https://admin.example.com,https://app.example.com; omit H5 if absent |
 | BUILD_ID | Exact release source SHA |
 | SESSION_TTL_HOURS | Optional, 1–168; defaults to 24 |
+| APP_OPS_STORAGE_DIR | Optional absolute persistent directory for controlled APK assets; defaults to app-ops beside DATABASE_PATH. Keep outside webroots and on the database volume. |
+| APP_OPS_LAUNCHER_SIGNER_SHA256 | Optional lowercase signing-certificate SHA-256 for the environment Launcher APK. When absent, Launcher upload/approval is refused; TEST and PROD must not share a value or package. |
 
 Production refuses development seed account IDs and requires HTTPS trusted origins and an absolute database path. Do not run db:seed or ship a developer database to public environments. Provision the first administrator interactively using the existing bootstrap CLI, with the same production config and volume as the API. If the image contains compiled CLI output, its existing entry is node dist/cli.js bootstrap-admin (run from the API directory). Test the packaged entry and terminal behavior before use.
 
@@ -71,6 +73,7 @@ CI should publish immutable artifacts to an authorized registry or transfer veri
 
 SQLite is the default database; its WAL files belong with the database in the same persistent directory.
 
+- Controlled APK assets in APP_OPS_STORAGE_DIR are not SQLite rows. Keep them on the same persistent volume and include the directory in environment backups. The API re-verifies each stored APK's size, SHA-256, package, version and signer before approval, but no automatic asset backup/restore CLI is implemented yet; restoring only the database leaves approved versions without their files.
 - Before a schema-changing release, inspect migration history, ensure adequate disk space, make an online consistent backup (SQLite Online Backup API or a verified equivalent), and check its integrity. Do not copy only the main database file while writes are active.
 - Rehearse the candidate migrations against an isolated backup copy, with production-equivalent configuration and no external business side effects. Verify integrity, foreign keys and representative application queries. A failure must leave the running release unchanged.
 - Prevent concurrent deployments. Stop the old writer before applying real migrations; make a final consistent recovery point after quiescing writes. The current API applies migrations at startup, so starting a new container against the production volume is a write operation, not a read-only preflight.
