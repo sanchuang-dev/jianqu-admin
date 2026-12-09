@@ -22,6 +22,8 @@ const envSchema = z.object({
   RENTAL_WECHAT_NATIVE_CONFIG_FILE: z.string().min(1).optional(),
   RENTAL_TEST_SIMULATED: z.enum(['0', '1']).default('0'),
   RENTAL_ORDER_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
+  APP_OPS_BUILD_TOOLS_DIR: z.string().min(1).optional(),
+  APP_OPS_JAVA_PATH: z.string().min(1).optional(),
   APP_OPS_STORAGE_DIR: z.string().min(1).optional(),
   APP_OPS_LAUNCHER_SIGNER_SHA256: z.string().regex(/^[a-fA-F0-9]{64}$/).transform(value => value.toLowerCase()).optional(),
 })
@@ -40,6 +42,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const path = parsed.DATABASE_PATH ?? defaultPath
   const appOpsStorageDir = parsed.APP_OPS_STORAGE_DIR ?? join(dirname(path), 'app-ops')
   if (!isAbsolute(appOpsStorageDir)) throw new Error('APP_OPS_STORAGE_DIR must be absolute')
+  const appOpsBuildToolsDir = parsed.APP_OPS_BUILD_TOOLS_DIR ?? null
+  const appOpsJavaPath = parsed.APP_OPS_JAVA_PATH ?? null
+  if (Boolean(appOpsBuildToolsDir) !== Boolean(appOpsJavaPath) || (appOpsBuildToolsDir && !isAbsolute(appOpsBuildToolsDir)) || (appOpsJavaPath && !isAbsolute(appOpsJavaPath))) throw new Error('APK tools require two absolute paths')
   const canonical = (value: string) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value)
   if (Boolean(parsed.DEVICE_API_ENV) !== Boolean(parsed.DEVICE_DB_ID)) throw new Error('DEVICE_API_ENV and DEVICE_DB_ID must be configured together')
   if (parsed.DEVICE_API_ENV && (!parsed.DATABASE_PATH || canonical(path) === canonical(defaultPath) || parsed.NODE_ENV === 'development' || (parsed.DEVICE_API_ENV === 'PROD' && !production))) {
@@ -57,6 +62,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const devicePairingKey = parsed.DEVICE_PAIRING_KEY ?? null
   const metadata = z.object({ version: z.string().optional() }).parse(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')))
   const launcherPackage = deviceBinding ? (deviceBinding.environment === 'TEST' ? 'cn.sanchuang.jianqu.test' : 'cn.sanchuang.jianqu') : null
-  return { deviceBinding, devicePairingKey, managedNative, candidateKeyFile: parsed.RENTAL_WECHAT_CANDIDATE_KEY_FILE ?? null, nativeCredentials, nativeEnabled, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000, rentalTestSimulated: parsed.RENTAL_TEST_SIMULATED === '1', rentalOrderTtlMs: parsed.RENTAL_ORDER_TTL_MINUTES * 60000, appOpsStorageDir, launcherPackage, launcherSignerSha256: parsed.APP_OPS_LAUNCHER_SIGNER_SHA256 ?? null }
+  return { deviceBinding, devicePairingKey, managedNative, candidateKeyFile: parsed.RENTAL_WECHAT_CANDIDATE_KEY_FILE ?? null, nativeCredentials, nativeEnabled, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000, rentalTestSimulated: parsed.RENTAL_TEST_SIMULATED === '1', rentalOrderTtlMs: parsed.RENTAL_ORDER_TTL_MINUTES * 60000, appOpsStorageDir, appOpsBuildToolsDir, appOpsJavaPath, launcherPackage, launcherSignerSha256: parsed.APP_OPS_LAUNCHER_SIGNER_SHA256 ?? null }
 }
 export type Config = ReturnType<typeof loadConfig>

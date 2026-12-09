@@ -46,7 +46,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   })
   app.use('*',async(c,next)=>{
     // Native routes gate each database phase themselves, never the external I/O.
-    if (c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
+    if (c.req.path.startsWith('/app-ops/') || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
     const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
@@ -95,7 +95,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     }
     return fail(c, 'payment_mismatch')
   })
-  app.route('/app-ops', appOpsRoutes(db, config))
+  app.route('/app-ops', appOpsRoutes(db, config, run))
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
   app.route('/rental/payment-channel/runtime', runtimeRoutes(db, config, run, runtime))

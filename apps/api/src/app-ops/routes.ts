@@ -10,10 +10,11 @@ import {
 import { actorGuard, readSession, validWrite } from '../auth/session.js'
 import { appOpsApps, appOpsUploadLimits, appOpsVersions } from '../db/schema.js'
 import type { Database } from '../db/client.js'
+import type { connectionGate } from '../db/connection-gate.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { auditFailures, auditSuccess } from '../audit/service.js'
-import { ApkValidationError, inspectApk, type ApkMetadata } from './apk.js'
+import { ApkValidationError, ApkToolsUnavailable, inspectApk, type ApkMetadata } from './apk.js'
 import { appOpsAssetPath, publishApk, receiveApkUpload, removeApk, UploadError } from './storage.js'
 
 const uuid = z.uuid()
@@ -76,7 +77,7 @@ function uploadedFailure(c: Parameters<typeof fail>[0], error: UploadError) {
     : fail(c, 'invalid_input', [{ field: 'file', message: '上传内容无效' }])
 }
 
-export function appOpsRoutes(db: Database, config: Config) {
+export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>) {
   const routes = new Hono<Env>()
   const readApp = async (id: string) => (await db.select().from(appOpsApps).where(eq(appOpsApps.id, id)).limit(1))[0]
   const readVersion = async (id: string) => (await db.select().from(appOpsVersions).where(eq(appOpsVersions.id, id)).limit(1))[0]
@@ -88,17 +89,19 @@ export function appOpsRoutes(db: Database, config: Config) {
       && (row.signerSha256 === undefined || row.signerSha256 === config.launcherSignerSha256))
   }
 
-  routes.post('/apps', auditFailures(db, 'app.create', 'app', 'none'))
-  routes.put('/apps/:appId', auditFailures(db, 'app.edit', 'app', 'none'))
-  routes.post('/apps/:appId/versions', auditFailures(db, 'app.version.upload', 'app', 'none'))
-  routes.put('/versions/:versionId/status', auditFailures(db, 'app.version.status', 'app', 'none'))
-  routes.put('/apps/:appId/distribution', auditFailures(db, 'app.distribution', 'app', 'none'))
+  routes.post('/apps', auditFailures(db, 'app.create', 'app', 'none', run))
+  routes.put('/apps/:appId', auditFailures(db, 'app.edit', 'app', 'none', run))
+  routes.post('/apps/:appId/versions', auditFailures(db, 'app.version.upload', 'app', 'none', run))
+  routes.put('/versions/:versionId/status', auditFailures(db, 'app.version.status', 'app', 'none', run))
+  routes.put('/apps/:appId/distribution', auditFailures(db, 'app.distribution', 'app', 'none', run))
   routes.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
-    const actor = await readSession(c, db)
+    const actor = await run(false, () => readSession(c, db))
     if (!actor) return fail(c, 'unauthenticated')
     if (c.req.method !== 'GET' && !validWrite(c, config, actor.token)) return fail(c, 'csrf_denied')
-    await next()
+    const longIo = (c.req.method === 'POST' && /\/apps\/[^/]+\/versions$/.test(c.req.path)) || (c.req.method === 'PUT' && /\/versions\/[^/]+\/status$/.test(c.req.path))
+    if (longIo) await next()
+    else await run(false, next)
   })
 
   routes.get('/apps', async c => {
@@ -180,19 +183,19 @@ export function appOpsRoutes(db: Database, config: Config) {
   routes.post('/apps/:appId/versions', async c => {
     const id = uuid.safeParse(c.req.param('appId'))
     if (!id.success) return fail(c, 'invalid_input')
-    const actor = await readSession(c, db)
+    const actor = await run(false, () => readSession(c, db))
     if (!actor) return fail(c, 'unauthenticated')
     if (actor.user.role !== 'admin') return fail(c, 'forbidden')
-    const app = await readApp(id.data)
+    const app = await run(false, () => readApp(id.data))
     if (!app) return fail(c, 'not_found')
-    const retryAfter = await db.transaction(async tx => {
+    const retryAfter = await run(true, () => db.transaction(async tx => {
       const now = Date.now(), window = Math.floor(now / UPLOAD_WINDOW_MS)
       await tx.delete(appOpsUploadLimits).where(lt(appOpsUploadLimits.window, window - 1))
       const [row] = await tx.insert(appOpsUploadLimits).values({ key: actor.user.id, window, attempts: 1 })
         .onConflictDoUpdate({ target: appOpsUploadLimits.key, set: { window, attempts: sql`case when ${appOpsUploadLimits.window}=${window} then ${appOpsUploadLimits.attempts}+1 else 1 end` } })
         .returning({ attempts: appOpsUploadLimits.attempts })
       return (row?.attempts ?? UPLOAD_LIMIT + 1) > UPLOAD_LIMIT ? Math.max(1, Math.ceil(((window + 1) * UPLOAD_WINDOW_MS - now) / 1000)) : null
-    }, { behavior: 'immediate' })
+    }, { behavior: 'immediate' }))
     if (retryAfter !== null) {
       c.header('Retry-After', String(retryAfter))
       return fail(c, 'rate_limited')
@@ -207,9 +210,10 @@ export function appOpsRoutes(db: Database, config: Config) {
     try {
       let meta: ApkMetadata
       try {
-        meta = await inspectApk(uploaded.tempPath)
+        meta = await inspectApk(uploaded.tempPath, config)
       } catch (error) {
-        if (error instanceof ApkValidationError) return fail(c, 'apk_invalid')
+        if (error instanceof ApkToolsUnavailable) return fail(c, 'apk_tools_unavailable')
+      if (error instanceof ApkValidationError) return fail(c, 'apk_invalid')
         throw error
       }
       if (meta.packageName !== app.packageName) return fail(c, 'apk_invalid')
@@ -217,12 +221,12 @@ export function appOpsRoutes(db: Database, config: Config) {
         if (!config.launcherPackage || !config.launcherSignerSha256) return fail(c, 'not_found')
         if (meta.signerSha256 !== config.launcherSignerSha256 || app.packageName !== config.launcherPackage) return fail(c, 'apk_invalid')
       }
-      const existing = await db.select({ versionCode: appOpsVersions.versionCode, signerSha256: appOpsVersions.signerSha256 }).from(appOpsVersions).where(eq(appOpsVersions.appId, app.id))
+      const existing = await run(false, () => db.select({ versionCode: appOpsVersions.versionCode, signerSha256: appOpsVersions.signerSha256, status: appOpsVersions.status, approvedAt: appOpsVersions.approvedAt }).from(appOpsVersions).where(eq(appOpsVersions.appId, app.id)))
       if (existing.length > 0) {
-        const knownSigner = existing[0]!.signerSha256
-        if (meta.signerSha256 !== knownSigner) return fail(c, 'apk_invalid')
-        if (existing.some(row => row.versionCode === meta.versionCode)) return fail(c, 'conflict')
-        if (existing.some(row => row.versionCode > meta.versionCode)) return fail(c, 'conflict')
+        const trusted = existing.filter(row => row.status !== 'WITHDRAWN' || row.approvedAt !== null)
+        if (trusted.some(row => row.signerSha256 !== meta.signerSha256)) return fail(c, 'apk_invalid')
+        if (trusted.some(row => row.versionCode === meta.versionCode)) return fail(c, 'conflict')
+        if (trusted.some(row => row.versionCode > meta.versionCode)) return fail(c, 'conflict')
       }
       const newVersionId = randomUUID(), now = Date.now()
       const target = appOpsAssetPath(config, app.id, newVersionId)
@@ -232,11 +236,11 @@ export function appOpsRoutes(db: Database, config: Config) {
         await publishApk(uploaded.tempPath, target)
         published = true
         try {
-          const [result] = await db.batch([
+          const [result] = await run(false, () => db.batch([
             db.run(sql`insert into app_ops_versions (id,app_id,package_name,version_code,version_name,size_bytes,sha256,signer_sha256,min_sdk,abis,status,created_at,approved_at)
               select ${newVersionId},${app.id},${meta.packageName},${meta.versionCode},${meta.versionName},${meta.sizeBytes},${meta.sha256},${meta.signerSha256},${meta.minSdk},${abis},'STAGED',${now},null where ${actorGuard(actor)}`),
             auditSuccess(db, c, actor, { action: 'app.version.upload', resourceType: 'app', resourceId: app.id }, { versionStatus: 'STAGED' }),
-          ])
+          ]))
           inserted = Boolean(result.rowsAffected)
         } catch (error) {
           if (published) await removeApk(target)
@@ -247,7 +251,7 @@ export function appOpsRoutes(db: Database, config: Config) {
           await removeApk(target)
           return fail(c, 'forbidden')
         }
-        return c.json(publicVersion((await readVersion(newVersionId))!), 201)
+        return c.json(publicVersion((await run(false, () => readVersion(newVersionId)))!), 201)
       } catch (error) {
         if (published && !inserted) await removeApk(target)
         throw error
@@ -260,28 +264,28 @@ export function appOpsRoutes(db: Database, config: Config) {
   routes.put('/versions/:versionId/status', async c => {
     const id = uuid.safeParse(c.req.param('versionId'))
     if (!id.success) return fail(c, 'invalid_input')
-    const actor = await readSession(c, db)
+    const actor = await run(false, () => readSession(c, db))
     if (!actor) return fail(c, 'unauthenticated')
     if (actor.user.role !== 'admin') return fail(c, 'forbidden')
     const parsed = appOpsVersionStatusInputSchema.safeParse(await jsonInput(c))
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
-    const row = await readVersion(id.data)
+    const row = await run(false, () => readVersion(id.data))
     if (!row) return fail(c, 'not_found')
     if (parsed.data.status === row.status) return c.json(publicVersion(row))
     if (row.status === 'WITHDRAWN') return fail(c, 'conflict')
     if (parsed.data.status === 'WITHDRAWN') {
-      const app = await readApp(row.appId)
+      const app = await run(false, () => readApp(row.appId))
       if (app?.currentVersionId === row.id) return fail(c, 'conflict')
       try {
-        const [[updated]] = await db.batch([
+        const [[updated]] = await run(false, () => db.batch([
           db.update(appOpsVersions).set({ status: 'WITHDRAWN' }).where(and(eq(appOpsVersions.id, row.id), eq(appOpsVersions.status, 'APPROVED'), actorGuard(actor))).returning(),
           auditSuccess(db, c, actor, { action: 'app.version.status', resourceType: 'app', resourceId: row.appId }, { versionStatus: 'WITHDRAWN' }),
-        ])
+        ]))
         if (!updated) {
-          const [[staged]] = await db.batch([
+          const [[staged]] = await run(false, () => db.batch([
             db.update(appOpsVersions).set({ status: 'WITHDRAWN' }).where(and(eq(appOpsVersions.id, row.id), eq(appOpsVersions.status, 'STAGED'), actorGuard(actor))).returning(),
             auditSuccess(db, c, actor, { action: 'app.version.status', resourceType: 'app', resourceId: row.appId }, { versionStatus: 'WITHDRAWN' }),
-          ])
+          ]))
           if (!staged) return fail(c, 'conflict')
           return c.json(publicVersion(staged))
         }
@@ -292,22 +296,23 @@ export function appOpsRoutes(db: Database, config: Config) {
       }
     }
     if (row.status !== 'STAGED') return fail(c, 'conflict')
-    const app = await readApp(row.appId)
+    const app = await run(false, () => readApp(row.appId))
     if (!app) return fail(c, 'not_found')
     if (app.kind === 'LAUNCHER' && !launcherReady({ ...row, packageName: app.packageName, kind: app.kind })) return fail(c, 'not_found')
     try {
-      const meta = await inspectApk(appOpsAssetPath(config, row.appId, row.id))
+      const meta = await inspectApk(appOpsAssetPath(config, row.appId, row.id), config)
       if (!matchesMetadata(meta, row)) return fail(c, 'apk_invalid')
     } catch (error) {
-      if (error instanceof ApkValidationError) return fail(c, 'apk_invalid')
+      if (error instanceof ApkToolsUnavailable) return fail(c, 'apk_tools_unavailable')
+        if (error instanceof ApkValidationError) return fail(c, 'apk_invalid')
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fail(c, 'apk_invalid')
       throw error
     }
     try {
-      const [[updated]] = await db.batch([
+      const [[updated]] = await run(false, () => db.batch([
         db.update(appOpsVersions).set({ status: 'APPROVED', approvedAt: Date.now() }).where(and(eq(appOpsVersions.id, row.id), eq(appOpsVersions.status, 'STAGED'), actorGuard(actor))).returning(),
         auditSuccess(db, c, actor, { action: 'app.version.status', resourceType: 'app', resourceId: row.appId }, { versionStatus: 'APPROVED' }),
-      ])
+      ]))
       if (!updated) return fail(c, 'conflict')
       return c.json(publicVersion(updated))
     } catch (error) {
@@ -324,10 +329,12 @@ export function appOpsRoutes(db: Database, config: Config) {
     if (actor.user.role !== 'admin') return fail(c, 'forbidden')
     const parsed = appOpsDistributionInputSchema.safeParse(await jsonInput(c))
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
-    if (!await readApp(id.data)) return fail(c, 'not_found')
+    const app = await readApp(id.data)
+    if (!app) return fail(c, 'not_found')
+    if (parsed.data.listed && parsed.data.currentVersionId === null) return fail(c, 'conflict')
     if (parsed.data.currentVersionId !== null) {
       const version = await readVersion(parsed.data.currentVersionId)
-      if (!version || version.appId !== id.data || version.status !== 'APPROVED') return fail(c, 'conflict')
+      if (!version || version.appId !== id.data || version.status !== 'APPROVED' || !launcherReady({ ...version, kind: app.kind })) return fail(c, 'conflict')
     }
     try {
       const [[row]] = await db.batch([

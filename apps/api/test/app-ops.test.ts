@@ -3,6 +3,8 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'no
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { request as httpRequest } from 'node:http'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createClient, type Client } from '@libsql/client'
 import { migrate } from 'drizzle-orm/libsql/migrator'
 import { serve } from '@hono/node-server'
@@ -31,7 +33,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     client = undefined
   })
 
-  async function setup() {
+  async function setup(toolsEnabled = true) {
     const root = process.env.STARTER_TEST_DIR
     if (!root) throw new Error('Run via isolated runner')
     const dir = await mkdtemp(join(root, 'app-ops-'))
@@ -41,6 +43,8 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
       DEVICE_API_ENV: 'TEST',
       DEVICE_DB_ID: randomUUID(),
       APP_OPS_LAUNCHER_SIGNER_SHA256: signerA,
+      APP_OPS_BUILD_TOOLS_DIR: toolsEnabled ? process.env.APP_OPS_BUILD_TOOLS_DIR : undefined,
+      APP_OPS_JAVA_PATH: toolsEnabled ? process.env.APP_OPS_JAVA_PATH : undefined,
     })
     client = await openDatabase(config)
     const password = 'test-only-' + randomUUID()
@@ -73,7 +77,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
         body: form,
       })
     }
-    return { config, request, auth, operator, upload }
+    return { config, request, auth, operator, upload, base }
   }
 
   it('registers verified versions, enforces permission and protects approved distribution', async () => {
@@ -148,6 +152,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     expect((await request('/app-ops/versions/' + first.versionId + '/status', 'PUT', { status: 'WITHDRAWN' }, auth)).status).toBe(409)
     expect((await request('/app-ops/apps/' + app.appId + '/distribution', 'PUT', { listed: false, currentVersionId: null }, auth)).status).toBe(200)
     expect((await request('/app-ops/versions/' + first.versionId + '/status', 'PUT', { status: 'WITHDRAWN' }, auth)).status).toBe(200)
+    expect((await upload(app.appId, 'valid-third-party.apk', auth)).status).toBe(409)
     expect((await request('/app-ops/versions/' + first.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)).status).toBe(409)
     expect((await request('/app-ops/apps/' + app.appId + '/distribution', 'PUT', { listed: true, currentVersionId: first.versionId }, auth)).status).toBe(409)
     const secondApproved = await request('/app-ops/versions/' + second.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)
@@ -159,6 +164,102 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     expect(audit.rows.every(row => row.resourceType === 'app')).toBe(true)
     const denied = auditListSchema.parse(await (await request('/system/audit?action=app.version.upload&outcome=denied&pageSize=100', 'GET', undefined, auth)).json())
     expect(denied.total).toBeGreaterThanOrEqual(1)
+  }, 60_000)
+
+  it('releases the database gate while a multipart upload remains incomplete', async () => {
+    const { base, config, request, auth } = await setup()
+    const created = await request('/app-ops/apps', 'POST', {
+      packageName: 'com.example.appops', kind: 'THIRD_PARTY', displayName: 'Slow upload fixture',
+      source: 'isolated fixture', distributionAuthorization: 'internal test only',
+    }, auth)
+    const app = appOpsAppSchema.parse(await created.json())
+    const boundary = 'slow-upload-boundary'
+    const pending = httpRequest(base + '/app-ops/apps/' + app.appId + '/versions', {
+      method: 'POST', headers: { ...auth, origin: config.trustedOrigins[0]!,
+        'content-type': 'multipart/form-data; boundary=' + boundary, 'transfer-encoding': 'chunked' },
+    })
+    pending.on('error', () => undefined)
+    pending.write('--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="partial.apk"\r\nContent-Type: application/octet-stream\r\n\r\npartial')
+    try {
+      const root = join(config.appOpsStorageDir, '.tmp')
+      let started = false
+      for (let attempt = 0; attempt < 40; attempt++) {
+        if ((await readdir(root).catch(() => [])).length > 0) { started = true; break }
+        await sleep(50)
+      }
+      expect(started).toBe(true)
+      const result = await fetch(base + '/devices/' + randomUUID() + '/revoke', {
+        method: 'POST', headers: { ...auth, origin: config.trustedOrigins[0]! }, signal: AbortSignal.timeout(2000),
+      })
+      expect(result.status).toBe(404)
+    } finally {
+      pending.destroy()
+    }
+    let cleaned = false
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const files = await readdir(join(config.appOpsStorageDir, '.tmp')).catch(() => [])
+      const audit = auditListSchema.parse(await (await request('/system/audit?action=app.version.upload&outcome=failed', 'GET', undefined, auth)).json())
+      if (!files.length && audit.total > 0) { cleaned = true; break }
+      await sleep(50)
+    }
+    expect(cleaned).toBe(true)
+  }, 15_000)
+
+  it('withdraws an unapproved wrong signer without pinning future versions', async () => {
+    const { request, auth, upload } = await setup()
+    const created = await request('/app-ops/apps', 'POST', {
+      packageName: 'com.example.appops', kind: 'THIRD_PARTY', displayName: 'Recovery fixture',
+      source: 'isolated fixture', distributionAuthorization: 'internal test only',
+    }, auth)
+    const app = appOpsAppSchema.parse(await created.json())
+    const wrong = await upload(app.appId, 'different-signer.apk', auth)
+    expect(wrong.status).toBe(201)
+    const version = appOpsVersionSchema.parse(await wrong.json())
+    expect((await upload(app.appId, 'valid-third-party.apk', auth)).status).toBe(400)
+    expect((await request('/app-ops/versions/' + version.versionId + '/status', 'PUT', { status: 'WITHDRAWN' }, auth)).status).toBe(200)
+    const corrected = await upload(app.appId, 'valid-third-party.apk', auth)
+    expect(corrected.status).toBe(201)
+    const discarded = appOpsVersionSchema.parse(await corrected.json())
+    expect(discarded.signerSha256).toBe(signerA)
+    expect((await request('/app-ops/versions/' + discarded.versionId + '/status', 'PUT', { status: 'WITHDRAWN' }, auth)).status).toBe(200)
+    const replacement = await upload(app.appId, 'valid-third-party.apk', auth)
+    expect(replacement.status).toBe(201)
+    const accepted = appOpsVersionSchema.parse(await replacement.json())
+    expect(accepted.versionId).not.toBe(discarded.versionId)
+    expect(accepted.versionCode).toBe(discarded.versionCode)
+    expect((await request('/app-ops/versions/' + accepted.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)).status).toBe(200)
+    expect((await upload(app.appId, 'different-signer.apk', auth)).status).toBe(400)
+  }, 30_000)
+
+  it('fails closed when the official APK tools are not configured', async () => {
+    const { config, request, auth, upload } = await setup(false)
+    const created = await request('/app-ops/apps', 'POST', {
+      packageName: 'com.example.appops', kind: 'THIRD_PARTY', displayName: 'Missing tool fixture',
+      source: 'isolated fixture', distributionAuthorization: 'internal test only',
+    }, auth)
+    const app = appOpsAppSchema.parse(await created.json())
+    const result = await upload(app.appId, 'valid-third-party.apk', auth)
+    expect(result.status).toBe(503)
+    expect((await result.json()).error.code).toBe('apk_tools_unavailable')
+    expect(await readdir(join(config.appOpsStorageDir, '.tmp'))).toEqual([])
+  })
+
+  it('rejects additional form parts and does not retain files', async () => {
+    const { base, config, request, auth } = await setup()
+    const created = await request('/app-ops/apps', 'POST', {
+      packageName: 'com.example.appops', kind: 'THIRD_PARTY', displayName: 'Multipart fixture',
+      source: 'isolated fixture', distributionAuthorization: 'internal test only',
+    }, auth)
+    const app = appOpsAppSchema.parse(await created.json())
+    const bytes = await readFile(join(fixtures, 'valid-third-party.apk'))
+    const form = new FormData()
+    form.append('file', new Blob([bytes]), 'first.apk')
+    form.append('file', new Blob([bytes]), 'second.apk')
+    const rejected = await fetch(base + '/app-ops/apps/' + app.appId + '/versions', {
+      method: 'POST', headers: { ...auth, origin: config.trustedOrigins[0]! }, body: form,
+    })
+    expect(rejected.status).toBe(400)
+    expect(await readdir(join(config.appOpsStorageDir, '.tmp'))).toEqual([])
   })
 
   it('re-verifies the stored APK before approval', async () => {
@@ -178,7 +279,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     const approval = await request('/app-ops/versions/' + version.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)
     expect(approval.status).toBe(400)
     expect((await approval.json()).error.code).toBe('apk_invalid')
-  })
+  }, 30_000)
 
   it('requires the configured environment signer for Launcher versions', async () => {
     const { request, auth, upload } = await setup()
@@ -200,7 +301,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     const version = appOpsVersionSchema.parse(await trusted.json())
     expect(version).toMatchObject({ packageName: launcherPackage, versionCode: 10174, signerSha256: signerA })
     expect((await request('/app-ops/versions/' + version.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)).status).toBe(200)
-  })
+  }, 30_000)
 
   it('limits repeated upload attempts per administrator', async () => {
     const { request, auth, upload } = await setup()
@@ -214,7 +315,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     const limited = await upload(app.appId, 'valid-third-party.apk', auth)
     expect(limited.status).toBe(429)
     expect(limited.headers.get('retry-after')).toMatch(/^\d+$/)
-  })
+  }, 30_000)
 
   it('upgrades a v12 database without losing audit history', async () => {
     const root = process.env.STARTER_TEST_DIR

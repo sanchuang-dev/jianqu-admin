@@ -246,7 +246,7 @@ export const appOpsVersions = sqliteTable('app_ops_versions', {
   createdAt: integer('created_at').notNull(),
   approvedAt: integer('approved_at'),
 }, table => [
-  uniqueIndex('app_ops_versions_code').on(table.appId, table.versionCode),
+  uniqueIndex('app_ops_versions_code').on(table.appId, table.versionCode).where(sql`${table.status} != 'WITHDRAWN' OR ${table.approvedAt} IS NOT NULL`),
   index('app_ops_versions_app_created').on(table.appId, table.createdAt, table.id),
 ])
 

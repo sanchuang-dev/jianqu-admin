@@ -68,9 +68,10 @@ CREATE TABLE app_ops_versions (
   status TEXT NOT NULL DEFAULT 'STAGED' CHECK (status IN ('STAGED','APPROVED','WITHDRAWN')),
   created_at INTEGER NOT NULL,
   approved_at INTEGER CHECK (approved_at IS NULL OR approved_at >= created_at),
-  CHECK (status != 'APPROVED' OR approved_at IS NOT NULL),
-  UNIQUE (app_id, version_code)
+  CHECK (status != 'APPROVED' OR approved_at IS NOT NULL)
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX app_ops_versions_code ON app_ops_versions(app_id,version_code) WHERE status!='WITHDRAWN' OR approved_at IS NOT NULL;
 --> statement-breakpoint
 CREATE INDEX app_ops_versions_app_created ON app_ops_versions(app_id,created_at,id);
 --> statement-breakpoint
@@ -84,7 +85,7 @@ CREATE TRIGGER app_ops_version_insert_guard BEFORE INSERT ON app_ops_versions
 WHEN NEW.status != 'STAGED'
   OR NEW.approved_at IS NOT NULL
   OR NOT EXISTS (SELECT 1 FROM app_ops_apps WHERE id=NEW.app_id AND package_name=NEW.package_name)
-  OR EXISTS (SELECT 1 FROM app_ops_versions WHERE app_id=NEW.app_id AND (signer_sha256 != NEW.signer_sha256 OR version_code > NEW.version_code))
+  OR EXISTS (SELECT 1 FROM app_ops_versions WHERE app_id=NEW.app_id AND (status!='WITHDRAWN' OR approved_at IS NOT NULL) AND (signer_sha256 != NEW.signer_sha256 OR version_code > NEW.version_code))
 BEGIN
   SELECT RAISE(ABORT,'invalid app version');
 END;

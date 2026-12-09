@@ -15,14 +15,16 @@
     "admin:bootstrap": "tsx src/cli.ts bootstrap-admin"
   },
   "dependencies": {
-    "@starter/contracts": "workspace:*",
     "@hono/node-server": "2.1.5",
-    "hono": "4.13.16",
-    "drizzle-orm": "0.45.4",
     "@libsql/client": "0.18.0",
+    "@starter/contracts": "workspace:*",
+    "busboy": "1.6.0",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.16",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/busboy": "1.5.4",
     "@types/node": "24.19.2",
     "tsx": "4.23.15"
   }

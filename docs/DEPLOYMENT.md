@@ -36,6 +36,7 @@ The actual API config is in apps/api/src/config.ts. For both a public test envir
 | TRUSTED_ORIGINS | https://admin.example.com,https://app.example.com; omit H5 if absent |
 | BUILD_ID | Exact release source SHA |
 | SESSION_TTL_HOURS | Optional, 1–168; defaults to 24 |
+| APP_OPS_BUILD_TOOLS_DIR / APP_OPS_JAVA_PATH | Absolute paths to official Android SDK Build Tools 35.0.0 (aapt2, lib/apksigner.jar) and Java 17+ executable. Install from official SDK before enabling APK uploads; missing tools return 503, never fall back to self-written verification. Configure separately for each environment. |
 | APP_OPS_STORAGE_DIR | Optional absolute persistent directory for controlled APK assets; defaults to app-ops beside DATABASE_PATH. Keep outside webroots and on the database volume. |
 | APP_OPS_LAUNCHER_SIGNER_SHA256 | Optional lowercase signing-certificate SHA-256 for the environment Launcher APK. When absent, Launcher upload/approval is refused; TEST and PROD must not share a value or package. |
 

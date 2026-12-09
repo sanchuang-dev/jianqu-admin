@@ -11,4 +11,4 @@ Small APKs built with Android SDK build-tools 35.0.0 (`aapt2` + `apksigner`) and
 - `launcher-trusted.apk` / `launcher-untrusted.apk`: TEST Launcher package with trusted/untrusted test signers.
 - `broken.apk`: truncated ZIP.
 
-No production signing material is used. `inspectApk` verifies the APK Signature Scheme v2/v3 signatures, content digests, manifest metadata and full-file SHA-256 before accepting a version.
+No production signing material is used. `inspectApk` delegates APK signature verification and lineage detection to official apksigner 35.0.0, metadata to AAPT2, and computes full-file SHA-256 before accepting a version.
