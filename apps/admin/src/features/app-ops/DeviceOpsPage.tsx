@@ -14,6 +14,10 @@ type Task=Awaited<ReturnType<typeof api.getAppOpsTask>>
 type Filters={status?:AppOpsTaskStatus}
 const initialFilters:Filters={}
 export function DeviceOpsPage({session}:{session:Session}){
+ const [params]=useSearchParams()
+ return <DeviceOpsContent key={params.get('deviceId')??''} session={session}/>
+}
+function DeviceOpsContent({session}:{session:Session}){
  const admin=session.user.role==='admin'
  const [params,setParams]=useSearchParams()
  const deviceId=params.get('deviceId')??''
@@ -65,14 +69,14 @@ export function DeviceOpsPage({session}:{session:Session}){
  {key:'launcher',label:'Launcher 版本号',children:info.capabilities?.launcherVersionCode??'尚未上报'},
  {key:'android',label:'Android API',children:info.capabilities?.androidApi??'尚未上报'},
  ]}/></Card>}
- <Drawer title="最近应用观测" open={observationsOpen&&!!info} onClose={()=>setObservationsOpen(false)} size="large" extra={<Button onClick={()=>void detail.refetch()} loading={detail.isFetching}>刷新</Button>}>
+ <Drawer aria-label="最近应用观测" title="最近应用观测" open={observationsOpen&&!!info} onClose={()=>setObservationsOpen(false)} size="large" extra={<Button onClick={()=>void detail.refetch()} loading={detail.isFetching}>刷新</Button>}>
  <RequestAlert error={detail.error} onRetry={()=>void detail.refetch()}/>
  {info?.observations?.length?<List dataSource={info.observations} renderItem={o=><List.Item key={o.packageName}><Space orientation="vertical" size={4} style={{width:'100%'}}><Typography.Text strong style={{overflowWrap:'anywhere'}}>{o.packageName}</Typography.Text><Space wrap><Tag color={o.state==='INSTALLED'?'success':o.state==='UNKNOWN'?'warning':undefined}>{observationLabels[o.state]}</Tag>{o.versionCode!==null&&<Typography.Text>版本号 {o.versionCode}</Typography.Text>}</Space><Typography.Text type="secondary">观测时间：{date(o.observedAt)}</Typography.Text></Space></List.Item>}/>:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无观测，不能推断未安装。"/>}
  </Drawer>
  <DataPanel<Task,Filters,never> id="app-ops-device-tasks" label="运维任务" rowKey={r=>r.taskId} query={query} initialFilters={initialFilters} filters={[{key:'status',kind:'select',label:'任务状态',options:Object.entries(taskLabels).map(([value,label])=>({value,label}))}]} onQueryChange={q=>{const p=appOpsTaskListQuerySchema.safeParse({deviceId,...q.filters,page:q.page,pageSize:q.pageSize});if(!p.success)return false;setParams(new URLSearchParams(Object.entries(p.data).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)])),{replace:true})}} columns={columns} data={{rows:list.data?.rows??[],total:list.data?.total??0,loading:list.isFetching,error:list.isError?new Error(errorMessage(list.error)):undefined}} onRefresh={()=>{void refresh()}} toolbarExtra={admin&&<Button type="primary" disabled={!info?.appOpsEnabled||d?.status!=='enabled'||!d?.paired} onClick={()=>setCreating(true)}>创建任务</Button>} renderCard={r=><Space orientation="vertical"><Typography.Text strong>{r.packageName}</Typography.Text><Tag>{taskLabels[r.status]}</Tag>{actionLabels[r.action]} · {date(r.updatedAt)}</Space>} rowActions={r=>[{key:'details',label:'详情',onClick:()=>setSelected(r.taskId)},...(admin&&!terminal(r.status)&&!r.stopRequested?[{key:'stop',label:'停止',danger:true,onClick:()=>confirm('停止任务？','未提交系统的操作将停止；已提交的系统操作仍可能完成，请等待实际回执。',()=>api.stopAppOpsTask(r.taskId,session.csrfToken),true)}]:[]),...(admin&&r.status==='UNKNOWN'?[{key:'resolve',label:'现场核实',onClick:()=>{setNote('');setError(null);setResolve(r)}}]:[])]}/>
  </>}
  {creating&&info&&d&&<CreateTaskDialog session={session} device={d} detail={info} onClose={()=>setCreating(false)}/>}
- <Drawer title="任务详情" open={!!selected} onClose={()=>setSelected(null)} size="large">
+ <Drawer aria-label="任务详情" title="任务详情" open={!!selected} onClose={()=>setSelected(null)} size="large">
  {task.isPending?<Spin/>:task.isError?<RequestAlert error={task.error} onRetry={()=>void task.refetch()}/>:task.data&&<Space orientation="vertical" size="large" style={{width:'100%'}}>
  <Space wrap align="center"><Typography.Title level={4} style={{margin:0}}>{taskLabels[task.data.status]}</Typography.Title>{task.data.stopRequested&&<Tag>停止请求</Tag>}</Space>
  <Card size="small" title="基本信息"><Descriptions size="small" column={1} items={[
