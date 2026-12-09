@@ -11,11 +11,11 @@ describe('application navigation', () => {
     expect(activeMenuKey('/missing')).toBeUndefined()
   })
   it('searches visible routes and preserves group matches', () => {
-    expect(filterNavigation('业务管理', 'operator').groups[0]?.pages.map(page => page.key)).toEqual(['/devices', '/records'])
+    expect(filterNavigation('业务管理', 'operator').groups[0]?.pages.map(page => page.key)).toEqual(['/devices', '/apps', '/device-ops', '/records'])
     expect(filterNavigation('组件', 'admin').groups[0]?.pages.map(page => page.key)).toEqual(['/components/data-panel', '/components/charts', '/components/feedback'])
     expect(filterNavigation('不存在', 'admin')).toEqual({ showHome: false, groups: [] })
     expect(isPageVisible({ key: '/admin', label: '管理员', roles: ['admin'] }, 'operator')).toBe(false)
-    expect([...NAV_KEYS]).toEqual(['/', '/devices', '/records', '/rental/plans', '/rental/orders', '/rental/leases', '/rental/payment-channel', '/components/data-panel', '/components/charts', '/components/feedback', '/system/accounts', '/system/runtime', '/system/audit', '/profile'])
+    expect([...NAV_KEYS]).toEqual(['/', '/devices', '/apps', '/device-ops', '/records', '/rental/plans', '/rental/orders', '/rental/leases', '/rental/payment-channel', '/components/data-panel', '/components/charts', '/components/feedback', '/system/accounts', '/system/runtime', '/system/audit', '/profile'])
     expect(filterNavigation('租赁与交易', 'operator').groups[0]?.pages.map(page => page.key)).toEqual(['/rental/plans', '/rental/orders', '/rental/leases'])
     expect(filterNavigation('系统管理', 'operator').groups).toEqual([])
     expect(filterNavigation('运行环境', 'admin').groups[0]?.pages[0]?.key).toBe('/system/runtime')
