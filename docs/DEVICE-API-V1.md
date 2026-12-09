@@ -1,7 +1,7 @@
 # 闺蜜机设备准入跨端契约 v1
 
 日期：2026-12-04｜修订 R2｜状态：**双方确认冻结**（[Launcher R2 接受](https://github.com/sanchuang-dev/jianqu-admin/pull/1#issuecomment-7401612453)，固定 wire 基线 e2296ef）。
-唯一共享评审位置：[PR #1](https://github.com/sanchuang-dev/jianqu-admin/pull/1)。后台拥有服务端 wire contract，Launcher 拥有 Android 集成。已合入 dev；后续变更先更新本契约与对应 Zod schema，不另写平行规范。本文件定义共同实施行为；实际完成和验收以 DEVICE-01C PR #7 及 ENV-03 的证据为准。
+准入 R2 历史共享评审位置：[PR #1](https://github.com/sanchuang-dev/jianqu-admin/pull/1)。后台拥有服务端 wire contract，Launcher 拥有 Android 集成。已合入 dev；后续变更先更新本契约与对应 Zod schema，不另写平行规范。本文件定义共同实施行为；实际完成和验收以 DEVICE-01C PR #7 及 ENV-03 的证据为准。
 
 ## 1. 范围、依赖与职责
 
@@ -21,11 +21,11 @@
 | Preview | 无 | 历史演示，绝非商业授权 |
 
 - Dev 默认 MOCK，按既有白名单切换；Test/Prod 固定。TEST 与 PROD 的 canonical HTTPS origin 必须不同；只允许明确配置的域名，保留现有禁止 IP、本地地址等规则。URL path 仅空或 /，禁止 userinfo、query、fragment、/api 或任意路径；按标准 URL 规范化 scheme/host/port，去除默认端口及尾斜杠。平台默认 TLS 及 hostname 校验；禁止 cleartext、trust-all、跳过证书验证、任意域名输入。
-- 两条设备 API 每次请求必须带唯一的 `X-Jianqu-Environment: TEST` 或 `PROD`。服务端以显式部署配置为权威，不能靠客户端 header、buildType 或用户输入切库。缺失、重复、非法 header 返回 400 invalid_input；合法值与部署环境不符返回 409 environment_mismatch；在查码、消费码、处理 bearer、业务限流与业务写入前拒绝。边缘层通用防滥用限流可更早执行，但不能执行设备业务。此 header 是防串线断言，不是认证，也不能保护秘密免于被错误的可信域名接收；发送前仍必须校验 origin 与凭证绑定。
+- 本文件的设备 API（含后续扩展）每次请求必须带唯一的 `X-Jianqu-Environment: TEST` 或 `PROD`。服务端以显式部署配置为权威，不能靠客户端 header、buildType 或用户输入切库。缺失、重复、非法 header 返回 400 invalid_input；合法值与部署环境不符返回 409 environment_mismatch；在查码、消费码、处理 bearer、业务限流与业务写入前拒绝。边缘层通用防滥用限流可更早执行，但不能执行设备业务。此 header 是防串线断言，不是认证，也不能保护秘密免于被错误的可信域名接收；发送前仍必须校验 origin 与凭证绑定。
 - DEVICE-01C 在 config.ts 明确验证设备 API 环境、独立绝对 DATABASE_PATH 和部署绑定；本地普通 development 运行不自动开放设备 API。当前 NODE_ENV/test 与 databasePath 默认值不是部署隔离的证明。启用设备 API 时必须明确 TEST/PROD 身份并验证库的环境归属，拒绝误接现有其他环境的库；生产仍执行现有安全配置与 seed 禁令。
 - 客户端禁用所有 30x 自动跳转（包括同 origin），服务端和 ingress 不对设备 API 重定向。30x 视为异常响应，不转发 bearer、配对码或重试写操作。响应 environment 必须匹配当前会话，admission 的 deviceId 必须匹配本地凭证。
 - 外部路径包含 /api；客户端从 origin 拼接一次。Hono 内部路径不含 /api，ingress 精确剥离一次。Native 不依赖 Cookie/CSRF；Admin 保持 Cookie+Origin+CSRF，设备 bearer 不得访问人员资源。请求/响应 JSON UTF-8、camelCase；时间为非负 JS 安全整数 Unix epoch ms，ID 为 UUID 字符串。成功直接 JSON，无 data 包装；204 无正文。请求 Accept: application/json，有 body 时 Content-Type: application/json；响应 X-Request-Id；设备 API 成功和错误均 Cache-Control: no-store。总时限 15s（含连接与读取），禁止自动重放写请求。
-- 本机 127.0.0.1:26400（API）和 26401（Admin）仅内部 HTTP，不是 Proto 地址。TEST 联调要求专用 HTTPS origin、有效域名证书、可信 ingress、独立 TEST SQLite、随机测试身份、访问范围受控，设备入口只允许 POST /api/device/v1/enroll 与 GET /api/device/v1/admission（拒绝其他路径/方法，不暴露 Admin、seed、调试或人员认证接口）。防滥用策略不得要求原生客户端模拟浏览器登录或绕开证书校验。Admin 另走受控入口。
+- 本机 127.0.0.1:26400（API）和 26401（Admin）仅内部 HTTP，不是 Proto 地址。TEST 联调要求专用 HTTPS origin、有效域名证书、可信 ingress、独立 TEST SQLite、随机测试身份、访问范围受控，设备入口按实际已批准功能采用精确路径/方法 allowlist（初始 enroll/admission，后续租赁及 APP-OPS 按各自契约扩展；拒绝其他路径/方法，不暴露 Admin、seed、调试或人员认证接口）。防滥用策略不得要求原生客户端模拟浏览器登录或绕开证书校验。Admin 另走受控入口。
 - **TEST 入口交付门槛（尚未满足）：** 具体 origin、访问范围、部署配置及证书目前未确定，不将示例地址当实际服务。后台在本 PR 留存获准后的真实 origin、两端配置 SHA、TLS/hostname、路由前缀、仅允许设备路径、独立库与错误环境拒绝的验证证据（不提交秘密）。Android 先验证 TLS/hostname、requestId/no-store、JSON envelope、环境拒绝和无 Cookie 依赖，再 enroll。不使用 adb reverse HTTP、10.0.2.2 明文或随意公网 tunnel。缺入口可独立验证后端 HTTP，但不能接受 ENV-03。
 
 ## 3. 设备身份、配对与凭证
@@ -44,7 +44,7 @@
 
 ## 4. Launcher wire API
 
-两条路由均遵循 §2 请求环境头及传输要求。
+本节两条准入路由均遵循 §2；APP-OPS 新增路由见 §9。
 
 ### POST /api/device/v1/enroll
 
@@ -159,3 +159,93 @@ X-Request-Id 与 envelope requestId 一致；字段错误仅针对已知字段�
 后台负责本文件及 DEVICE-01；Launcher 按同一 commit 复审并在 PR 回复明确接受或剩余具体分歧。R2 接受 R1 B1–B6 的方向，补充环境库绑定、同域换库、恢复备份、确定未消费范围与保守时效细节；双方已确认 R2，后续实质变更仍须共同复审。评审一致、合入 dev 后，各自建立任务合同、feat -> dev、以同一 SHA 开发；ENV-03 由双方真实联调验收。冻结仅代表实施基线，不代表线上接口已部署或真实联调通过。
 
 剩余实际授权：TEST HTTPS 域名/部署及访问范围、现场运营电话及真实 SOS 服务、设备回收/换人及后续商业租赁/退款政策、真实资金操作与生产发布。契约设计可复审冻结；具体部署未获授权、未验证，仍阻塞 ENV-03 真实联调而非 01B 或 01C 的隔离开发。
+
+## 9. 设备应用远程运维扩展（APP-OPS）
+
+2026-12-09 APP-OPS-02 新增候选实施合同；不变更 §1–8 的已实现身份、租赁及准入语义，不代表路由已经部署。范围见 [专项 PRD](APP-DISTRIBUTION-PRD-V0.1.md)。03/04 实现并测试共享 Zod schema、错误注册和 api-client，05 对齐本节同一 SHA 的 JSON 样例，不在客户端另写平行规范。本节为新增 wire 唯一真相源。所有 JSON 对象严格验证，未知字段/枚举、非安全整数、错误关联一律拒绝。
+
+### 9.1 安全与数据模型
+
+- 沿用 §2–3 的可信 origin、X-Jianqu-Environment、bearer、no-store、拒绝 30x、15 秒 JSON 请求期限；现有 Hono deviceEnvironmentGuard/authenticatedDevice 为入口，不新建凭证体系。服务器从 token 解析 deviceId 和当前有效凭证/installationId，不信任请求体的目标设备。新任务、领取、授权及下载必须在实际事务/读点重新确认 enabled、有效凭证、环境与维护授权；租约独立。凭证变更后的新实例不得继承旧任务/卸载来源。Admin 维持 Cookie/Origin/CSRF、actorGuard；admin 写、operator 只读；无权返回 forbidden，跨设备任务 ID 返回 not_found。
+- 在现有设备上增加默认 false 的 appOpsEnabled 与单调 appOpsRevision（安全整数）。启用仅 admin；关闭、停用、撤销凭证时原子使未授权任务失效并阻断新领取/下载/提交授权。旧任务绑定创建时有效凭证记录及 revision；不返回凭证 ID/摘要。重新启用、重新配对不复活旧任务。当前凭证仍有效时允许已领取任务的只读查询及真实回执（即使 appOpsEnabled=false），但不得因此获得安装许可；凭证已撤销/停用时保持既有 401/403 语义，拒绝回执，后台以未知/停止请求标注并由现场核对。
+- 应用档案：appId UUID、packageName（Android 包名，1–255 ASCII 字母数字下划线点，至少两段、每段字母起始）、kind LAUNCHER|THIRD_PARTY、displayName 1–160、iconUrl nullable（V1 默认 null；非空仅允许已有明确授权的站内图标路径，未提供设备图标接口时不得让客户端请求任意外部地址）、description 0–1000、category（LIFE_BENEFITS 或 null；Launcher null）、sortOrder 非负安全整数、source 与 distributionAuthorization 非空文本各 <=1000、listed boolean、currentVersionId nullable、createdAt/updatedAt epoch ms。packageName 环境内唯一、kind 不可变；不允许把 Launcher 环境包名登记为第三方。V1 不开放任意外部 APK URL。
+- 版本：versionId/appId UUID、packageName、versionCode 正安全整数（V1 上限 2100000000，与 Launcher 现有 CI 版本边界一致）、versionName 1–160、sizeBytes 1..268435456（初始 256 MiB 单包硬上限；超过另裁决）、sha256 与 signerSha256 小写 64 位十六进制、minSdk 正整数、abis 去重数组（空表示无 native 库）、status STAGED|APPROVED|WITHDRAWN、createdAt 非空、approvedAt nullable（epoch ms）。同一 appId/versionCode 唯一且二进制与元数据不可变；批准前校验真实 APK、签名和授权，当前分发版本必须 APPROVED。V1 仅接受单签名完整非 testOnly APK；不接受 split、签名轮换、多签名及降级。签名实际来源不由客户端表单决定。已批准任务固定版本和哈希，不随当前分发版本变化；撤回/下架阻断新授权，保留审计和必要历史。Launcher 固定环境包名 TEST cn.sanchuang.jianqu.test / PROD cn.sanchuang.jianqu，签名信任取受控环境发布配置，不由普通档案编辑改变。
+- 任务：taskId UUID（Admin 创建请求携带 CSPRNG UUID 幂等键，直接作为 taskId）、deviceId、environment、action INSTALL|UPDATE|UNINSTALL|SELF_UPDATE、appId、packageName、versionId nullable（仅 UNINSTALL 为 null）、目标版本快照（卸载无目标版本）、status、stopRequested boolean、createdAt/updatedAt、claimedAt nullable、lastEventSeq（初始0）、lastObserved nullable、failureReason nullable。设备同一时刻最多一个非终态任务，包括 UNKNOWN；服务端唯一约束/事务保证；停止后不自动替代未知任务。对同一 taskId 重试相同创建语义返回原任务；不同参数 conflict。撤销/停用后旧任务不得被新凭证领取。禁止通过任意包名或下载 URL 创建操作。SELF_UPDATE 仅允许 LAUNCHER 档案和当前环境包名；INSTALL/UPDATE/UNINSTALL 仅允许 THIRD_PARTY。INSTALL 若已装同版本同签名只核验不改动，其他已装版本需显式 UPDATE；UPDATE 必须已装且目标更高或已经达到目标；UNINSTALL 仅受管来源。SELF_UPDATE 若非 Owner，V1 明确 PERMISSION_REQUIRED，不承诺远程自更新；普通设备确认安装/更新适用于第三方应用，不绕过系统权限。
+- 受管来源：服务端只在真实成功安装/更新任务回执和核验后的实际状态中记录设备、安装实例、appId、实际包签名/版本；卸载前必须存在该实例记录且本机核对同签名、同已知受管版本、非系统/Launcher 包；如个人重新安装、来源不明、版本冲突或可见性不足则拒绝，不能仅凭包名猜测。客户端维护对应的本地受管记录，包移除/替换且来源不能证明时失效，重新配对不转移。卸载成功须实际不存在；用户自行卸载可刷新观测，不循环重新安装。
+
+### 9.2 Admin HTTP 接口
+
+外部路径均含 /api，内部剥离一次。列表复用现有 page/pageSize/search 及 {rows,total}，稳定排序。写成功返回完整相应 DTO；以下为新路由目标，不是已实现路由。
+
+| 方法 / 路径 | 请求与结果 | 责任 |
+|---|---|---|
+| GET /api/app-ops/apps | page/pageSize/search；200 档案列表 | 03 |
+| POST /api/app-ops/apps | 档案可编辑字段（packageName,kind,displayName,iconUrl,description,category,sortOrder,source,distributionAuthorization）；201 档案 | 03 |
+| PUT /api/app-ops/apps/:appId | 编辑展示/来源字段，不改 packageName/kind；200 档案 | 03 |
+| GET /api/app-ops/apps/:appId/versions | 分页版本列表 | 03 |
+| POST /api/app-ops/apps/:appId/versions | multipart 仅 file 字段，实际提取 APK 元数据；201 STAGED 版本 | 03 |
+| PUT /api/app-ops/versions/:versionId/status | {status:APPROVED 或 WITHDRAWN}；200 版本 | 03 |
+| PUT /api/app-ops/apps/:appId/distribution | {listed:boolean,currentVersionId:UUID或null}；200 档案 | 03 |
+| PUT /api/devices/:deviceId/app-ops | {enabled:boolean}；200 {deviceId,appOpsEnabled,appOpsRevision} | 04 |
+| GET /api/devices/:deviceId/app-ops | 200 {deviceId,appOpsEnabled,appOpsRevision,lastContactAt,capabilities,observations}；未知 null | 04 |
+| GET /api/app-ops/tasks | 分页，deviceId/status/appId 可选过滤；200 任务列表 | 04 |
+| POST /api/app-ops/tasks | {taskId,deviceId,action,appId,versionId}；201 新任务，200 幂等重试 | 04 |
+| GET /api/app-ops/tasks/:taskId | 200 任务详情及回执序号/最近观测 | 04 |
+| POST /api/app-ops/tasks/:taskId/stop | 无正文，200 当前任务；重复安全 | 04 |
+| POST /api/app-ops/tasks/:taskId/resolve | {evidenceNote:非空文本1–1000}；仅 admin，现场核实无在途系统操作后将 UNKNOWN 结为 ABANDONED；200 当前任务，重复安全 | 04 |
+
+上传单独限流、大小限制（multipart 额外开销有界）、身份验证在读大文件前、流式写隔离临时目录，校验失败清理；不得放宽整个 Hono JSON bodyLimit。APK 存放于现有 BCM 环境隔离持久目录（不在 webroot 或 SQLite 大 blob），不接受用户路径或远端 URL，原子发布/引用完整性与备份恢复；03 在实现 PR 记录实际校验工具、配置和测试，不提前引入通用文件服务。下载不经过 Admin 公开静态目录。
+
+### 9.3 设备 HTTP 接口
+
+全部由相同 device bearer 保护；所有成功 JSON 返回 deviceId、environment、serverTime，客户端核对绑定。JSON 请求 15 秒期限；APK 流单独受控连接/读空闲和总时限（初始 15 分钟）并支持有限重试，拒绝重定向、超大/截断内容及未验证缓存。V1 重试完整下载，不承诺 Range。客户端只按固定路径构造 URL，不接受任务中的任意 URL。
+
+| 方法 / 路径 | 请求与结果 | 责任 |
+|---|---|---|
+| GET /api/device/v1/app-ops/catalog | 200 {deviceId,environment,serverTime,apps:[{appId,packageName,displayName,iconUrl,description,category,sortOrder,versionId,versionCode}]}；仅已上架第三方 LIFE_BENEFITS 且批准版本 | 04 |
+| POST /api/device/v1/app-ops/poll | {launcherVersionCode,androidApi,abis,owner:boolean,home:boolean,observations:[Observation]}；200 {deviceId,environment,serverTime,appOpsEnabled,task:Task或null}；领取/恢复同一任务 | 04 |
+| GET /api/device/v1/app-ops/tasks/:taskId | 200 {deviceId,environment,serverTime,task:Task}；只读核对同任务 | 04 |
+| GET /api/device/v1/app-ops/tasks/:taskId/apk | 安装类已领取任务专用二进制；200 application/vnd.android.package-archive，精确 Content-Length，无跳转、no-store；撤销/停用/下架/停止后拒绝 | 03/04 |
+| POST /api/device/v1/app-ops/tasks/:taskId/authorize | {eventId,expectedEventSeq}；200 {deviceId,environment,serverTime,taskId,eventId,expiresAt}；一次新鲜提交许可 | 04 |
+| POST /api/device/v1/app-ops/tasks/:taskId/receipts | Receipt；200 {deviceId,environment,serverTime,task:Task}；同事件幂等 | 04 |
+
+poll 不接受 deviceId/installationId 作为认证字段；上报真实 launcherVersionCode、androidApi 正整数、abis 数组、owner/home 布尔，最多 100 条只涉及现行目录/已受管包/当前任务的观测。当前设备有任务时返回该同一任务，不按轮询重新创建；未启用运维可返回 catalog/状态，但 poll 不领取任务（已领取则仅返回状态以便停止/恢复回执）。服务端保留最后成功联系时间与能力观测时间，不将 owner 自报当作安装实际成功。前台初始 60 秒 single-flight；后台 WorkManager 使用网络约束、唯一工作及不短于系统支持的 15 分钟周期，非实时。尊重 Retry-After，有限退避，不无限重试。MOCK/PREVIEW 不访问真实设备运维接口。
+
+Task 设备投影包含 taskId,action,appId,packageName,versionId,target（安装类为 {versionCode,versionName,sizeBytes,sha256,signerSha256,minSdk,abis}，UNINSTALL 为 null）,status,stopRequested,lastEventSeq,createdAt,updatedAt；卸载还返回 expectedInstalledVersionCode/expectedSignerSha256（其他操作 null）。不含人员、其他设备、凭证数据或文件路径。所有 ID UUID，时间 epoch ms；设备版本查询失败不得伪装未安装。
+
+Observation = {packageName, state:INSTALLED|ABSENT|UNKNOWN, versionCode:number或null, signerSha256:string或null, observedAt:epochMs}。INSTALLED 必须有版本和签名，ABSENT/UNKNOWN 均 null；无法通过 PackageManager 证明不存在时 UNKNOWN，不能把包可见性限制当不存在。observedAt 仅诊断设备时钟，服务端接收时间为新鲜度与排序依据。任务回执中 Observation 必须匹配任务包；服务端不得依普通 poll 的包状态将任务改为成功。首版不上传全量个人应用列表、路径或包内内容。
+
+### 9.4 任务状态与回执
+
+| 状态 | 意义及允许的下一阶段 |
+|---|---|
+| QUEUED | 未领取；CLAIMED 或 CANCELLED |
+| CLAIMED | 已绑定当前凭证；DOWNLOADING（安装类）、READY（卸载/已符合目标）、FAILED/CANCELLED |
+| DOWNLOADING | 实际下载；READY、FAILED/CANCELLED |
+| READY | 校验完成，等待在线提交许可；AUTHORIZED、FAILED/CANCELLED；已符合目标且无需系统提交时可按下述 NO_CHANGE 成功 |
+| AUTHORIZED | 后台已准许一次系统提交，尚不能证明提交；SUBMITTED、AWAITING_USER、FAILED、CANCELLED（仅确知从未提交）、UNKNOWN |
+| AWAITING_USER | 系统明确要求用户确认，等用户；重新在线授权后才能启动尚未打开的确认 UI；SUBMITTED、CANCELLED、FAILED、UNKNOWN |
+| SUBMITTED | 已持久化提交/系统执行事实；VERIFYING、AWAITING_USER、FAILED、UNKNOWN |
+| VERIFYING | 核对系统包状态或新版恢复；SUCCEEDED、FAILED、UNKNOWN |
+| UNKNOWN | 无法确认结果；仅凭恢复后同任务实际证据进入 VERIFYING/SUCCEEDED/FAILED，或明确证明未提交后 CANCELLED；现场核实无在途系统操作但历史结果仍无法证明时由 admin 审计结为 ABANDONED；禁止盲目重试或创建第二任务 |
+| SUCCEEDED / FAILED / CANCELLED / ABANDONED | 终态；ABANDONED 只由人员现场核实后结案，表示历史结果未证实，不计成功/失败；不因迟到回执回退 |
+
+下载/校验未提交阶段停止任务可转 CANCELLED；已发提交许可后不能仅凭后台取消视为未安装。stopRequested 是独立事实，表示停止新的副作用；已提交、已打开系统确认 UI 或结果未知时仍接收回执，不能保证撤回安装。权限撤销/下架/停用与提交许可事务竞争；先失效则拒绝 authorize；先授权且已进入系统后只能追踪结果。过期许可（初始 60 秒）不得再次提交，设备使用本次请求开始的单调时间保守折算、仅当前进程消费；进程重启先核对系统 session/实际状态，未知不可重新提交。相同 authorize eventId 仅在当前授权仍有效时幂等返回原许可/过期时间，不续期；已停止或撤销则拒绝，不得以新 ID 在 UNKNOWN 或已提交状态取得第二许可。AWAITING_USER 仅确知系统未执行并等待确认时重新许可（保持 AWAITING_USER，服务端记录同一 session 的确认许可，不产生第二次安装提交权），必须关联已上报的同一 session，禁止重复创建 session。系统确认已经打开时不可保证撤回。没有当前网络/授权就不新提交，不以本地缓存授权兜底。
+
+Receipt = {eventId:UUID,eventSeq:正安全整数,status,observation:Observation或null,sessionId:非负整数或null,systemStatus:整数或null,reason:枚举或null,health:Health或null}。status 只允许客户端可上报的 DOWNLOADING、READY、AWAITING_USER、SUBMITTED、VERIFYING、SUCCEEDED、FAILED、CANCELLED、UNKNOWN；QUEUED/CLAIMED/AUTHORIZED/ABANDONED 由服务器或人员产生。序号从1连续，服务端原子比较 lastEventSeq+1；同 eventId+相同规范化内容返回既有结果不重复统计，不同内容/重复序号/跨任务复用冲突；越序 conflict，客户端先查询 lastEventSeq 再重发尚未接受事件，保留原 ID。服务端 CLAIMED/AUTHORIZED 变化不占客户端 eventSeq。sessionId/系统回调可为空但不能作为成功唯一依据。reason 枚举 NO_CHANGE, INVALID_APK, HASH_MISMATCH, SIGNATURE_MISMATCH, VERSION_CONFLICT, INCOMPATIBLE, INSUFFICIENT_STORAGE, PERMISSION_REQUIRED, USER_CANCELLED, NOT_MANAGED, NETWORK, STOP_REQUESTED, AUTH_REVOKED, SYSTEM_FAILURE, STATE_UNKNOWN。FAILED/CANCELLED/UNKNOWN 必有相应原因；成功通常 null，已符合目标可 NO_CHANGE；不暴露原始异常或秘密。health 仅 SELF_UPDATE 使用：{launcherVersionCode,owner:boolean,home:boolean,credentialUsable:boolean,recoveredTaskId:UUID}，新版进程从持久任务 journal 读取并用现有有效设备 bearer 发回；必须目标版本一致、owner/home/credentialUsable=true、recoveredTaskId 与 taskId 一致。NO_CHANGE 自更新仍须当前新版健康证据，且不统计成一次实际升级。
+
+SUCCEEDED 安装/更新必须同包目标 versionCode、签名匹配并有真实系统成功/恢复查证，卸载须 ABSENT 并有受管来源及真实查证，SELF_UPDATE 额外要求新版恢复 health，不能用旧进程回调/下载完成/普通轮询代替；服务端核验 receipt 与固定目标及顺序，不能独立证明设备所有系统事实，07 实机复核。已装更高版本拒绝降级。状态和事件写事务原子；失败后重新发起为运营明确新 taskId，UNKNOWN 必须先消解。撤销/停用使旧凭证无法回执的已授权任务标 UNKNOWN；resolve 只能在现场确实核对当前包和在途系统操作后人工结案，不允许伪造设备成功回执，不自动下发替代任务；不自动无限重提。客户端先持久化目标、环境/实例、事件 ID/序号、session 和提交意图，再操作系统，收到回执后持久化结果；环境切换、撤销、迟到回调不可写入新环境/实例。重启、MY_PACKAGE_REPLACED、HOME 启动及 WorkManager 按实际系统状态恢复，不能仅凭本地 journal 推断成功。
+
+### 9.5 错误与最小示例
+
+沿用现有 error envelope 和 registry：400 invalid_input，401 device_credential_invalid，403 device_disabled/device_credential_revoked/forbidden（维护授权不足不清除有效设备凭证），404 not_found（跨设备/环境资源不可枚举），409 conflict（版本撤回、状态/事件/幂等冲突、设备已有未终结任务等）及 environment_mismatch，413 body_too_large，429 rate_limited，5xx/断网/异常响应不推断写失败或安装结果。原因枚举是任务业务字段，不是第二套 HTTP 错误字典。回执重试同 eventId，不重放生成不同操作；所有客户端 JSON 校验失败不得执行。示例占位 UUID，无真实凭据：
+
+```json
+{"taskId":"00000000-0000-4000-8000-000000000010","deviceId":"00000000-0000-4000-8000-000000000011","action":"SELF_UPDATE","appId":"00000000-0000-4000-8000-000000000012","versionId":"00000000-0000-4000-8000-000000000013"}
+```
+
+```json
+{"eventId":"00000000-0000-4000-8000-000000000014","eventSeq":4,"status":"SUCCEEDED","observation":{"packageName":"cn.sanchuang.jianqu.test","state":"INSTALLED","versionCode":10174,"signerSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","observedAt":1796353200000},"sessionId":123,"systemStatus":0,"reason":null,"health":{"launcherVersionCode":10174,"owner":true,"home":true,"credentialUsable":true,"recoveredTaskId":"00000000-0000-4000-8000-000000000010"}}
+```
+
+示例仅说明字段，必须经真实任务状态/目标核验才可接受。03/04 建立 Zod 正反例及真实 SQLite/HTTP、事务并发与审计，05 使用相同 fixture Kotlin 解析和系统验证；01 实验不能替代实际 Launcher。Ingress 现有 Caddy/Nginx 方法/路径 allowlist 必须由 03/04 随实际路由精确增加并做拒绝测试，禁止扩大成整个 /api；不在 02 提前开放路由。Admin origin 不开放 device API，device origin 不开放人员/静态 APK；不改变既有支付/租赁入口。07 验证真实 TEST HTTPS、设备安装与新版健康、权限撤销/停止、未知恢复、真机重启和正式 Owner 交付/退出/救援。未经单独授权不晋级。
