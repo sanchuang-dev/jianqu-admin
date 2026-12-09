@@ -74,4 +74,20 @@ describe('shared communication client', () => {
     transport.mockRejectedValueOnce(new Error('offline'))
     await expect(api.health()).rejects.toMatchObject({ code: 'network_error' })
   })
+
+  it('uploads one APK as multipart and validates the version response', async () => {
+    const version = {
+      versionId: '10000000-0000-4000-8000-000000000001', appId: '10000000-0000-4000-8000-000000000002',
+      packageName: 'com.example.appops', versionCode: 101, versionName: '1.0.1', sizeBytes: 8536,
+      sha256: 'a'.repeat(64), signerSha256: 'b'.repeat(64), minSdk: 30, abis: [],
+      status: 'STAGED', createdAt: 1, approvedAt: null,
+    }
+    const transport = vi.fn<Transport>().mockResolvedValue({ status: 201, body: version })
+    const api = createApiClient(transport)
+    await expect(api.uploadAppOpsVersion(version.appId, new Blob([new Uint8Array([1, 2, 3])]), 'csrf')).resolves.toMatchObject({ versionCode: 101, status: 'STAGED' })
+    const request = transport.mock.calls[0]![0]
+    expect(request).toMatchObject({ url: '/api/app-ops/apps/' + version.appId + '/versions', method: 'POST', headers: { 'X-CSRF-Token': 'csrf' } })
+    expect(request.body).toBeInstanceOf(FormData)
+    expect((request.body as FormData).get('file')).toBeInstanceOf(Blob)
+  })
 })

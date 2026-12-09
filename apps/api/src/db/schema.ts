@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sqliteTable, text, integer, index, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { sql } from 'drizzle-orm'
 
 export const users = sqliteTable('users', {
@@ -83,7 +83,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -212,4 +212,46 @@ export const paymentRuntime = sqliteTable('payment_runtime', {
   accepting: integer('accepting', { mode:'boolean' }).notNull(),
   revision: integer('revision').notNull(),
   changedAt: integer('changed_at').notNull(),
+})
+
+export const appOpsApps = sqliteTable('app_ops_apps', {
+  id: text('id').primaryKey(),
+  packageName: text('package_name').notNull().unique(),
+  kind: text('kind', { enum: ['LAUNCHER', 'THIRD_PARTY'] }).notNull(),
+  displayName: text('display_name').notNull(),
+  iconUrl: text('icon_url'),
+  description: text('description').notNull().default(''),
+  category: text('category', { enum: ['LIFE_BENEFITS'] }),
+  sortOrder: integer('sort_order').notNull().default(0),
+  source: text('source').notNull(),
+  distributionAuthorization: text('distribution_authorization').notNull(),
+  listed: integer('listed', { mode: 'boolean' }).notNull().default(false),
+  currentVersionId: text('current_version_id').references((): AnySQLiteColumn => appOpsVersions.id),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [index('app_ops_apps_created').on(table.createdAt, table.id)])
+
+export const appOpsVersions = sqliteTable('app_ops_versions', {
+  id: text('id').primaryKey(),
+  appId: text('app_id').notNull().references(() => appOpsApps.id),
+  packageName: text('package_name').notNull(),
+  versionCode: integer('version_code').notNull(),
+  versionName: text('version_name').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  sha256: text('sha256').notNull(),
+  signerSha256: text('signer_sha256').notNull(),
+  minSdk: integer('min_sdk').notNull(),
+  abis: text('abis').notNull().default('[]'),
+  status: text('status', { enum: ['STAGED', 'APPROVED', 'WITHDRAWN'] }).notNull().default('STAGED'),
+  createdAt: integer('created_at').notNull(),
+  approvedAt: integer('approved_at'),
+}, table => [
+  uniqueIndex('app_ops_versions_code').on(table.appId, table.versionCode).where(sql`${table.status} != 'WITHDRAWN' OR ${table.approvedAt} IS NOT NULL`),
+  index('app_ops_versions_app_created').on(table.appId, table.createdAt, table.id),
+])
+
+export const appOpsUploadLimits = sqliteTable('app_ops_upload_limits', {
+  key: text('key').primaryKey(),
+  window: integer('window').notNull(),
+  attempts: integer('attempts').notNull(),
 })
