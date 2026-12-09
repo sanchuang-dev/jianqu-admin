@@ -30,7 +30,7 @@ function duplicateCode(error: unknown) {
 export function deviceRoutes(db: Database, config: Config) {
   const routes = new Hono<Env>()
   const pairingAvailable = Boolean(config.deviceBinding && config.devicePairingKey)
-  const publicDevice = ({id,...row}:ProjectedDevice)=>deviceSchema.parse({deviceId:id,...row,paired:row.pairedAt!==null,pairingAvailable})
+  const publicDevice = ({id,assetCode,displayName,status,revision,createdAt,updatedAt,pairedAt,lastPairedAt,lastRevokedAt,pairingCodeExpiresAt}:ProjectedDevice)=>deviceSchema.parse({deviceId:id,assetCode,displayName,status,revision,createdAt,updatedAt,pairedAt,lastPairedAt,lastRevokedAt,pairingCodeExpiresAt,paired:pairedAt!==null,pairingAvailable})
   const readDevice = async(id:string)=> (await db.select(projection).from(devices).where(eq(devices.id,id)).limit(1))[0]
   const requireDevice = async(id:string)=>{const row=await readDevice(id);if(!row)throw new Error('Device missing after successful mutation');return publicDevice(row)}
   routes.post('/', auditFailures(db, 'device.create', 'device', 'none'))

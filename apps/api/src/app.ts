@@ -12,6 +12,8 @@ import { systemRoutes } from './system/routes.js'
 import { deviceIdentityRoutes, deviceEnvironmentGuard } from './devices/identity-routes.js'
 import { deviceRoutes } from './devices/routes.js'
 import { appOpsRoutes } from './app-ops/routes.js'
+import {taskAdminRoutes} from './app-ops/task-admin-routes.js'
+import {taskDeviceRoutes} from './app-ops/task-device-routes.js'
 import { rentalAdminRoutes } from './rental/routes.js'
 import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
@@ -42,11 +44,12 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.use('*', async (c, next) => {
     // APK uploads enforce their own streaming bound after authentication.
     if (c.req.method === 'POST' && /^\/app-ops\/apps\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/versions$/.test(c.req.path)) return next()
+    if (c.req.method === 'POST' && c.req.path === '/device/v1/app-ops/poll') return bodyLimit({maxSize:65536,onError:c=>fail(c,'body_too_large')})(c,next)
     return jsonBodyLimit(c, next)
   })
   app.use('*',async(c,next)=>{
     // Native routes gate each database phase themselves, never the external I/O.
-    if (c.req.path.startsWith('/app-ops/') || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
+    if (c.req.path.startsWith('/app-ops/') || c.req.path.startsWith('/device/v1/app-ops/') || /^\/devices\/[^/]+\/app-ops$/.test(c.req.path) || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
     const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
@@ -95,6 +98,9 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     }
     return fail(c, 'payment_mismatch')
   })
+  const taskAdmin=taskAdminRoutes(db,config,run)
+  app.route('/',taskAdmin)
+  app.route('/device/v1/app-ops',taskDeviceRoutes(db,config,run))
   app.route('/app-ops', appOpsRoutes(db, config, run))
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
