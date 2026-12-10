@@ -3,6 +3,8 @@ import { z } from 'zod'
 /** Stable public error codes. HTTP status and safe copy have one source. */
 export const serverErrors = {
   invalid_input: { status: 400, message: 'Invalid input', label: '输入内容无效' },
+  apk_tools_unavailable: { status: 503, message: 'APK validation tools unavailable', label: 'APK 校验服务暂不可用' },
+  apk_invalid: { status: 400, message: 'APK validation failed', label: 'APK 文件无效或与档案不匹配' },
   invalid_credentials: { status: 401, message: 'Invalid credentials', label: '用户名或密码错误' },
   unauthenticated: { status: 401, message: 'Sign in required', label: '登录已失效，请重新登录' },
   forbidden: { status: 403, message: 'Access denied', label: '没有操作权限' },

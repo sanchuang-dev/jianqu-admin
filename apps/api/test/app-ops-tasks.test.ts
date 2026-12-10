@@ -1,0 +1,202 @@
+import {afterEach,describe,expect,it} from 'vitest'
+import {mkdtemp,readFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {randomUUID,createHash} from 'node:crypto'
+import {serve} from '@hono/node-server'
+import type {Client} from '@libsql/client'
+import {sessionSchema,deviceSchema,devicePairingSchema,deviceEnrollSchema,appOpsAppSchema,appOpsVersionSchema,appOpsTaskSchema,appOpsPollResultSchema,appOpsAuthorizeResultSchema,appOpsDeviceTaskResultSchema} from '@starter/contracts'
+import {createApp} from '../src/app.js'
+import {bootstrapAdmin} from '../src/auth/bootstrap.js'
+import {loadConfig} from '../src/config.js'
+import {databaseFor,openDatabase} from '../src/db/client.js'
+
+const fixtures=fileURLToPath(new URL('./fixtures/apk/',import.meta.url))
+const signer='8cf874a66d261d97c8ce64dbc1afc82ce06aea29ecec2248a43340e2412bbe99'
+const pkg='com.example.appops'
+const prefix='/device/v1/app-ops'
+const observation=(state:'INSTALLED'|'ABSENT'|'UNKNOWN',versionCode:number|null=null,signerSha256:string|null=null,packageName=pkg)=>({packageName,state,versionCode,signerSha256,observedAt:Date.now()})
+const poll=(observations:ReturnType<typeof observation>[])=>({launcherVersionCode:100,androidApi:31,abis:['arm64-v8a'],owner:true,home:true,observations})
+const receipt=(eventSeq:number,status:string,obs:ReturnType<typeof observation>|null=null,fields:Record<string,unknown>={})=>({eventId:randomUUID(),eventSeq,status,observation:obs,sessionId:null,systemStatus:null,reason:null,health:null,...fields})
+describe('APP-OPS-04 single-device task lifecycle on real HTTP and SQLite',()=>{
+  let client:Client|undefined,server:ReturnType<typeof serve>|undefined
+  afterEach(async()=>{if(server){const s=server;server=undefined;await new Promise<void>((resolve,reject)=>s.close(e=>e?reject(e):resolve()))}client?.close();client=undefined})
+  async function setup(){
+    const root=process.env.STARTER_TEST_DIR;if(!root)throw Error('isolated runner required')
+    const dir=await mkdtemp(join(root,'app-ops-tasks-'))
+    const config=loadConfig({NODE_ENV:'test',DATABASE_PATH:join(dir,'test.sqlite'),DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:createHash('sha256').update(randomUUID()).digest('hex'),APP_OPS_LAUNCHER_SIGNER_SHA256:signer,APP_OPS_BUILD_TOOLS_DIR:process.env.APP_OPS_BUILD_TOOLS_DIR,APP_OPS_JAVA_PATH:process.env.APP_OPS_JAVA_PATH})
+    client=await openDatabase(config)
+    const password='test-only-'+randomUUID();await bootstrapAdmin(databaseFor(client),{username:'tasks-admin',password})
+    const listen=Promise.withResolvers<number>();server=serve({fetch:createApp(client,config).fetch,hostname:'127.0.0.1',port:0},info=>listen.resolve(info.port))
+    const base='http://127.0.0.1:'+await listen.promise
+    const req=(path:string,method='GET',body?:unknown,headers:Record<string,string>={})=>fetch(base+path,{method,headers:{origin:config.trustedOrigins[0]!,connection:'close',...(body===undefined?{}:{'content-type':'application/json'}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})})
+    async function login(username:string){const r=await req('/auth/login','POST',{username,password});expect(r.status).toBe(200);return {cookie:r.headers.get('set-cookie')!.split(';')[0]!,'x-csrf-token':sessionSchema.parse(await r.json()).csrfToken}}
+    const auth=await login('tasks-admin')
+    expect((await req('/accounts','POST',{username:'tasks-operator',password,role:'operator',nickname:null,avatarUrl:null},auth)).status).toBe(201)
+    const operator=await login('tasks-operator')
+    async function enroll(id:string){
+      const r=await req('/devices/'+id+'/pairing-code','POST',undefined,auth);expect(r.status).toBe(201)
+      const code=devicePairingSchema.parse(await r.json())
+      const e=await req('/device/v1/enroll','POST',{pairingCode:code.pairingCode,installationId:randomUUID()},{'X-Jianqu-Environment':'TEST'});expect(e.status).toBe(201)
+      const token=deviceEnrollSchema.parse(await e.json()).deviceToken
+      return {'X-Jianqu-Environment':'TEST',Authorization:'Bearer '+token}
+    }
+    async function device(){
+      const r=await req('/devices','POST',{assetCode:randomUUID(),displayName:'Isolated device'},auth);expect(r.status).toBe(201)
+      const id=deviceSchema.parse(await r.json()).deviceId
+      return {id,headers:await enroll(id)}
+    }
+    async function asset(packageName=pkg,kind='THIRD_PARTY',fixture='valid-third-party.apk'){
+      const r=await req('/app-ops/apps','POST',{packageName,kind,displayName:'Fixture',category:kind==='THIRD_PARTY'?'LIFE_BENEFITS':null,source:'isolated test fixture',distributionAuthorization:'test only'},auth);expect(r.status).toBe(201)
+      const app=appOpsAppSchema.parse(await r.json());const bytes=await readFile(join(fixtures,fixture)),form=new FormData();form.append('file',new Blob([bytes]),fixture)
+      const upload=await fetch(base+'/app-ops/apps/'+app.appId+'/versions',{method:'POST',headers:{origin:config.trustedOrigins[0]!,connection:'close',...auth},body:form});expect(upload.status).toBe(201)
+      const version=appOpsVersionSchema.parse(await upload.json())
+      expect((await req('/app-ops/versions/'+version.versionId+'/status','PUT',{status:'APPROVED'},auth)).status).toBe(200)
+      expect((await req('/app-ops/apps/'+app.appId+'/distribution','PUT',{listed:true,currentVersionId:version.versionId},auth)).status).toBe(200)
+      return {app,version,bytes}
+    }
+    const enable=(id:string,enabled=true,headers=auth)=>req('/devices/'+id+'/app-ops','PUT',{enabled},headers)
+    return {req,auth,operator,device,enroll,asset,enable}
+  }
+  it('enforces task identity, permission, single active task, exact download, sequenced receipts and managed uninstall',async()=>{
+    const {req,auth,operator,device,asset,enable}=await setup()
+    const d=await device(),other=await device(),{app,version,bytes}=await asset()
+    const body={taskId:randomUUID(),deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'INSTALL'}
+    const admin='/app-ops/tasks',path=prefix+'/tasks/'+body.taskId
+    expect((await req(admin,'POST',body,auth)).status).toBe(403)
+    expect((await enable(d.id,true,operator)).status).toBe(403)
+    expect((await enable(d.id)).status).toBe(200)
+    expect((await req(admin,'POST',body,operator)).status).toBe(403)
+    expect((await req(admin,'POST',body,{cookie:auth.cookie})).status).toBe(403)
+    const creates=await Promise.all([req(admin,'POST',body,auth),req(admin,'POST',{...body,taskId:randomUUID()},auth)])
+    // Whichever task wins, stop it if necessary and create the intended ID.
+    if(creates[0]!.status!==201){expect(creates[0]!.status).toBe(409);const winner=appOpsTaskSchema.parse(await creates[1]!.json());expect((await req(admin+'/'+winner.taskId+'/stop','POST',undefined,auth)).status).toBe(200);expect((await req(admin,'POST',body,auth)).status).toBe(201)}else expect(creates[1]!.status).toBe(409)
+    expect((await req(admin,'POST',body,auth)).status).toBe(200)
+    expect((await req(admin,'POST',{...body,action:'UPDATE'},auth)).status).toBe(409)
+    expect((await req(path+'/apk','GET',undefined,d.headers)).status).toBe(404)
+    const p=await req(prefix+'/poll','POST',poll([observation('ABSENT')]),d.headers);expect(p.status).toBe(200);expect(appOpsPollResultSchema.parse(await p.json()).task?.status).toBe('CLAIMED')
+    expect((await req(path,'GET',undefined,other.headers)).status).toBe(404)
+    expect((await req(path+'/apk','GET',undefined,{...d.headers,'X-Jianqu-Environment':'PROD'})).status).toBe(409)
+    const file=await req(path+'/apk','GET',undefined,d.headers);expect(file.status).toBe(200);expect(file.headers.get('content-length')).toBe(String(bytes.length));expect(createHash('sha256').update(Buffer.from(await file.arrayBuffer())).digest('hex')).toBe(version.sha256)
+    const send=(r:unknown)=>req(path+'/receipts','POST',r,d.headers)
+    const ready=receipt(1,'READY',observation('ABSENT'))
+    expect((await send(ready)).status).toBe(200)
+    expect((await send(ready)).status).toBe(200)
+    expect((await send({...ready,status:'FAILED',reason:'SYSTEM_FAILURE'})).status).toBe(409)
+    expect((await send(receipt(3,'SUCCEEDED',observation('INSTALLED',version.versionCode,signer)))).status).toBe(409)
+    const permit={eventId:randomUUID(),expectedEventSeq:1}
+    const a=await req(path+'/authorize','POST',permit,d.headers);expect(a.status).toBe(200);const allowed=appOpsAuthorizeResultSchema.parse(await a.json())
+    expect(appOpsAuthorizeResultSchema.parse(await (await req(path+'/authorize','POST',permit,d.headers)).json()).expiresAt).toBe(allowed.expiresAt)
+    expect((await req(path+'/authorize','POST',{...permit,eventId:randomUUID()},d.headers)).status).toBe(409)
+    // Force the expiry boundary in the isolated DB, then verify no new permit or renewal is possible.
+    await client!.execute({sql:'UPDATE app_ops_tasks SET permit_expires_at=? WHERE id=?',args:[Date.now()-1,body.taskId]})
+    expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(409)
+    expect((await req(path+'/authorize','POST',{...permit,eventId:randomUUID()},d.headers)).status).toBe(409)
+    expect((await send(receipt(2,'SUBMITTED',null,{sessionId:1}))).status).toBe(200)
+    expect((await send(receipt(3,'VERIFYING',null,{sessionId:1,systemStatus:0}))).status).toBe(200)
+    expect((await send(receipt(4,'SUCCEEDED',observation('INSTALLED',version.versionCode,'a'.repeat(64)),{sessionId:1}))).status).toBe(409)
+    const success=receipt(4,'SUCCEEDED',observation('INSTALLED',version.versionCode,signer),{sessionId:1})
+    const done=await send(success);expect(done.status).toBe(200);expect(appOpsDeviceTaskResultSchema.parse(await done.json()).task.status).toBe('SUCCEEDED')
+    expect((await send(success)).status).toBe(200)
+    expect((await send(receipt(5,'FAILED',null,{reason:'SYSTEM_FAILURE'}))).status).toBe(409)
+    const uninstall={...body,taskId:randomUUID(),action:'UNINSTALL',versionId:null}
+    expect((await req(admin,'POST',uninstall,auth)).status).toBe(201)
+    const up=prefix+'/tasks/'+uninstall.taskId
+    expect((await req(prefix+'/poll','POST',poll([observation('INSTALLED',version.versionCode,signer)]),d.headers)).status).toBe(200)
+    expect((await req(up+'/apk','GET',undefined,d.headers)).status).toBe(403)
+    expect((await req(up+'/receipts','POST',receipt(1,'READY',observation('INSTALLED',version.versionCode,signer)),d.headers)).status).toBe(200)
+    expect((await req(up+'/authorize','POST',{eventId:randomUUID(),expectedEventSeq:1},d.headers)).status).toBe(200)
+    expect((await req(up+'/receipts','POST',receipt(2,'SUBMITTED'),d.headers)).status).toBe(200)
+    expect((await req(up+'/receipts','POST',receipt(3,'VERIFYING'),d.headers)).status).toBe(200)
+    expect((await req(up+'/receipts','POST',receipt(4,'SUCCEEDED',observation('ABSENT')),d.headers)).status).toBe(200)
+    expect((await req(admin,'POST',{...uninstall,taskId:randomUUID()},auth)).status).toBe(409)
+  },60000)
+  it('revocation quarantines authorized work and prevents a new credential inheriting it',async()=>{
+    const {req,auth,device,asset,enable,enroll}=await setup();const d=await device(),{app,version}=await asset()
+    await enable(d.id);const body={taskId:randomUUID(),deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'INSTALL'}
+    const admin='/app-ops/tasks',path=prefix+'/tasks/'+body.taskId
+    expect((await req(admin,'POST',body,auth)).status).toBe(201)
+    await req(prefix+'/poll','POST',poll([observation('ABSENT')]),d.headers)
+    expect((await req(path+'/receipts','POST',receipt(1,'READY',observation('ABSENT')),d.headers)).status).toBe(200)
+    const permit={eventId:randomUUID(),expectedEventSeq:1}
+    expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(200)
+    expect((await req('/devices/'+d.id+'/revoke','POST',undefined,auth)).status).toBe(204)
+    expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(403)
+    expect(appOpsTaskSchema.parse(await (await req(admin+'/'+body.taskId,'GET',undefined,auth)).json()).status).toBe('UNKNOWN')
+    const next=await enroll(d.id);await enable(d.id)
+    expect((await req(path,'GET',undefined,next)).status).toBe(404)
+    expect((await req(admin,'POST',{...body,taskId:randomUUID()},auth)).status).toBe(409)
+    const resolved=await req(admin+'/'+body.taskId+'/resolve','POST',{evidenceNote:'Verified onsite: no pending system session'},auth);expect(resolved.status).toBe(200)
+    expect(appOpsTaskSchema.parse(await resolved.json()).status).toBe('ABANDONED')
+    expect((await req(admin,'POST',{...body,taskId:randomUUID()},auth)).status).toBe(201)
+  },60000)
+  it('downlisting cancels pre-authorize tasks and never manufactures a success from poll',async()=>{
+    const {req,auth,device,asset,enable}=await setup();const d=await device(),{app,version}=await asset()
+    await enable(d.id);const body={taskId:randomUUID(),deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'INSTALL'}
+    const admin='/app-ops/tasks',path=prefix+'/tasks/'+body.taskId
+    expect((await req(admin,'POST',body,auth)).status).toBe(201)
+    const p=await req(prefix+'/poll','POST',poll([observation('INSTALLED',version.versionCode,signer)]),d.headers)
+    expect(appOpsPollResultSchema.parse(await p.json()).task?.status).toBe('CLAIMED')
+    expect((await req('/app-ops/apps/'+app.appId+'/distribution','PUT',{listed:false,currentVersionId:version.versionId},auth)).status).toBe(200)
+    expect((await req(path+'/apk','GET',undefined,d.headers)).status).toBe(403)
+    expect(appOpsTaskSchema.parse(await (await req(admin+'/'+body.taskId,'GET',undefined,auth)).json()).status).toBe('CANCELLED')
+    expect((await req(admin,'POST',{...body,taskId:randomUUID()},auth)).status).toBe(409)
+  },60000)
+  it('requires self-update owner capability and recovered healthy target, not a system callback',async()=>{
+    const {req,auth,device,asset,enable}=await setup()
+    const d=await device(),{app,version}=await asset('cn.sanchuang.jianqu.test','LAUNCHER','launcher-trusted.apk')
+    await enable(d.id)
+    const body={taskId:randomUUID(),deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'SELF_UPDATE'}
+    const admin='/app-ops/tasks',path=prefix+'/tasks/'+body.taskId
+    expect((await req(admin,'POST',{...body,action:'INSTALL'},auth)).status).toBe(409)
+    expect((await req(admin,'POST',body,auth)).status).toBe(201)
+    const previous=observation('INSTALLED',100,signer,app.packageName)
+    const p=await req(prefix+'/poll','POST',{...poll([previous]),owner:false},d.headers)
+    expect(appOpsPollResultSchema.parse(await p.json()).task?.status).toBe('CLAIMED')
+    expect((await req(path+'/receipts','POST',receipt(1,'DOWNLOADING'),d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(2,'READY',previous),d.headers)).status).toBe(200)
+    const permit={eventId:randomUUID(),expectedEventSeq:2}
+    expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(409)
+    expect((await req(prefix+'/poll','POST',poll([previous]),d.headers)).status).toBe(200)
+    expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(3,'SUBMITTED',null,{sessionId:12}),d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(4,'VERIFYING',null,{sessionId:12,systemStatus:0}),d.headers)).status).toBe(200)
+    const current=observation('INSTALLED',version.versionCode,signer,app.packageName)
+    const ok=receipt(5,'SUCCEEDED',current,{sessionId:12,systemStatus:0})
+    expect((await req(path+'/receipts','POST',ok,d.headers)).status).toBe(409)
+    const health={launcherVersionCode:version.versionCode,owner:true,home:true,credentialUsable:true,recoveredTaskId:body.taskId}
+    expect((await req(path+'/receipts','POST',{...ok,health:{...health,recoveredTaskId:randomUUID()}},d.headers)).status).toBe(409)
+    expect((await req(path+'/receipts','POST',{...ok,health:{...health,home:false}},d.headers)).status).toBe(409)
+    expect((await req(path+'/receipts','POST',{...ok,health},d.headers)).status).toBe(200)
+  },60000)
+  it('does not create uninstall provenance from a no-op and binds confirmation to the existing system session',async()=>{
+    const {req,auth,device,asset,enable}=await setup()
+    const d=await device(),{app,version}=await asset()
+    await enable(d.id)
+    const base={deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'INSTALL'}
+    const admin='/app-ops/tasks',first={...base,taskId:randomUUID()},firstPath=prefix+'/tasks/'+first.taskId
+    expect((await req(admin,'POST',first,auth)).status).toBe(201)
+    const installed=observation('INSTALLED',version.versionCode,signer)
+    expect((await req(prefix+'/poll','POST',poll([installed]),d.headers)).status).toBe(200)
+    expect((await req(firstPath+'/receipts','POST',receipt(1,'READY',installed),d.headers)).status).toBe(200)
+    expect((await req(firstPath+'/receipts','POST',receipt(2,'SUCCEEDED',installed,{reason:'NO_CHANGE'}),d.headers)).status).toBe(200)
+    expect((await req(admin,'POST',{...base,taskId:randomUUID(),action:'UNINSTALL',versionId:null},auth)).status).toBe(409)
+    const second={...base,taskId:randomUUID()},path=prefix+'/tasks/'+second.taskId
+    expect((await req(admin,'POST',second,auth)).status).toBe(201)
+    expect((await req(prefix+'/poll','POST',{...poll([observation('ABSENT')]),owner:false},d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(1,'DOWNLOADING'),d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(2,'READY',observation('ABSENT')),d.headers)).status).toBe(200)
+    expect((await req(path+'/authorize','POST',{eventId:randomUUID(),expectedEventSeq:2},d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(3,'AWAITING_USER',null,{sessionId:5,systemStatus:-1}),d.headers)).status).toBe(200)
+    const confirmation={eventId:randomUUID(),expectedEventSeq:3}
+    expect((await req(path+'/authorize','POST',confirmation,d.headers)).status).toBe(200)
+    expect((await req(path+'/authorize','POST',{...confirmation,eventId:randomUUID()},d.headers)).status).toBe(409)
+    expect((await req(path+'/receipts','POST',receipt(4,'SUBMITTED',null,{sessionId:6}),d.headers)).status).toBe(409)
+    expect((await enable(d.id,false)).status).toBe(200)
+    expect((await req(path+'/authorize','POST',confirmation,d.headers)).status).toBe(403)
+    expect((await req(path+'/receipts','POST',receipt(4,'SUBMITTED',null,{sessionId:5}),d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(5,'VERIFYING',null,{sessionId:5,systemStatus:0}),d.headers)).status).toBe(200)
+    expect((await req(path+'/receipts','POST',receipt(6,'SUCCEEDED',installed,{sessionId:5}),d.headers)).status).toBe(200)
+  },60000)
+
+})
