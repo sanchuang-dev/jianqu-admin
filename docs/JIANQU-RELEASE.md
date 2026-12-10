@@ -56,6 +56,27 @@ dev/test/prod push 与 PR 均检查；Linux 完整检查、真实浏览器 smoke
 
 常设 CD 仅 test/prod 的审核晋级 push 触发，dev 只 CI。新运行包包含与 CI 相同的 Node 可执行文件，校验源 SHA、运行环境及原生模块迁移，服务仅监听 127.0.0.1:18082。发布后验证真实进程、数据库健康、Admin 深链与资源、build-meta、鉴权拒绝、独立设备域名以及错误环境 409/no-store/requestId。真实管理员创建使用既有交互 bootstrap，不部署默认密码。
 
+## APP-OPS 服务器运行时与恢复点
+
+APP-OPS 自 03/04 集成起，TEST/PROD 主机需在首次晋级前独立装配 Java 17 Headless 与官方 Android SDK Build Tools **35.0.0**（Linux x86_64），无需完整 SDK 或 Android Studio。沿用独立 Node 26.13.1；Java/Build Tools 不放进版本目录、不由发布流程自动升级系统软件。下载按官方 SDK 仓库元数据核对归档长度和校验值，安装到 root 管理、bcm-api 只读可执行的稳定目录。两项配置必须为绝对路径；示例为 Proto 实测值，PROD 不得照抄 TEST 根目录：
+
+~~~ini
+APP_OPS_BUILD_TOOLS_DIR=/srv/bcm/tools/android-build-tools/35.0.0
+APP_OPS_JAVA_PATH=/usr/lib/jvm/jre-17-openjdk/bin/java
+~~~
+
+以应用配置的 APP_OPS_STORAGE_DIR 为准，线上部署限定在本环境的 data/app-ops（默认 DATABASE_PATH 同目录下 app-ops），不得放入 release、共享站点或公网静态目录。TEST 为 /srv/bcm/data/app-ops，PROD 为 /www/bcm/data/app-ops；按环境/appId/versionId.apk 存储；临时上传 .tmp 不属于恢复点。保留专属用户/权限；禁止复制跨环境身份或密钥。Launcher signer pin 另按自更新专项授权配置，本条不授权自更新或 PROD 晋级。
+
+发布包保留两个既有自制、无代码测试签名 APK 样本及独立验证脚本，不包含测试私钥或完整测试套件。activate 在停旧服务之前，以 bcm-api 身份调用候选包实际 inspectApk 验证正样本元数据/签名和坏 APK 的拒绝；工具缺失或校验失败即停止发布。启动新版本、核对进程身份之后，用同一发布包、同一主机工具路径启动临时 loopback API、独立随机 TEST 绑定/管理员/SQLite，实际走认证 HTTP 上传正反样本及备份恢复验证，清理临时数据；不接触在线业务库、真实账号、支付或设备。不开放公网测试路由。publish 验证设备域 APP-OPS 的鉴权拒绝及 Admin/设备域隔离；所有检查必须通过才能记录发布成功。
+
+SQLite Online Backup 仍用于在线迁移预演，只含数据库，不作为完整 APP-OPS 恢复点。停写后、持有现有发布锁的最终备份，按数据库快照中的全部版本行复制对应 APK（含已下架/撤回版本），校验长度及 SHA-256，保留 app-ops/<环境>/<appId>/<versionId>.apk，并最后写入 app-ops-assets.json（绑定原 database.sqlite 摘要与环境、文件清单）。缺失、损坏或未完成清单即拒绝完整恢复点；不自动删除历史资产/备份。最终快照与 APK 清单应作为同一个私有备份单元留存，定期加密异地备份；不把迁移预演的 SQLite-only 快照误当完整恢复点。
+
+手工完整备份/恢复沿用 [数据库维护规范](DATABASE-MAINTENANCE.md)，需先停止所有 API/CLI 写入者并锁定部署。使用当前/兼容发布包中 verification/app-ops-assets.mjs（Node 路径使用该发布包 runtime/node），在加载本环境正常配置且以 bcm-api 身份执行时，参数为 <backup|verify|verify-live> <绝对 release 根目录> <绝对 backup bundle>。backup 仅对刚完成的离线 SQLite 备份执行，verify 核对清单和备份 APK；恢复前先 verify，把完整 app-ops 目录复制到独立候选路径并保留权限、核对空间，使用本环境配置和候选 APP_OPS_STORAGE_DIR 执行 verify-live；保留原库和资产目录/现场、停写后将已验候选资产放到本环境配置的最终目录，再执行既有 db:restore（设备凭证与会话撤销、重新配对）。恢复失败不得自动恢复旧库或删除原资产；必须明确核对数据库/资产对应关系、实际服务和关键业务再启动。仅数据库且含 APP-OPS 版本记录的旧备份不具备完整恢复条件。脚本不替代人工灾难恢复授权，不直接覆盖在线库。
+
+2026-12-10 Proto 实测缺少 Java 与 Build Tools 配置时，真实上传返回 apk_tools_unavailable（请求 cce3a156-2878-4236-a50a-6da4e0221dfb）。补齐 OpenJDK 17 Headless、Build Tools 35.0.0、两项配置后同样本实际上传、元数据及签名回读、批准/上架成功；证据见 [APP-OPS-03](https://github.com/sanchuang-dev/jianqu-admin/issues/41#issuecomment-7573551012)。PROD 尚未执行该运行时装配或验收。
+
+
+
 ## 当前未决
 
 首次 Proto 已通过 [47304511860](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47304511860)，实际 SHA 22444c8；[47307333373](https://github.com/sanchuang-dev/jianqu-admin/actions/runs/47307333373) 验证 HTTPS 管理员登录和联调设备登记。后续升级验收、宝塔证书自动续期与 reload（首次已签发但续期链未验证）、PROD 首次管理员 bootstrap、Android 真实配对和租赁/支付联调。生产商户配置和真实交易授权独立未决。
