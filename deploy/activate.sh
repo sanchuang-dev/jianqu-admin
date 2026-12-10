@@ -76,6 +76,17 @@ cli() {
   local root="$1"; shift
   (cd "$root/apps/api"; runuser -u "$account" --preserve-environment -- "$root/runtime/node" "$@")
 }
+apk_verify() {
+  # Pass only these public tool paths. The packaged verifier uses its own
+  # temporary database, random device binding and temporary admin, never ours.
+  runuser -u "$account" -- env -i PATH=/usr/bin:/bin \
+    APP_OPS_BUILD_TOOLS_DIR="${APP_OPS_BUILD_TOOLS_DIR:?Configure Android Build Tools 35.0.0}" \
+    APP_OPS_JAVA_PATH="${APP_OPS_JAVA_PATH:?Configure Java 17 runtime}" \
+    "$node" "$release/verification/verify-release.mjs" "$release" "$@"
+}
+[[ "${APP_OPS_STORAGE_DIR:-$base/data/app-ops}" == "$base/data/app-ops" ]]
+apk_verify --apk-only
+echo BCM_APP_OPS_PREFLIGHT=PASS
 backup() {
   local root="$1"
   BUILD_ID="$(basename "$root")" cli "$root" dist/db-maintenance.js backup --output "$base/backups"
@@ -101,7 +112,10 @@ if test -n "$previous"; then
   if test -d "$db.active-clients" && test -n "$(ls -A "$db.active-clients")"; then
     echo 'Unclosed DB clients; previous release retained, operator review required'; exit 1
   fi
-  backup "$previous" >/dev/null
+  final_snapshot="$(backup "$previous" | "$node" -e 'let s="";process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>console.log(JSON.parse(s).directory))')"
+  [[ "$final_snapshot" == "$base/backups/backup-"* && -f "$final_snapshot/database.sqlite" ]]
+  BUILD_ID="$sha" cli "$release" "$release/verification/app-ops-assets.mjs" backup "$release" "$final_snapshot"
+  BUILD_ID="$sha" cli "$release" "$release/verification/app-ops-assets.mjs" verify "$release" "$final_snapshot"
   echo BCM_FINAL_BACKUP=PASS
 fi
 BUILD_ID="$sha" cli "$release" dist/cli.js migrate
@@ -170,5 +184,8 @@ test "$(stat -c '%u' "/proc/$pid")" = "$(id -u "$account")"
 tr '\0' '\n' < "/proc/$pid/environ" | grep -Fx "BUILD_ID=$sha" >/dev/null
 test "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:18082/system/runtime)" = 401
 test "$(ss -Hln -t 'sport = :18082' | awk '{print $4}' | sort -u)" = 127.0.0.1:18082
+# Prove the installed release can actually validate, upload, reject and back up
+# APKs on this host without creating any live users/assets/tasks.
+apk_verify
 echo "BCM_RUNNING_SHA=$sha ENVIRONMENT=$environment"
 echo "BCM_ADMIN_URL=https://$domain DEVICE_URL=https://$device"
