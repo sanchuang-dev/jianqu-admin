@@ -145,7 +145,8 @@ async function updateManaged(tx:Tx,row:Awaited<ReturnType<typeof findTask>> & {}
   if(row.action==='UNINSTALL'){await tx.delete(appOpsManaged).where(where);return}
   // A no-op proves the version, not the installation source.
   if(r.reason==='NO_CHANGE')return
-  const t=target(row)!
-  await tx.insert(appOpsManaged).values({deviceId:row.deviceId,credentialId:row.credentialId,appId:row.appId,versionCode:t.versionCode,signerSha256:t.signerSha256})
-    .onConflictDoUpdate({target:[appOpsManaged.deviceId,appOpsManaged.credentialId,appOpsManaged.appId],set:{versionCode:t.versionCode,signerSha256:t.signerSha256}})
+  const o=r.observation!
+  const installed={versionCode:o.versionCode!,signerSha256:o.signerSha256!}
+  await tx.insert(appOpsManaged).values({deviceId:row.deviceId,credentialId:row.credentialId,appId:row.appId,...installed})
+    .onConflictDoUpdate({target:[appOpsManaged.deviceId,appOpsManaged.credentialId,appOpsManaged.appId],set:installed})
 }

@@ -121,7 +121,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     const asset = join(config.appOpsStorageDir, 'TEST', app.appId, first.versionId + '.apk')
     expect((await stat(asset)).size).toBe(first.sizeBytes)
 
-    for (const fixture of ['wrong-package.apk', 'test-only.apk', 'split.apk', 'broken.apk', 'different-signer.apk']) {
+    for (const fixture of ['wrong-package.apk', 'test-only.apk', 'split.apk', 'broken.apk']) {
       const rejected = await upload(app.appId, fixture, auth)
       expect(rejected.status, fixture).toBe(400)
       expect((await rejected.json()).error.code, fixture).toBe('apk_invalid')
@@ -158,6 +158,13 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     const secondApproved = await request('/app-ops/versions/' + second.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)
     expect(secondApproved.status).toBe(200)
     expect((await request('/app-ops/apps/' + app.appId + '/distribution', 'PUT', { listed: true, currentVersionId: second.versionId }, auth)).status).toBe(200)
+
+    const next = await upload(app.appId, 'different-signer.apk', auth)
+    expect(next.status).toBe(201)
+    const third = appOpsVersionSchema.parse(await next.json())
+    expect(third.versionCode).toBe(103)
+    expect(third.signerSha256).not.toBe(signerA)
+    expect((await request('/app-ops/versions/' + third.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)).status).toBe(200)
 
     const audit = auditListSchema.parse(await (await request('/system/audit?action=app.version.upload&pageSize=100', 'GET', undefined, auth)).json())
     expect(audit.total).toBeGreaterThanOrEqual(2)
@@ -205,7 +212,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     expect(cleaned).toBe(true)
   }, 15_000)
 
-  it('withdraws an unapproved wrong signer without pinning future versions', async () => {
+  it('withdraws an unapproved higher version without pinning future versions', async () => {
     const { request, auth, upload } = await setup()
     const created = await request('/app-ops/apps', 'POST', {
       packageName: 'com.example.appops', kind: 'THIRD_PARTY', displayName: 'Recovery fixture',
@@ -215,7 +222,7 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     const wrong = await upload(app.appId, 'different-signer.apk', auth)
     expect(wrong.status).toBe(201)
     const version = appOpsVersionSchema.parse(await wrong.json())
-    expect((await upload(app.appId, 'valid-third-party.apk', auth)).status).toBe(400)
+    expect((await upload(app.appId, 'valid-third-party.apk', auth)).status).toBe(409)
     expect((await request('/app-ops/versions/' + version.versionId + '/status', 'PUT', { status: 'WITHDRAWN' }, auth)).status).toBe(200)
     const corrected = await upload(app.appId, 'valid-third-party.apk', auth)
     expect(corrected.status).toBe(201)
@@ -228,8 +235,29 @@ describe('APP-OPS-03 app asset registry on real SQLite and HTTP', () => {
     expect(accepted.versionId).not.toBe(discarded.versionId)
     expect(accepted.versionCode).toBe(discarded.versionCode)
     expect((await request('/app-ops/versions/' + accepted.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)).status).toBe(200)
-    expect((await upload(app.appId, 'different-signer.apk', auth)).status).toBe(400)
+    expect((await upload(app.appId, 'different-signer.apk', auth)).status).toBe(201)
   }, 30_000)
+
+  it('accepts real V2-only, V3 rotation and SDK-targeted V3.1 signatures', async () => {
+    const { request, auth, upload } = await setup()
+    const created = await request('/app-ops/apps', 'POST', {
+      packageName: 'com.example.appops.rotation', kind: 'THIRD_PARTY', displayName: 'Signature regression',
+      source: 'isolated fixture', distributionAuthorization: 'internal test only',
+    }, auth)
+    expect(created.status).toBe(201)
+    const app = appOpsAppSchema.parse(await created.json())
+    const versions = []
+    for (const fixture of ['signature-v2.apk', 'signature-rotation.apk', 'signature-v31.apk']) {
+      const response = await upload(app.appId, fixture, auth)
+      expect(response.status, fixture).toBe(201)
+      const version = appOpsVersionSchema.parse(await response.json())
+      expect((await request('/app-ops/versions/' + version.versionId + '/status', 'PUT', { status: 'APPROVED' }, auth)).status, fixture).toBe(200)
+      versions.push(version)
+    }
+    expect(versions.map(v => v.versionCode)).toEqual([101, 102, 103])
+    expect(versions[0]!.signerSha256).not.toBe(versions[1]!.signerSha256)
+    expect(versions[2]!.signerSha256).toBe(versions[0]!.signerSha256)
+  }, 60_000)
 
   it('fails closed when the official APK tools are not configured', async () => {
     const { config, request, auth, upload } = await setup(false)
