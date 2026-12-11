@@ -27,6 +27,38 @@ bcm-api.proto.3cgroup.cn {
     uri strip_prefix /api
     reverse_proxy 127.0.0.1:18082
   }
+  @appOpsCatalog {
+    method GET
+    path /api/device/v1/app-ops/catalog
+  }
+  @appOpsPoll {
+    method POST
+    path /api/device/v1/app-ops/poll
+  }
+  @appOpsRead {
+    method GET
+    path_regexp appOpsRead ^/api/device/v1/app-ops/tasks/[0-9a-fA-F-]{36}(/apk)?$
+  }
+  @appOpsWrite {
+    method POST
+    path_regexp appOpsWrite ^/api/device/v1/app-ops/tasks/[0-9a-fA-F-]{36}/(authorize|receipts)$
+  }
+  handle @appOpsCatalog {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @appOpsPoll {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @appOpsRead {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @appOpsWrite {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
   @enroll {
     method POST
     path /api/device/v1/enroll

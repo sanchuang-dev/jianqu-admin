@@ -27,6 +27,9 @@ const OrdersPage = lazy(() => import('../features/rental/OrdersPage').then(modul
 const PaymentChannelPage = lazy(() => import('../features/rental/PaymentChannelPage').then(module => ({ default: module.PaymentChannelPage })))
 const LeasesPage = lazy(() => import('../features/rental/LeasesPage').then(module => ({ default: module.LeasesPage })))
 
+const AppAssetsPage = lazy(() => import('../features/app-ops/AppAssetsPage').then(m => ({ default: m.AppAssetsPage })))
+const DeviceOpsPage = lazy(() => import('../features/app-ops/DeviceOpsPage').then(m => ({ default: m.DeviceOpsPage })))
+
 export function App() {
   const client = useQueryClient()
   const session = useQuery({ queryKey: sessionKey, queryFn: ({ signal }) => readSession(signal) })
@@ -58,6 +61,8 @@ export function App() {
   return <AdminAuthProvider value={{ session: value, busy: signOut.isPending, error: shouldPresentError(signOut.error) ? errorMessage(signOut.error) : null, onLogout: async () => { await signOut.mutateAsync(value.csrfToken).catch(() => undefined) } }}>
     <Routes><Route element={<AppShell key={value.user.id} />}>
       <Route index element={<OverviewPage session={value} />} />
+      <Route path="apps" element={<Suspense fallback={<Spin />}><AppAssetsPage session={value} /></Suspense>} />
+      <Route path="device-ops" element={<Suspense fallback={<Spin />}><DeviceOpsPage key={value.user.id} session={value} /></Suspense>} />
       <Route path="devices" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><DevicesPage session={value} /></Suspense>} />
       <Route path="rental/plans" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><PlansPage session={value} /></Suspense>} />
       <Route path="rental/orders" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><OrdersPage session={value} /></Suspense>} />

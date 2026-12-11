@@ -76,5 +76,20 @@ if [[ "$target" == test ]]; then
   probe 404 GET /api/device/v1/rental-plans "$admin"
   echo BCM_RENT_INGRESS_ISOLATION=PASS
 fi
+app_ops_probe() {
+  local expected="$1" method="$2" path="$3" origin="$4"
+  test "$(curl -sS --max-time 15 -X "$method" -H "X-Jianqu-Environment: $target_upper" -o /dev/null -w '%{http_code}' "https://$origin$path")" = "$expected"
+}
+target_upper="${target^^}"
+sample=00000000-0000-4000-8000-000000000001
+app_ops_probe 401 GET /api/device/v1/app-ops/catalog "$device"
+app_ops_probe 401 POST /api/device/v1/app-ops/poll "$device"
+app_ops_probe 401 GET "/api/device/v1/app-ops/tasks/$sample" "$device"
+app_ops_probe 401 GET "/api/device/v1/app-ops/tasks/$sample/apk" "$device"
+app_ops_probe 401 POST "/api/device/v1/app-ops/tasks/$sample/receipts" "$device"
+app_ops_probe 404 GET /api/device/v1/app-ops/catalog "$admin"
+app_ops_probe 404 GET /api/app-ops/apps "$device"
+app_ops_probe 404 POST /api/device/v1/app-ops/catalog "$device"
+echo BCM_APP_OPS_INGRESS_ISOLATION=PASS
 remote "rm -rf -- '$stage'"
 echo "BCM_HTTPS_VERIFIED_SHA=$sha target=$target"

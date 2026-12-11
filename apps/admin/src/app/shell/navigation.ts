@@ -24,6 +24,8 @@ export const HOME_ICON: NavIconKey = 'workbench'
 export const NAV_GROUPS: readonly NavGroup[] = [
   { key: 'business', label: '业务管理', icon: 'business', pages: [
     { key: '/devices', label: '设备管理' },
+    { key: '/apps', label: '应用管理' },
+    { key: '/device-ops', label: '设备运维' },
     { key: '/records', label: '记录管理' },
   ] },
   { key: 'rental', label: '租赁与交易', icon: 'business', pages: [

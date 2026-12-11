@@ -27,6 +27,20 @@ jobs:
       - name: Validate deployment scripts
         if: runner.os == 'Linux'
         run: bash -n deploy/activate.sh && bash -n deploy/publish.sh && bash -n deploy/ingress/apply.sh
+      - name: Select official APK validation tools
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          $tools = Join-Path $sdk 'build-tools/35.0.0'
+          $aapt = Join-Path $tools $(if ($IsWindows) { 'aapt2.exe' } else { 'aapt2' })
+          if (!(Test-Path $aapt)) {
+            & sdkmanager 'build-tools;35.0.0'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $java = Join-Path $env:JAVA_HOME $(if ($IsWindows) { 'bin/java.exe' } else { 'bin/java' })
+          if (!(Test-Path $aapt) -or !(Test-Path (Join-Path $tools 'lib/apksigner.jar')) -or !(Test-Path $java)) { throw 'Official Android APK tools missing' }
+          "APP_OPS_BUILD_TOOLS_DIR=$tools" >> $env:GITHUB_ENV
+          "APP_OPS_JAVA_PATH=$java" >> $env:GITHUB_ENV
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm smoke
@@ -76,7 +90,7 @@ jobs:
     needs: check
     if: github.repository == 'sanchuang-dev/jianqu-admin' && github.event_name == 'push' && (github.ref_name == 'test' || github.ref_name == 'prod')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     concurrency:
       group: bcm-publish-${{ github.ref_name }}
       cancel-in-progress: false

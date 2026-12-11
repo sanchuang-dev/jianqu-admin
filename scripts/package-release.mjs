@@ -35,4 +35,13 @@ const metadata = { version, sourceSha: sha, nodeVersion: process.version, platfo
 const json = JSON.stringify(metadata, null, 2) + '\n'
 writeFileSync(join(bundle, 'release-meta.json'), json)
 writeFileSync(join(admin, 'build-meta.json'), json)
+const verification = join(bundle, 'verification')
+mkdirSync(join(verification, 'apk'), { recursive: true })
+for (const name of ['verify-release.mjs', 'app-ops-assets.mjs']) {
+  cpSync(join(root, 'scripts', name), join(verification, name))
+}
+// Existing inert, test-signed samples only; never ship signing keys or app test suites.
+for (const name of ['valid-third-party.apk', 'broken.apk']) {
+  cpSync(join(root, 'apps/api/test/fixtures/apk', name), join(verification, 'apk', name))
+}
 console.log('RELEASE_PACKAGE_SHA=' + sha + ' VERSION=' + version)

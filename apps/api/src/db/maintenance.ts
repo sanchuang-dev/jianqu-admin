@@ -82,6 +82,15 @@ function verifyLineage(db: DatabaseSync): number {
         if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=?").get(trigger)) throw new Error('Required application trigger missing: ' + trigger)
       }
     }
+    if (entry.tag === '0014_app_ops_tasks') {
+      for (const table of ['app_ops_tasks','app_ops_events','app_ops_contacts','app_ops_managed']) {
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) throw new Error('Required application table missing: ' + table)
+      }
+      for (const trigger of ['app_ops_task_identity_immutable','app_ops_task_terminal','app_ops_disable','app_ops_credential_revoke','app_ops_device_disable','app_ops_unlist','app_ops_withdraw']) {
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name=?").get(trigger)) throw new Error('Required application trigger missing: ' + trigger)
+      }
+      if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='app_ops_one_active_task'").get()) throw new Error('Required application index missing: app_ops_one_active_task')
+    }
     if (entry.tag === '0004_device_registry' && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='devices'").get()) {
       throw new Error('Required application table missing: devices')
     }

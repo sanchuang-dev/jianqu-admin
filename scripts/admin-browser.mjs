@@ -1,3 +1,4 @@
+import {checkAppOpsBrowser,checkAppOpsOperator} from './app-ops-browser.mjs'
 import { chromium, expect } from '@playwright/test'
 import { checkAccountsBrowser } from './accounts-browser.mjs'
 import { checkAuditBrowser } from './audit-browser.mjs'
@@ -56,6 +57,7 @@ export async function checkAdminBrowser(origin, password) {
     await checkDevicesBrowser(page, origin, password)
     await checkPairingBrowser(page, origin)
     await checkPaymentCandidateBrowser(page, origin)
+    const appOpsDeviceId=await checkAppOpsBrowser(page,origin)
     await page.goto(origin + '/system/runtime')
     await expect(page.getByText('后台版本', { exact: true })).toBeVisible()
     const runtimeResponse = await page.request.get(origin + '/api/system/runtime')
@@ -87,6 +89,7 @@ export async function checkAdminBrowser(origin, password) {
     await page.goto(origin + '/rental/payment-channel')
     await expect(page.getByText('没有访问权限', { exact: true })).toBeVisible()
     expect((await page.request.get(origin + '/api/rental/payment-channel')).status()).toBe(403)
+    await checkAppOpsOperator(page,origin,appOpsDeviceId)
     const auditDenied = await page.request.get(origin + '/api/system/audit')
     expect(auditDenied.status()).toBe(403)
     if (errors.length) throw new Error('Browser page errors: ' + errors.join('; '))
