@@ -210,7 +210,7 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
     try {
       let meta: ApkMetadata
       try {
-        meta = await inspectApk(uploaded.tempPath, config)
+        meta = await inspectApk(uploaded.tempPath, config, app.kind === 'LAUNCHER')
       } catch (error) {
         if (error instanceof ApkToolsUnavailable) return fail(c, 'apk_tools_unavailable')
       if (error instanceof ApkValidationError) return fail(c, 'apk_invalid')
@@ -221,10 +221,9 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
         if (!config.launcherPackage || !config.launcherSignerSha256) return fail(c, 'not_found')
         if (meta.signerSha256 !== config.launcherSignerSha256 || app.packageName !== config.launcherPackage) return fail(c, 'apk_invalid')
       }
-      const existing = await run(false, () => db.select({ versionCode: appOpsVersions.versionCode, signerSha256: appOpsVersions.signerSha256, status: appOpsVersions.status, approvedAt: appOpsVersions.approvedAt }).from(appOpsVersions).where(eq(appOpsVersions.appId, app.id)))
+      const existing = await run(false, () => db.select({ versionCode: appOpsVersions.versionCode, status: appOpsVersions.status, approvedAt: appOpsVersions.approvedAt }).from(appOpsVersions).where(eq(appOpsVersions.appId, app.id)))
       if (existing.length > 0) {
         const trusted = existing.filter(row => row.status !== 'WITHDRAWN' || row.approvedAt !== null)
-        if (trusted.some(row => row.signerSha256 !== meta.signerSha256)) return fail(c, 'apk_invalid')
         if (trusted.some(row => row.versionCode === meta.versionCode)) return fail(c, 'conflict')
         if (trusted.some(row => row.versionCode > meta.versionCode)) return fail(c, 'conflict')
       }
@@ -300,7 +299,7 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
     if (!app) return fail(c, 'not_found')
     if (app.kind === 'LAUNCHER' && !launcherReady({ ...row, packageName: app.packageName, kind: app.kind })) return fail(c, 'not_found')
     try {
-      const meta = await inspectApk(appOpsAssetPath(config, row.appId, row.id), config)
+      const meta = await inspectApk(appOpsAssetPath(config, row.appId, row.id), config, app.kind === 'LAUNCHER')
       if (!matchesMetadata(meta, row)) return fail(c, 'apk_invalid')
     } catch (error) {
       if (error instanceof ApkToolsUnavailable) return fail(c, 'apk_tools_unavailable')

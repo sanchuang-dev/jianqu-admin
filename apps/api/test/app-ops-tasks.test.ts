@@ -111,6 +111,31 @@ describe('APP-OPS-04 single-device task lifecycle on real HTTP and SQLite',()=>{
     expect((await req(up+'/receipts','POST',receipt(4,'SUCCEEDED',observation('ABSENT')),d.headers)).status).toBe(200)
     expect((await req(admin,'POST',{...uninstall,taskId:randomUUID()},auth)).status).toBe(409)
   },60000)
+  it('leaves third-party upgrade compatibility to Android and records the effective installed certificate',async()=>{
+    const {req,auth,device,asset,enable}=await setup()
+    const d=await device(),{app,version}=await asset('com.example.appops.rotation','THIRD_PARTY','signature-v31.apk')
+    const effective='ef1bb9ef7cf13b7ef2a2a0b797c37b92a58e01d89b69005918e0aa671dc70a44'
+    expect(version.signerSha256).not.toBe(effective)
+    await enable(d.id)
+    const body={taskId:randomUUID(),deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'UPDATE'}
+    const admin='/app-ops/tasks',path=prefix+'/tasks/'+body.taskId
+    const previous=observation('INSTALLED',102,effective,app.packageName)
+    const installed=observation('INSTALLED',103,effective,app.packageName)
+    expect((await req(admin,'POST',body,auth)).status).toBe(201)
+    expect((await req(prefix+'/poll','POST',{...poll([previous]),androidApi:33},d.headers)).status).toBe(200)
+    const send=(r:unknown)=>req(path+'/receipts','POST',r,d.headers)
+    expect((await send(receipt(1,'READY',previous))).status).toBe(200)
+    expect((await req(path+'/authorize','POST',{eventId:randomUUID(),expectedEventSeq:1},d.headers)).status).toBe(200)
+    expect((await send(receipt(2,'SUBMITTED',null,{sessionId:42}))).status).toBe(200)
+    expect((await send(receipt(3,'VERIFYING',null,{sessionId:42}))).status).toBe(200)
+    expect((await send(receipt(4,'SUCCEEDED',installed,{sessionId:42}))).status).toBe(409)
+    expect((await send(receipt(4,'SUCCEEDED',installed,{sessionId:43,systemStatus:0}))).status).toBe(409)
+    expect((await send(receipt(4,'SUCCEEDED',installed,{sessionId:42,systemStatus:0}))).status).toBe(200)
+    const uninstall={...body,taskId:randomUUID(),versionId:null,action:'UNINSTALL'}
+    expect((await req(admin,'POST',uninstall,auth)).status).toBe(201)
+    const result=await req(prefix+'/poll','POST',{...poll([installed]),androidApi:33},d.headers)
+    expect(appOpsPollResultSchema.parse(await result.json()).task).toMatchObject({expectedInstalledVersionCode:103,expectedSignerSha256:effective})
+  },60000)
   it('revocation quarantines authorized work and prevents a new credential inheriting it',async()=>{
     const {req,auth,device,asset,enable,enroll}=await setup();const d=await device(),{app,version}=await asset()
     await enable(d.id);const body={taskId:randomUUID(),deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'INSTALL'}

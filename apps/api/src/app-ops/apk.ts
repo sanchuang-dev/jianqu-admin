@@ -39,20 +39,7 @@ async function tool(executable: string, args: string[]) {
     return invalid('official APK tool rejected input')
   }
 }
-async function noRotation(java: string, jar: string, path: string) {
-  try {
-    await execute(java, ['-jar', jar, 'lineage', '--in', path, '--print-certs'], options)
-  } catch (error) {
-    if (missingTool(error)) throw new ApkToolsUnavailable('APK validation tool unavailable')
-    const result = error as { code?: number; stdout?: string; stderr?: string }
-    // Pinned apksigner 35.0.0 explicitly reports absence of a lineage.
-    if (result.code === 1 && (result.stdout + '\n' + result.stderr).includes('The provided APK does not contain a valid lineage.')) return
-    return invalid('could not establish absence of signing lineage')
-  }
-  return invalid('signing rotation is unsupported')
-}
-
-export async function inspectApk(path: string, config: Config): Promise<ApkMetadata> {
+export async function inspectApk(path: string, config: Config, fixedSigner = false): Promise<ApkMetadata> {
   const info = await stat(path)
   if (!info.isFile() || info.size < 22 || info.size > MAX_APK_BYTES) return invalid('invalid APK file size')
   if (!config.appOpsBuildToolsDir || !config.appOpsJavaPath) throw new ApkToolsUnavailable('APK tools not configured')
@@ -78,12 +65,17 @@ export async function inspectApk(path: string, config: Config): Promise<ApkMetad
   if (!minLine && /^minSdkVersion:/m.test(badging)) return invalid('invalid minSdk')
   const minSdk = minLine ? Number(minLine[1]) : 1
   if (!Number.isSafeInteger(minSdk) || minSdk < 1) return invalid('invalid minSdk')
-  const verified = await tool(java, ['-jar', jar, 'verify', '--min-sdk-version', String(Math.max(30, minSdk)), '--verbose', '--print-certs', path])
+  const api = String(Math.max(30, minSdk))
+  const args = ['-jar', jar, 'verify', '--min-sdk-version', api]
+  let verified = await tool(java, [...args, '--verbose', '--print-certs', path])
+  // V3.1 can report different effective certificates by SDK range. Keep a reference
+  // fingerprint for the minimum supported OS, after verification over the entire range.
+  if (/^Signer \(minSdkVersion=/m.test(verified)) {
+    if (fixedSigner) return invalid('Launcher requires its configured fixed signer')
+    verified = await tool(java, [...args, '--max-sdk-version', api, '--verbose', '--print-certs', path])
+  }
   const signer = /^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})\s*$/m.exec(verified)
-  if ([...verified.matchAll(/^Number of signers:/gm)].length !== 1 || [...verified.matchAll(/^Signer #\d+ certificate SHA-256 digest:/gm)].length !== 1 || !/^Number of signers: 1\s*$/m.test(verified) || !signer ||
-      !/^Verified using v[23] scheme .*: true\s*$/m.test(verified) ||
-      /^Verified using v3\.1 scheme .*: true\s*$/m.test(verified)) return invalid('unsupported signing scheme or signer count')
-  await noRotation(java, jar, path)
+  if ([...verified.matchAll(/^Number of signers:/gm)].length !== 1 || [...verified.matchAll(/^Signer #\d+ certificate SHA-256 digest:/gm)].length !== 1 || !/^Number of signers: 1\s*$/m.test(verified) || !signer) return invalid('unsupported signer count')
   const abiLine = /^native-code:\s*(.*)$/m.exec(badging)
   const abis = [...new Set([...((abiLine?.[1] ?? '').matchAll(/'([A-Za-z0-9_-]{1,32})'/g))].map(match => match[1]!))].sort()
   if (abis.length > 16 || (abiLine && !abis.length)) return invalid('invalid native ABI')
