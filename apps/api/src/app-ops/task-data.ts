@@ -76,6 +76,6 @@ export async function mayAuthorize(db:Reader,config:Config,row:TaskRow){
   if(!t||t.minSdk>cap.androidApi||(t.abis.length&&!t.abis.some(a=>cap.abis.includes(a))))return false
   if(row.action==='SELF_UPDATE'&&(!cap.owner||cap.launcherVersionCode>=t.versionCode))return false
   if(row.action==='INSTALL')return o?.state==='ABSENT'
-  return o?.state==='INSTALLED'&&o.signerSha256===t.signerSha256&&o.versionCode!==null&&o.versionCode<t.versionCode
+  return o?.state==='INSTALLED'&&o.versionCode!==null&&o.versionCode<t.versionCode&&(row.action!=='SELF_UPDATE'||o.signerSha256===t.signerSha256)
 }
 export const allowedActor = async(db:Reader,guard:ReturnType<typeof import('../auth/session.js').actorGuard>)=>(await db.get<{allowed:number}>(sql`select case when ${guard} then 1 else 0 end as allowed`))?.allowed===1

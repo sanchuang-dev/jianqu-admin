@@ -48,7 +48,10 @@ export function validateReceipt(row:TaskRow,r:AppOpsReceipt):boolean {
   if(!o)return false
   if(r.reason!=='NO_CHANGE'&&r.systemStatus!==null&&r.systemStatus!==0)return false
   if(row.action==='UNINSTALL')return o.state==='ABSENT'&&row.expectedSigner!==null&&row.expectedVersion!==null
-  if(!t||o.state!=='INSTALLED'||o.versionCode!==t.versionCode||o.signerSha256!==t.signerSha256)return false
+  if(!t||o.state!=='INSTALLED'||o.versionCode!==t.versionCode)return false
+  // The exact approved bytes were submitted to Android. A native success can report the
+  // effective signer for this OS; a no-op or self-update must still match the recorded signer.
+  if(o.signerSha256!==t.signerSha256&&(r.reason==='NO_CHANGE'||row.action==='SELF_UPDATE'||r.systemStatus!==0||row.sessionId===null||r.sessionId!==row.sessionId))return false
   if(row.action==='SELF_UPDATE'){
     const h=r.health
     return !!h&&h.launcherVersionCode===t.versionCode&&h.owner&&h.home&&h.credentialUsable&&h.recoveredTaskId===row.id
