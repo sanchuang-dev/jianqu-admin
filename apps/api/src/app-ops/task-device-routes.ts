@@ -1,11 +1,11 @@
 import {Hono,type Context} from 'hono'
-import {and,eq} from 'drizzle-orm'
+import {and,eq,or,isNotNull} from 'drizzle-orm'
 import {z} from 'zod'
-import {deviceTokenSchema,appOpsPollSchema,appOpsPollResultSchema,appOpsCatalogSchema,appOpsDeviceTaskResultSchema,appOpsAuthorizeSchema,appOpsAuthorizeResultSchema,appOpsReceiptSchema,type AppOpsReceipt} from '@starter/contracts'
+import {deviceTokenSchema,appOpsPollSchema,appOpsPollResultSchema,appOpsCatalogSchema,appOpsClassifiedCatalogSchema,appOpsDeviceTaskResultSchema,appOpsAuthorizeSchema,appOpsAuthorizeResultSchema,appOpsReceiptSchema,type AppOpsReceipt} from '@starter/contracts'
 import type {Database} from '../db/client.js'
 import type {Config} from '../config.js'
 import type {connectionGate} from '../db/connection-gate.js'
-import {appOpsApps,appOpsVersions,appOpsTasks,appOpsEvents,appOpsManaged} from '../db/schema.js'
+import {appOpsApps,appOpsVersions,appOpsTasks,appOpsEvents,appOpsManaged,appOpsFunctionalCategories} from '../db/schema.js'
 import {authenticatedDevice} from '../devices/identity-service.js'
 import {fail,invalidInput,jsonInput,type Env} from '../http.js'
 import {deviceTask,target,terminal,validateReceipt} from './task-state.js'
@@ -36,6 +36,16 @@ export function taskDeviceRoutes(db:Database,config:Config,run:ReturnType<typeof
   }
   routes.get('/catalog',c=>run(false,async()=>{
     const a=await access(c,db);if(a instanceof Response)return a
+    const view=c.req.query('view')
+    if(view!==undefined&&view!=='classified')return fail(c,'invalid_input')
+    if(view==='classified'){
+      const category=appOpsFunctionalCategories
+      const rows=await db.select({appId:appOpsApps.id,packageName:appOpsApps.packageName,displayName:appOpsApps.displayName,iconUrl:appOpsApps.iconUrl,description:appOpsApps.description,category:appOpsApps.category,sortOrder:appOpsApps.sortOrder,versionId:appOpsVersions.id,versionCode:appOpsVersions.versionCode,functionalCategory:{categoryId:category.id,name:category.name,column:category.column,sortOrder:category.sortOrder}})
+        .from(appOpsApps).innerJoin(appOpsVersions,eq(appOpsApps.currentVersionId,appOpsVersions.id)).leftJoin(category,eq(appOpsApps.functionalCategoryId,category.id))
+        .where(and(eq(appOpsApps.kind,'THIRD_PARTY'),eq(appOpsApps.listed,true),eq(appOpsVersions.status,'APPROVED'),or(eq(appOpsApps.category,'LIFE_BENEFITS'),isNotNull(category.column))))
+        .orderBy(category.sortOrder,appOpsApps.sortOrder,appOpsApps.id)
+      return c.json(appOpsClassifiedCatalogSchema.parse({...envelope(a),apps:rows}))
+    }
     const rows=await db.select({appId:appOpsApps.id,packageName:appOpsApps.packageName,displayName:appOpsApps.displayName,iconUrl:appOpsApps.iconUrl,description:appOpsApps.description,category:appOpsApps.category,sortOrder:appOpsApps.sortOrder,versionId:appOpsVersions.id,versionCode:appOpsVersions.versionCode}).from(appOpsApps).innerJoin(appOpsVersions,eq(appOpsApps.currentVersionId,appOpsVersions.id)).where(and(eq(appOpsApps.kind,'THIRD_PARTY'),eq(appOpsApps.category,'LIFE_BENEFITS'),eq(appOpsApps.listed,true),eq(appOpsVersions.status,'APPROVED'))).orderBy(appOpsApps.sortOrder,appOpsApps.id)
     return c.json(appOpsCatalogSchema.parse({...envelope(a),apps:rows}))
   }))
