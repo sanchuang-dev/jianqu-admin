@@ -10,7 +10,7 @@ import {readSession,validWrite,actorGuard,type VerifiedSession} from '../auth/se
 import {auditFailures} from '../audit/service.js'
 import {fail,invalidInput,jsonInput,type Env} from '../http.js'
 import {randomUUID} from 'node:crypto'
-import {adminTask,beforePermit,terminal} from './task-state.js'
+import {adminTask,beforePermit,terminal,target} from './task-state.js'
 import {allowedActor,contact,currentCredential,currentTask,deviceRow,findTask,taskInput,type Tx} from './task-data.js'
 
 const uuid=z.uuid()
@@ -53,7 +53,7 @@ export function taskAdminRoutes(db:Database,config:Config,run:ReturnType<typeof 
       return db.transaction(async tx=>{
         if(!await allowedActor(tx,actorGuard(actor)))return fail(c,'forbidden')
         const prior=await findTask(tx,v.taskId)
-        if(prior)return prior.deviceId===v.deviceId&&prior.appId===v.appId&&prior.action===v.action&&prior.versionId===v.versionId?c.json(adminTask(prior)):fail(c,'conflict')
+        if(prior)return prior.deviceId===v.deviceId&&prior.appId===v.appId&&prior.action===v.action&&prior.versionId===v.versionId&&(target(prior)?.forcePrompt===true)===(v.forcePrompt===true)?c.json(adminTask(prior)):fail(c,'conflict')
         const d=await deviceRow(tx,v.deviceId),credential=await currentCredential(tx,v.deviceId)
         if(!d)return fail(c,'not_found')
         if(!d.appOpsEnabled||d.status!=='enabled'||!credential)return fail(c,'forbidden')

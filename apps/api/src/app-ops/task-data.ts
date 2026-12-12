@@ -29,7 +29,7 @@ export async function taskInput(db:Reader,config:Config,input:AppOpsTaskCreate,c
   const v=input.versionId?await versionRow(db,input.versionId):null
   if(!v||v.appId!==app.id||v.status!=='APPROVED'||!app.listed)return null
   if(app.kind==='LAUNCHER'&&(app.packageName!==config.launcherPackage||v.signerSha256!==config.launcherSignerSha256))return null
-  const t=appOpsTargetSchema.parse({versionCode:v.versionCode,versionName:v.versionName,sizeBytes:v.sizeBytes,sha256:v.sha256,signerSha256:v.signerSha256,minSdk:v.minSdk,abis:JSON.parse(v.abis)})
+  const t=appOpsTargetSchema.parse({versionCode:v.versionCode,versionName:v.versionName,sizeBytes:v.sizeBytes,sha256:v.sha256,signerSha256:v.signerSha256,minSdk:v.minSdk,abis:JSON.parse(v.abis),...(input.forcePrompt ? {forcePrompt:true} : {})})
   return {packageName:app.packageName,target:JSON.stringify(t),expectedVersion:null,expectedSigner:null}
 }
 

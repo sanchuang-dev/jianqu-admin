@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {Alert,Button,Descriptions,Form,Modal,Pagination,Select,Space,Typography} from 'antd'
+import {Alert,Button,Checkbox,Descriptions,Form,Modal,Pagination,Select,Space,Typography} from 'antd'
 import {useQuery,useQueryClient} from '@tanstack/react-query'
 import {appOpsTaskCreateSchema,type AppOpsApp,type AppOpsTaskCreate,type AppOpsVersion,type Session} from '@starter/contracts'
 import {api} from '../../shared/api'
@@ -8,7 +8,7 @@ import {actionLabels,observationLabels,date} from './display'
 
 type DeviceDetail=Awaited<ReturnType<typeof api.getDeviceAppOps>>
 type Device=Awaited<ReturnType<typeof api.getDevice>>
-type Choice={action:AppOpsTaskCreate['action'];appId:string;versionId?:string}
+type Choice={action:AppOpsTaskCreate['action'];appId:string;versionId?:string;forcePrompt?:boolean}
 export function CreateTaskDialog({session,device,detail,onClose}:{session:Session;device:Device;detail:DeviceDetail;onClose:()=>void}){
  const qc=useQueryClient(),feedback=useOperationFeedback(),guard=useSubmitGuard()
  const key=['account',session.user.id,'app-ops'] as const
@@ -35,7 +35,7 @@ export function CreateTaskDialog({session,device,detail,onClose}:{session:Sessio
  function prepare(values:Choice){
   if(!canWrite||!app||values.appId!==app.appId||!values.action)return
   if(values.action!=='UNINSTALL'&&(!version||version.versionId!==values.versionId||version.status!=='APPROVED'))return
-  const result=appOpsTaskCreateSchema.safeParse({taskId:crypto.randomUUID(),deviceId:device.deviceId,action:values.action,appId:app.appId,versionId:values.action==='UNINSTALL'?null:values.versionId})
+  const result=appOpsTaskCreateSchema.safeParse({taskId:crypto.randomUUID(),deviceId:device.deviceId,action:values.action,appId:app.appId,versionId:values.action==='UNINSTALL'?null:values.versionId,...(values.action==='SELF_UPDATE'&&values.forcePrompt?{forcePrompt:true}:{})})
   if(result.success){setError(null);setAttempted(false);setDraft(result.data)}
  }
  async function submit(){
@@ -56,9 +56,10 @@ export function CreateTaskDialog({session,device,detail,onClose}:{session:Sessio
  <Form.Item name="appId" label="目标应用" rules={[{required:true,message:'请选择应用'}]}><Select virtual={false} showSearch={{filterOption:false,onSearch:v=>{setSearch(v);setAppPage(1)}}} placeholder="搜索名称或包名" loading={apps.isFetching} popupRender={menu=><>{menu}{(apps.data?.total??0)>20&&<div style={{padding:8}} onMouseDown={e=>e.preventDefault()}><Pagination simple size="small" current={appPage} pageSize={20} total={apps.data?.total??0} onChange={setAppPage}/></div>}</>} options={options.map(a=>({value:a.appId,label:a.displayName+' · '+a.packageName}))} onChange={id=>{setApp(options.find(a=>a.appId===id)??null);setVersion(null);form.setFieldValue('versionId',undefined);setVersionPage(1)}}/></Form.Item>
 
  {action!=='UNINSTALL'&&<><RequestAlert error={versions.error} onRetry={()=>void versions.refetch()}/><Form.Item name="versionId" label="目标版本" rules={[{required:true,message:'请选择已批准版本'}]}><Select virtual={false} disabled={!app} loading={versions.isFetching&&!!app} popupRender={menu=><>{menu}{(versions.data?.total??0)>20&&<div style={{padding:8}} onMouseDown={e=>e.preventDefault()}><Pagination simple size="small" current={versionPage} pageSize={20} total={versions.data?.total??0} onChange={setVersionPage}/></div>}</>} options={versionOptions.map(v=>({value:v.versionId,label:v.versionName+' ('+v.versionCode+')'}))} onChange={id=>setVersion(versionOptions.find(v=>v.versionId===id)??null)}/></Form.Item></>}
+ {action==='SELF_UPDATE'&&<Form.Item name="forcePrompt" valuePropName="checked" preserve={false}><Checkbox>即使是补丁版本，也强制提示升级</Checkbox></Form.Item>}
  {app&&<Typography.Paragraph>最近观测：{observation?observationLabels[observation.state]+(observation.versionCode?' · '+observation.versionCode:''):'暂无记录'}</Typography.Paragraph>}
  {action==='UNINSTALL'&&<Alert type="warning" title="仅可卸载平台托管的应用。"/>}
- </Form></div>{draft&&<><Descriptions column={1} size="small" items={[{key:'action',label:'操作',children:actionLabels[draft.action]},{key:'app',label:'应用',children:app?.displayName},{key:'target',label:'目标',children:version?version.versionName+' ('+version.versionCode+')':'受控卸载'}]} style={{marginTop:12}}/><Typography.Text type="secondary">只创建任务，不代表设备执行成功</Typography.Text></>}
+ </Form></div>{draft&&<><Descriptions column={1} size="small" items={[{key:'action',label:'操作',children:actionLabels[draft.action]},{key:'app',label:'应用',children:app?.displayName},{key:'target',label:'目标',children:version?version.versionName+' ('+version.versionCode+')':'受控卸载'},...(draft.action==='SELF_UPDATE'?[{key:'prompt',label:'升级提示',children:draft.forcePrompt?'强制提示':'按版本自动判断'}]:[])]} style={{marginTop:12}}/><Typography.Text type="secondary">只创建任务，不代表设备执行成功</Typography.Text></>}
  </Modal>
 }
 function taskLabelsSafe(status:string){return status==='QUEUED'?'待领取':'请查看任务状态'}
