@@ -9,7 +9,14 @@ const safeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 
 export const appOpsPackageNameSchema = packageName
 export const appOpsKindSchema = z.enum(['LAUNCHER', 'THIRD_PARTY'])
+// Legacy operational placement, separate from the functional classification.
 export const appOpsCategorySchema = z.enum(['LIFE_BENEFITS'])
+export const appOpsColumnSchema = z.enum(['CONTENT_AV','CONTENT_NEWS','STOREFRONT','SERVICES','CONTENT_HEALTH'])
+export const appOpsFunctionalCategoryInputSchema = z.object({name:z.string().trim().min(1).max(80),column:appOpsColumnSchema.nullable(),sortOrder:safeInteger}).strict()
+export const appOpsFunctionalCategorySchema = appOpsFunctionalCategoryInputSchema.extend({categoryId:z.uuid()})
+export const appOpsFunctionalCategoryListSchema = z.object({rows:z.array(appOpsFunctionalCategorySchema)}).strict()
+export type AppOpsFunctionalCategory = z.infer<typeof appOpsFunctionalCategorySchema>
+export type AppOpsFunctionalCategoryInput = z.infer<typeof appOpsFunctionalCategoryInputSchema>
 export const appOpsVersionStatusSchema = z.enum(['STAGED', 'APPROVED', 'WITHDRAWN'])
 
 export const appOpsAppCreateSchema = z.object({
@@ -19,6 +26,7 @@ export const appOpsAppCreateSchema = z.object({
   iconUrl: iconPath.default(null),
   description: z.string().max(1000).default(''),
   category: appOpsCategorySchema.nullable().default(null),
+  functionalCategoryId:z.uuid().nullable().default(null),
   sortOrder: safeInteger.default(0),
   source: longText,
   distributionAuthorization: longText,
@@ -29,6 +37,7 @@ export const appOpsAppEditSchema = z.object({
   iconUrl: iconPath.optional(),
   description: z.string().max(1000).optional(),
   category: appOpsCategorySchema.nullable().optional(),
+  functionalCategoryId:z.uuid().nullable().optional(),
   sortOrder: safeInteger.optional(),
   source: longText.optional(),
   distributionAuthorization: longText.optional(),
@@ -42,6 +51,7 @@ export const appOpsAppSchema = z.object({
   iconUrl: iconPath,
   description: z.string().max(1000),
   category: appOpsCategorySchema.nullable(),
+  functionalCategoryId:z.uuid().nullable().default(null),
   sortOrder: safeInteger,
   source: longText,
   distributionAuthorization: longText,
@@ -55,6 +65,7 @@ export const appOpsAppListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(160).optional(),
+  functionalCategoryId:z.union([z.uuid(),z.literal('UNCLASSIFIED')]).optional(),
 }).strict()
 
 export const appOpsAppListSchema = z.object({

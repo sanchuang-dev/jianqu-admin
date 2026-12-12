@@ -1,14 +1,14 @@
 import { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, lt, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   appOpsAppCreateSchema, appOpsAppEditSchema, appOpsAppListQuerySchema, appOpsAppListSchema, appOpsAppSchema,
   appOpsDistributionInputSchema, appOpsVersionListQuerySchema, appOpsVersionListSchema, appOpsVersionSchema,
-  appOpsVersionStatusInputSchema,
+  appOpsVersionStatusInputSchema, appOpsFunctionalCategoryInputSchema, appOpsFunctionalCategorySchema, appOpsFunctionalCategoryListSchema,
 } from '@starter/contracts'
 import { actorGuard, readSession, validWrite } from '../auth/session.js'
-import { appOpsApps, appOpsUploadLimits, appOpsVersions } from '../db/schema.js'
+import { appOpsApps, appOpsUploadLimits, appOpsVersions, appOpsFunctionalCategories } from '../db/schema.js'
 import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
 import type { Config } from '../config.js'
@@ -46,7 +46,7 @@ function stateConflict(error: unknown) {
 function publicApp(row: AppRow) {
   return appOpsAppSchema.parse({
     appId: row.id, packageName: row.packageName, kind: row.kind, displayName: row.displayName,
-    iconUrl: row.iconUrl, description: row.description, category: row.category, sortOrder: row.sortOrder,
+    iconUrl: row.iconUrl, description: row.description, category: row.category, functionalCategoryId:row.functionalCategoryId, sortOrder: row.sortOrder,
     source: row.source, distributionAuthorization: row.distributionAuthorization, listed: row.listed,
     currentVersionId: row.currentVersionId, createdAt: row.createdAt, updatedAt: row.updatedAt,
   })
@@ -89,6 +89,9 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
       && (row.signerSha256 === undefined || row.signerSha256 === config.launcherSignerSha256))
   }
 
+  routes.post('/categories',auditFailures(db,'app.category.create','app','none',run))
+  routes.put('/categories/:id',auditFailures(db,'app.category.edit','app','param',run))
+  routes.delete('/categories/:id',auditFailures(db,'app.category.delete','app','param',run))
   routes.post('/apps', auditFailures(db, 'app.create', 'app', 'none', run))
   routes.put('/apps/:appId', auditFailures(db, 'app.edit', 'app', 'none', run))
   routes.post('/apps/:appId/versions', auditFailures(db, 'app.version.upload', 'app', 'none', run))
@@ -104,12 +107,72 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
     else await run(false, next)
   })
 
+  const categories=appOpsFunctionalCategories
+  const categoryView=(row:typeof categories.$inferSelect)=>appOpsFunctionalCategorySchema.parse({categoryId:row.id,name:row.name,column:row.column,sortOrder:row.sortOrder})
+  function categoryConflict(error:unknown){
+    for(let e=error,depth=0;e instanceof Error&&depth<5;e=e.cause,depth++){
+      if(/UNIQUE constraint failed: app_ops_functional_categories.name|FOREIGN KEY constraint failed/.test(e.message))return true
+    }
+    return false
+  }
+  routes.get('/categories',async c=>{
+    const rows=await db.select().from(categories).orderBy(categories.sortOrder,categories.id)
+    return c.json(appOpsFunctionalCategoryListSchema.parse({rows:rows.map(categoryView)}))
+  })
+  routes.post('/categories',async c=>{
+    const actor=await readSession(c,db)
+    if(!actor)return fail(c,'unauthenticated')
+    if(actor.user.role!=='admin')return fail(c,'forbidden')
+    const input=appOpsFunctionalCategoryInputSchema.safeParse(await jsonInput(c))
+    if(!input.success)return invalidInput(c,input.error.issues)
+    const id=randomUUID()
+    try {
+      const [r]=await db.batch([
+        db.run(sql`insert into app_ops_functional_categories (id,name,"column",sort_order) select ${id},${input.data.name},${input.data.column},${input.data.sortOrder} where ${actorGuard(actor)}`),
+        auditSuccess(db,c,actor,{action:'app.category.create',resourceType:'app',resourceId:id}),
+      ])
+      if(!r.rowsAffected)return fail(c,'forbidden')
+      return c.json(categoryView({id,...input.data}),201)
+    }catch(e){if(categoryConflict(e))return fail(c,'conflict');throw e}
+  })
+  routes.put('/categories/:id',async c=>{
+    const actor=await readSession(c,db)
+    if(!actor)return fail(c,'unauthenticated')
+    if(actor.user.role!=='admin')return fail(c,'forbidden')
+    const id=uuid.safeParse(c.req.param('id'))
+    if(!id.success)return fail(c,'invalid_input')
+    const input=appOpsFunctionalCategoryInputSchema.safeParse(await jsonInput(c))
+    if(!input.success)return invalidInput(c,input.error.issues)
+    try{
+      const [[row]]=await db.batch([
+        db.update(categories).set(input.data).where(and(eq(categories.id,id.data),actorGuard(actor))).returning(),
+        auditSuccess(db,c,actor,{action:'app.category.edit',resourceType:'app',resourceId:id.data}),
+      ])
+      return row?c.json(categoryView(row)):fail(c,'not_found')
+    }catch(e){if(categoryConflict(e))return fail(c,'conflict');throw e}
+  })
+  routes.delete('/categories/:id',async c=>{
+    const actor=await readSession(c,db)
+    if(!actor)return fail(c,'unauthenticated')
+    if(actor.user.role!=='admin')return fail(c,'forbidden')
+    const id=uuid.safeParse(c.req.param('id'))
+    if(!id.success)return fail(c,'invalid_input')
+    try{
+      const [r]=await db.batch([
+        db.delete(categories).where(and(eq(categories.id,id.data),actorGuard(actor))),
+        auditSuccess(db,c,actor,{action:'app.category.delete',resourceType:'app',resourceId:id.data}),
+      ])
+      return r.rowsAffected?c.body(null,204):fail(c,'not_found')
+    }catch(e){if(categoryConflict(e))return fail(c,'conflict');throw e}
+  })
+
   routes.get('/apps', async c => {
     const parsed = appOpsAppListQuerySchema.safeParse(c.req.query())
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
-    const { page, pageSize, search } = parsed.data
+    const { page, pageSize, search, functionalCategoryId } = parsed.data
     const pattern = '%' + (search ?? '').replace(/[\\%_]/g, char => '\\' + char) + '%'
-    const where = search ? or(sql`${appOpsApps.packageName} like ${pattern} escape '\\'`, sql`${appOpsApps.displayName} like ${pattern} escape '\\'`) : undefined
+    const searchWhere = search ? or(sql`${appOpsApps.packageName} like ${pattern} escape '\\'`, sql`${appOpsApps.displayName} like ${pattern} escape '\\'`) : undefined
+    const where=and(searchWhere,functionalCategoryId==='UNCLASSIFIED'?and(eq(appOpsApps.kind,'THIRD_PARTY'),isNull(appOpsApps.functionalCategoryId)):functionalCategoryId?eq(appOpsApps.functionalCategoryId,functionalCategoryId):undefined)
     const [[total], rows] = await db.batch([
       db.select({ total: count() }).from(appOpsApps).where(where),
       db.select().from(appOpsApps).where(where).orderBy(desc(appOpsApps.createdAt), desc(appOpsApps.id)).limit(pageSize).offset((page - 1) * pageSize),
@@ -127,21 +190,21 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
     if (input.iconUrl !== null) return invalidInput(c, [{ path: ['iconUrl'], code: 'custom' }])
     if (input.kind === 'LAUNCHER') {
       if (!config.launcherPackage || !config.launcherSignerSha256) return fail(c, 'not_found')
-      if (input.packageName !== config.launcherPackage || input.category !== null) return invalidInput(c, [{ path: ['packageName'], code: 'custom' }])
+      if (input.packageName !== config.launcherPackage || input.category !== null || input.functionalCategoryId!==null) return invalidInput(c, [{ path: ['packageName'], code: 'custom' }])
     } else if (Object.hasOwn(KNOWN_LAUNCHER_PACKAGES, input.packageName) || input.packageName === config.launcherPackage) {
       return invalidInput(c, [{ path: ['packageName'], code: 'custom' }])
     }
     const id = randomUUID(), now = Date.now()
     try {
       const [result] = await db.batch([
-        db.run(sql`insert into app_ops_apps (id,package_name,kind,display_name,icon_url,description,category,sort_order,source,distribution_authorization,listed,current_version_id,created_at,updated_at)
-          select ${id},${input.packageName},${input.kind},${input.displayName},${input.iconUrl},${input.description},${input.category},${input.sortOrder},${input.source},${input.distributionAuthorization},0,null,${now},${now} where ${actorGuard(actor)}`),
+        db.run(sql`insert into app_ops_apps (id,package_name,kind,display_name,icon_url,description,category,functional_category_id,sort_order,source,distribution_authorization,listed,current_version_id,created_at,updated_at)
+          select ${id},${input.packageName},${input.kind},${input.displayName},${input.iconUrl},${input.description},${input.category},${input.functionalCategoryId},${input.sortOrder},${input.source},${input.distributionAuthorization},0,null,${now},${now} where ${actorGuard(actor)}`),
         auditSuccess(db, c, actor, { action: 'app.create', resourceType: 'app', resourceId: id }, { listed: false }),
       ])
       if (!result.rowsAffected) return fail(c, 'forbidden')
       return c.json(publicApp((await readApp(id))!), 201)
     } catch (error) {
-      if (duplicate(error, 'app_ops_apps.package_name')) return fail(c, 'conflict')
+      if (duplicate(error, 'app_ops_apps.package_name') || categoryConflict(error)) return fail(c, 'conflict')
       throw error
     }
   })
@@ -157,13 +220,15 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
     if (parsed.data.iconUrl !== undefined && parsed.data.iconUrl !== null) return invalidInput(c, [{ path: ['iconUrl'], code: 'custom' }])
     const current = await readApp(id.data)
     if (!current) return fail(c, 'not_found')
-    if (current.kind === 'LAUNCHER' && parsed.data.category !== undefined && parsed.data.category !== null) return invalidInput(c, [{ path: ['category'], code: 'custom' }])
+    if (current.kind === 'LAUNCHER' && (parsed.data.category != null || parsed.data.functionalCategoryId != null)) return invalidInput(c, [{ path: ['category'], code: 'custom' }])
+    try {
     const [[row]] = await db.batch([
       db.update(appOpsApps).set({ ...parsed.data, updatedAt: Date.now() }).where(and(eq(appOpsApps.id, id.data), actorGuard(actor))).returning(),
       auditSuccess(db, c, actor, { action: 'app.edit', resourceType: 'app', resourceId: id.data }),
     ])
     if (!row && !await readSession(c, db)) return fail(c, 'unauthenticated')
     return row ? c.json(publicApp(row)) : fail(c, 'not_found')
+    } catch(e){if(categoryConflict(e))return fail(c,'conflict');throw e}
   })
 
   routes.get('/apps/:appId/versions', async c => {
