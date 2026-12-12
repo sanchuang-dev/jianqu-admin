@@ -202,6 +202,7 @@ X-Request-Id 与 envelope requestId 一致；字段错误仅针对已知字段�
 
 | 方法 / 路径 | 请求与结果 | 责任 |
 |---|---|---|
+| GET /api/device/v1/app-ops/catalog?view=classified | 200 同一设备 envelope；apps 同旧目录字段，category 可空，新增 functionalCategory（可空或 {categoryId,name,column,sortOrder}）；仅已上架且当前版本已批准、具有 LIFE_BENEFITS 或有效栏目映射的第三方应用；无额外 APK 下载权限 | 10/11 |
 | GET /api/device/v1/app-ops/catalog | 200 {deviceId,environment,serverTime,apps:[{appId,packageName,displayName,iconUrl,description,category,sortOrder,versionId,versionCode}]}；仅已上架第三方 LIFE_BENEFITS 且批准版本 | 04 |
 | POST /api/device/v1/app-ops/poll | {launcherVersionCode,androidApi,abis,owner:boolean,home:boolean,observations:[Observation]}；200 {deviceId,environment,serverTime,appOpsEnabled,task:Task或null}；领取/恢复同一任务 | 04 |
 | GET /api/device/v1/app-ops/tasks/:taskId | 200 {deviceId,environment,serverTime,task:Task}；只读核对同任务 | 04 |

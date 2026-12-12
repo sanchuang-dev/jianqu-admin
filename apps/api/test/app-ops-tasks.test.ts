@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url'
 import {randomUUID,createHash} from 'node:crypto'
 import {serve} from '@hono/node-server'
 import type {Client} from '@libsql/client'
-import {sessionSchema,deviceSchema,devicePairingSchema,deviceEnrollSchema,appOpsAppSchema,appOpsVersionSchema,appOpsTaskSchema,appOpsPollResultSchema,appOpsAuthorizeResultSchema,appOpsDeviceTaskResultSchema} from '@starter/contracts'
+import {sessionSchema,deviceSchema,devicePairingSchema,deviceEnrollSchema,appOpsAppSchema,appOpsVersionSchema,appOpsFunctionalCategorySchema,appOpsAppListSchema,appOpsCatalogSchema,appOpsClassifiedCatalogSchema,appOpsTaskSchema,appOpsPollResultSchema,appOpsAuthorizeResultSchema,appOpsDeviceTaskResultSchema} from '@starter/contracts'
 import {createApp} from '../src/app.js'
 import {bootstrapAdmin} from '../src/auth/bootstrap.js'
 import {loadConfig} from '../src/config.js'
@@ -58,6 +58,35 @@ describe('APP-OPS-04 single-device task lifecycle on real HTTP and SQLite',()=>{
     const enable=(id:string,enabled=true,headers=auth)=>req('/devices/'+id+'/app-ops','PUT',{enabled},headers)
     return {req,auth,operator,device,enroll,asset,enable}
   }
+  it('maintains functional categories without losing benefits or approved assets',async()=>{
+    const {req,auth,operator,device,asset}=await setup()
+    const d=await device(),{app,version}=await asset()
+    const path='/app-ops/categories',input={name:'影音娱乐',column:'CONTENT_AV',sortOrder:10}
+    expect((await req(path,'POST',input,operator)).status).toBe(403)
+    expect((await req(path,'POST',input,{cookie:auth.cookie})).status).toBe(403)
+    const create=await req(path,'POST',input,auth);expect(create.status).toBe(201)
+    const category=appOpsFunctionalCategorySchema.parse(await create.json())
+    expect((await req(path,'POST',input,auth)).status).toBe(409)
+    const appPath='/app-ops/apps/'+app.appId
+    expect((await req(appPath,'PUT',{functionalCategoryId:randomUUID()},auth)).status).toBe(409)
+    const updated=appOpsAppSchema.parse(await (await req(appPath,'PUT',{functionalCategoryId:category.categoryId},auth)).json())
+    expect(updated).toMatchObject({category:'LIFE_BENEFITS',functionalCategoryId:category.categoryId,listed:true,currentVersionId:version.versionId})
+    expect((await req(path+'/'+category.categoryId,'DELETE',undefined,auth)).status).toBe(409)
+    const filtered=appOpsAppListSchema.parse(await (await req('/app-ops/apps?functionalCategoryId='+category.categoryId,'GET',undefined,auth)).json())
+    expect(filtered.total).toBe(1)
+    const old=appOpsCatalogSchema.parse(await (await req(prefix+'/catalog','GET',undefined,d.headers)).json())
+    expect(old.apps[0]).not.toHaveProperty('functionalCategory')
+    const catalog=async()=>appOpsClassifiedCatalogSchema.parse(await (await req(prefix+'/catalog?view=classified','GET',undefined,d.headers)).json())
+    expect((await catalog()).apps[0]).toMatchObject({appId:app.appId,category:'LIFE_BENEFITS',functionalCategory:category})
+    expect((await req(path+'/'+category.categoryId,'PUT',{...input,name:'新闻资讯',column:'CONTENT_NEWS',sortOrder:20},auth)).status).toBe(200)
+    expect((await catalog()).apps[0]?.functionalCategory).toMatchObject({categoryId:category.categoryId,column:'CONTENT_NEWS',name:'新闻资讯'})
+    expect((await req(appPath,'PUT',{category:null},auth)).status).toBe(200)
+    expect(appOpsCatalogSchema.parse(await (await req(prefix+'/catalog','GET',undefined,d.headers)).json()).apps).toHaveLength(0)
+    expect((await catalog()).apps).toHaveLength(1)
+    expect((await req(appPath,'PUT',{functionalCategoryId:null},auth)).status).toBe(200)
+    expect((await catalog()).apps).toHaveLength(0)
+    expect((await req(path+'/'+category.categoryId,'DELETE',undefined,auth)).status).toBe(204)
+  },60000)
   it('enforces task identity, permission, single active task, exact download, sequenced receipts and managed uninstall',async()=>{
     const {req,auth,operator,device,asset,enable}=await setup()
     const d=await device(),other=await device(),{app,version,bytes}=await asset()
