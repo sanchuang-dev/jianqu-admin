@@ -236,6 +236,12 @@ Receipt = {eventId:UUID,eventSeq:正安全整数,status,observation:Observation�
 
 SUCCEEDED 安装/更新必须同包目标 versionCode 并有真实系统成功/恢复查证；第三方经固定 session 的系统成功回执可报告目标 Android 实际有效签名（与资产登记指纹不同须有该 session 的 systemStatus=0），NO_CHANGE 和 SELF_UPDATE 仍须签名匹配，卸载须 ABSENT 并有受管来源及真实查证，SELF_UPDATE 额外要求新版恢复 health，不能用旧进程回调/下载完成/普通轮询代替；服务端核验 receipt 与固定目标及顺序，不能独立证明设备所有系统事实，07 实机复核。已装更高版本拒绝降级。状态和事件写事务原子；失败后重新发起为运营明确新 taskId，UNKNOWN 必须先消解。撤销/停用使旧凭证无法回执的已授权任务标 UNKNOWN；resolve 只能在现场确实核对当前包和在途系统操作后人工结案，不允许伪造设备成功回执，不自动下发替代任务；不自动无限重提。客户端先持久化目标、环境/实例、事件 ID/序号、session 和提交意图，再操作系统，收到回执后持久化结果；环境切换、撤销、迟到回调不可写入新环境/实例。重启、MY_PACKAGE_REPLACED、HOME 启动及 WorkManager 按实际系统状态恢复，不能仅凭本地 journal 推断成功。
 
+### 9.4.1 APP-OPS-09 自身升级提示策略（已批准，待跨端实施）
+
+产品行为以 [应用分发 PRD §6.1](APP-DISTRIBUTION-PRD-V0.1.md#61-launcher-自身升级策略2026-12-12-维护者决策app-ops-09) 为准。仅 SELF_UPDATE 允许 Admin 创建请求携带可选布尔 `forcePrompt`（省略等于 false）；服务端验证其类型与操作，固定至任务目标快照，幂等重试比较该意图，不允许修改在途任务的提示策略。设备任务的 `target.forcePrompt` 仅在该值为 true 的 SELF_UPDATE 目标中出现；省略为 false，其他操作禁止携带。默认不改变原有第三方任务结构，也不把旧客户端无法执行自更新视为成功。旧快照仍按缺省值解释。新版 Launcher 在本地以实际当前版本与已验证目标 versionName 计算静默或强制提示，不以 BCM 强制提示字段代替环境、包名、签名或 versionCode 约束。
+
+提示/空闲等待发生在申请在线提交许可之前，沿用 READY（校验完成、等待提交条件），不使用 AWAITING_USER 伪造 Android 系统确认。强制提示完成条件仅归属当前 scope/taskId/目标版本，不得跨任务沿用；恢复过程不得跳过未完成提示，关键业务优先，许可仍一次性、短时有效。提交后的恢复和健康回执沿用 §9.4；新增提示不会另建任务或引入第二状态机。旧版不支持新的自身升级策略时应保持拒绝/可诊断，不以绕过校验实现兼容。
+
 ### 9.5 错误与最小示例
 
 沿用现有 error envelope 和 registry：400 invalid_input，401 device_credential_invalid，403 device_disabled/device_credential_revoked/forbidden（维护授权不足不清除有效设备凭证），404 not_found（跨设备/环境资源不可枚举），409 conflict（版本撤回、状态/事件/幂等冲突、设备已有未终结任务等）及 environment_mismatch，413 body_too_large，429 rate_limited，5xx/断网/异常响应不推断写失败或安装结果。原因枚举是任务业务字段，不是第二套 HTTP 错误字典。回执重试同 eventId，不重放生成不同操作；所有客户端 JSON 校验失败不得执行。示例占位 UUID，无真实凭据：
