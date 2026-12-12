@@ -187,16 +187,20 @@ describe('APP-OPS-04 single-device task lifecycle on real HTTP and SQLite',()=>{
     expect(claimed?.target?.forcePrompt).toBe(true)
     expect((await req(path+'/receipts','POST',receipt(1,'DOWNLOADING'),d.headers)).status).toBe(200)
     expect((await req(path+'/receipts','POST',receipt(2,'READY',previous),d.headers)).status).toBe(200)
+    const health={launcherVersionCode:version.versionCode,owner:true,home:true,credentialUsable:true,recoveredTaskId:body.taskId}
+    const current=observation('INSTALLED',version.versionCode,signer,app.packageName)
+    expect((await req(path+'/receipts','POST',{...receipt(3,'SUCCEEDED',current,{reason:'NO_CHANGE'}),health},d.headers)).status).toBe(409)
     const permit={eventId:randomUUID(),expectedEventSeq:2}
+    expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(409)
+    expect((await req(prefix+'/poll','POST',{...poll([previous]),home:false},d.headers)).status).toBe(200)
     expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(409)
     expect((await req(prefix+'/poll','POST',poll([previous]),d.headers)).status).toBe(200)
     expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(200)
     expect((await req(path+'/receipts','POST',receipt(3,'SUBMITTED',null,{sessionId:12}),d.headers)).status).toBe(200)
     expect((await req(path+'/receipts','POST',receipt(4,'VERIFYING',null,{sessionId:12,systemStatus:0}),d.headers)).status).toBe(200)
-    const current=observation('INSTALLED',version.versionCode,signer,app.packageName)
     const ok=receipt(5,'SUCCEEDED',current,{sessionId:12,systemStatus:0})
     expect((await req(path+'/receipts','POST',ok,d.headers)).status).toBe(409)
-    const health={launcherVersionCode:version.versionCode,owner:true,home:true,credentialUsable:true,recoveredTaskId:body.taskId}
+    expect((await req(path+'/receipts','POST',{...ok,sessionId:null,health},d.headers)).status).toBe(409)
     expect((await req(path+'/receipts','POST',{...ok,health:{...health,recoveredTaskId:randomUUID()}},d.headers)).status).toBe(409)
     expect((await req(path+'/receipts','POST',{...ok,health:{...health,home:false}},d.headers)).status).toBe(409)
     expect((await req(path+'/receipts','POST',{...ok,health},d.headers)).status).toBe(200)

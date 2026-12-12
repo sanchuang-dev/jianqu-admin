@@ -74,7 +74,7 @@ export async function mayAuthorize(db:Reader,config:Config,row:TaskRow){
   const t=target(row)
   if(row.action==='UNINSTALL')return o?.state==='INSTALLED'&&o.versionCode===row.expectedVersion&&o.signerSha256===row.expectedSigner
   if(!t||t.minSdk>cap.androidApi||(t.abis.length&&!t.abis.some(a=>cap.abis.includes(a))))return false
-  if(row.action==='SELF_UPDATE'&&(!cap.owner||cap.launcherVersionCode>=t.versionCode))return false
+  if(row.action==='SELF_UPDATE'&&(!cap.owner||!cap.home||cap.launcherVersionCode>=t.versionCode))return false
   if(row.action==='INSTALL')return o?.state==='ABSENT'
   return o?.state==='INSTALLED'&&o.versionCode!==null&&o.versionCode<t.versionCode&&(row.action!=='SELF_UPDATE'||o.signerSha256===t.signerSha256)
 }
