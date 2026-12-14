@@ -1,9 +1,10 @@
 import { Hono, type MiddlewareHandler } from 'hono'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { deviceEnvironmentSchema, deviceEnrollInputSchema, deviceEnrollSchema, deviceAdmissionSchema, deviceTokenSchema } from '@starter/contracts'
+import { deviceEnvironmentSchema, deviceEnrollInputSchema, deviceEnrollSchema, deviceAdmissionSchema, deviceTokenSchema, deviceLicenseSchema, deviceLicenseNonceSchema } from '@starter/contracts'
 import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import { issueDeviceLicense } from './lease-license.js'
 import { admission, enroll, enrollLimit } from './identity-service.js'
 
 export function deviceEnvironmentGuard(config:Config): MiddlewareHandler<Env> {
@@ -39,6 +40,15 @@ export function deviceIdentityRoutes(db:Database,config:Config){
     if(!token.success)return fail(c,'device_credential_invalid')
     const result=await admission(db,binding,token.data)
     return result.ok?c.json(deviceAdmissionSchema.parse(result.value)):fail(c,result.code)
+  })
+  routes.get('/lease-license',async c=>{
+    if(!binding||!key)return fail(c,'not_found')
+    const token=deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization')??'')?.[1])
+    if(!token.success)return fail(c,'device_credential_invalid')
+    const nonce=deviceLicenseNonceSchema.safeParse(c.req.header('X-Jianqu-License-Nonce'))
+    if(!nonce.success)return fail(c,'invalid_input')
+    const result=await issueDeviceLicense(db,config,token.data,nonce.data)
+    return result.ok?c.json(deviceLicenseSchema.parse(result.value)):fail(c,result.code)
   })
   return routes
 }

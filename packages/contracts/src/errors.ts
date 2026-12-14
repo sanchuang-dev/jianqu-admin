@@ -28,6 +28,7 @@ export const serverErrors = {
   body_too_large: { status: 413, message: 'Request body too large', label: '提交内容过大' },
   rate_limited: { status: 429, message: 'Too many requests', label: '请求过于频繁，请稍后再试' },
   internal_error: { status: 500, message: 'Internal error', label: '服务暂时异常，请稍后再试' },
+  device_license_unavailable: { status: 503, message: 'Device license temporarily unavailable', label: '设备授权暂不可用，请稍后重试' },
   database_unavailable: { status: 503, message: 'Database unavailable', label: '数据库暂不可用' },
 } as const
 
