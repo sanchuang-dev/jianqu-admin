@@ -13,8 +13,8 @@ export const appOpsObservationSchema = z.object({
   packageName: appOpsPackageNameSchema, state: z.enum(['INSTALLED','ABSENT','UNKNOWN']),
   versionCode: positive.nullable(), signerSha256: hash.nullable(), observedAt: integer,
 }).strict().refine(o => o.state === 'INSTALLED' ? o.versionCode !== null && o.signerSha256 !== null : o.versionCode === null && o.signerSha256 === null)
-export const appOpsTargetSchema = appOpsVersionSchema.pick({versionCode:true,versionName:true,sizeBytes:true,sha256:true,signerSha256:true,minSdk:true,abis:true})
-export const appOpsTaskCreateSchema = z.object({taskId:z.uuid(),deviceId:z.uuid(),action:appOpsActionSchema,appId:z.uuid(),versionId:z.uuid().nullable()}).strict().refine(v => (v.action === 'UNINSTALL') === (v.versionId === null))
+export const appOpsTargetSchema = appOpsVersionSchema.pick({versionCode:true,versionName:true,sizeBytes:true,sha256:true,signerSha256:true,minSdk:true,abis:true}).extend({forcePrompt:z.literal(true).optional()})
+export const appOpsTaskCreateSchema = z.object({taskId:z.uuid(),deviceId:z.uuid(),action:appOpsActionSchema,appId:z.uuid(),versionId:z.uuid().nullable(),forcePrompt:z.boolean().optional()}).strict().refine(v => (v.action === 'UNINSTALL') === (v.versionId === null) && (v.forcePrompt === undefined || v.action === 'SELF_UPDATE'))
 export const appOpsDeviceTaskSchema = z.object({
   taskId:z.uuid(),action:appOpsActionSchema,appId:z.uuid(),packageName:appOpsPackageNameSchema,versionId:z.uuid().nullable(),target:appOpsTargetSchema.nullable(),
   expectedInstalledVersionCode:positive.nullable(),expectedSignerSha256:hash.nullable(),status:appOpsTaskStatusSchema,stopRequested:z.boolean(),

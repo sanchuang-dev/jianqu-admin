@@ -174,22 +174,33 @@ describe('APP-OPS-04 single-device task lifecycle on real HTTP and SQLite',()=>{
     const body={taskId:randomUUID(),deviceId:d.id,appId:app.appId,versionId:version.versionId,action:'SELF_UPDATE'}
     const admin='/app-ops/tasks',path=prefix+'/tasks/'+body.taskId
     expect((await req(admin,'POST',{...body,action:'INSTALL'},auth)).status).toBe(409)
-    expect((await req(admin,'POST',body,auth)).status).toBe(201)
+    expect((await req(admin,'POST',{...body,action:'INSTALL',forcePrompt:true},auth)).status).toBe(400)
+    const created=await req(admin,'POST',{...body,forcePrompt:true},auth)
+    expect(created.status).toBe(201)
+    expect(appOpsTaskSchema.parse(await created.json()).target?.forcePrompt).toBe(true)
+    expect((await req(admin,'POST',{...body,forcePrompt:true},auth)).status).toBe(200)
+    expect((await req(admin,'POST',body,auth)).status).toBe(409)
     const previous=observation('INSTALLED',100,signer,app.packageName)
     const p=await req(prefix+'/poll','POST',{...poll([previous]),owner:false},d.headers)
-    expect(appOpsPollResultSchema.parse(await p.json()).task?.status).toBe('CLAIMED')
+    const claimed=appOpsPollResultSchema.parse(await p.json()).task
+    expect(claimed?.status).toBe('CLAIMED')
+    expect(claimed?.target?.forcePrompt).toBe(true)
     expect((await req(path+'/receipts','POST',receipt(1,'DOWNLOADING'),d.headers)).status).toBe(200)
     expect((await req(path+'/receipts','POST',receipt(2,'READY',previous),d.headers)).status).toBe(200)
+    const health={launcherVersionCode:version.versionCode,owner:true,home:true,credentialUsable:true,recoveredTaskId:body.taskId}
+    const current=observation('INSTALLED',version.versionCode,signer,app.packageName)
+    expect((await req(path+'/receipts','POST',{...receipt(3,'SUCCEEDED',current,{reason:'NO_CHANGE'}),health},d.headers)).status).toBe(409)
     const permit={eventId:randomUUID(),expectedEventSeq:2}
+    expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(409)
+    expect((await req(prefix+'/poll','POST',{...poll([previous]),home:false},d.headers)).status).toBe(200)
     expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(409)
     expect((await req(prefix+'/poll','POST',poll([previous]),d.headers)).status).toBe(200)
     expect((await req(path+'/authorize','POST',permit,d.headers)).status).toBe(200)
     expect((await req(path+'/receipts','POST',receipt(3,'SUBMITTED',null,{sessionId:12}),d.headers)).status).toBe(200)
     expect((await req(path+'/receipts','POST',receipt(4,'VERIFYING',null,{sessionId:12,systemStatus:0}),d.headers)).status).toBe(200)
-    const current=observation('INSTALLED',version.versionCode,signer,app.packageName)
     const ok=receipt(5,'SUCCEEDED',current,{sessionId:12,systemStatus:0})
     expect((await req(path+'/receipts','POST',ok,d.headers)).status).toBe(409)
-    const health={launcherVersionCode:version.versionCode,owner:true,home:true,credentialUsable:true,recoveredTaskId:body.taskId}
+    expect((await req(path+'/receipts','POST',{...ok,sessionId:null,health},d.headers)).status).toBe(409)
     expect((await req(path+'/receipts','POST',{...ok,health:{...health,recoveredTaskId:randomUUID()}},d.headers)).status).toBe(409)
     expect((await req(path+'/receipts','POST',{...ok,health:{...health,home:false}},d.headers)).status).toBe(409)
     expect((await req(path+'/receipts','POST',{...ok,health},d.headers)).status).toBe(200)

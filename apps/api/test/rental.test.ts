@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdtempSync } from 'node:fs'
+import { randomBytes, randomUUID, generateKeyPairSync, createHash } from 'node:crypto'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
+import { jwtVerify } from 'jose'
 import {
-  deviceAdmissionSchema, deviceEnrollSchema, devicePairingSchema, rentalLeaseListSchema,
+  deviceLicenseSchema, deviceLicenseClaimsSchema, deviceAdmissionSchema, deviceEnrollSchema, devicePairingSchema, rentalLeaseListSchema,
   rentalOrderListSchema, rentalOrderSchema, rentalPlanPublicListSchema, sessionSchema,
 } from '@starter/contracts'
 import { loadConfig } from '../src/config.js'
@@ -19,8 +20,11 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
     if (!process.env.STARTER_TEST_DIR) throw new Error('Use isolated test runner')
     const dir = mkdtempSync(join(process.env.STARTER_TEST_DIR, 'rental-'))
     const path = join(dir, 'rental.sqlite')
+    const keyFile = join(dir, 'license-key.pem')
+    const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    writeFileSync(keyFile, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 })
     const env = { NODE_ENV: 'production', TRUSTED_ORIGINS: 'https://admin.example.com', RENTAL_TEST_SIMULATED: '1', DATABASE_PATH: path, DEVICE_API_ENV: 'TEST', DEVICE_DB_ID: randomUUID(), DEVICE_PAIRING_KEY: randomBytes(32).toString('hex') }
-    const config = loadConfig(env)
+    const config = loadConfig({ ...env, DEVICE_LICENSE_PRIVATE_KEY_FILE: keyFile })
     let db = await openDatabase(config)
     let server: ReturnType<typeof serve> | undefined
     let origin = ''
@@ -42,12 +46,29 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       fetch(origin + p, { method, headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'manual' })
     const test = { 'X-Jianqu-Environment': 'TEST' }
     let admin: Session
+    const installationId = randomUUID()
     let token = ''
     let deviceId = ''
     const auth = (): Record<string, string> => ({ origin: admin.origin, cookie: admin.cookie, 'x-csrf-token': admin['x-csrf-token'] })
     const deviceAuth = (): Record<string, string> => ({ ...test, Authorization: 'Bearer ' + token })
     let orderId = ''
     let firstLeaseEnd = 0
+    const licensePath = '/device/v1/lease-license'
+    const askLicense = (headers = deviceAuth(), nonce = randomUUID()) => request(licensePath, 'GET', { ...headers, 'X-Jianqu-License-Nonce': nonce })
+    async function verifyLicense(response: Response, nonce: string, publicKey = keys.publicKey) {
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      const envelope = deviceLicenseSchema.parse(await response.json())
+      expect(envelope.nonce).toBe(nonce)
+      expect(envelope.license).not.toBeNull()
+      const { payload, protectedHeader } = await jwtVerify(envelope.license!, publicKey, { algorithms: ['ES256'], issuer: 'jianqu-bcm', audience: 'jianqu-home', typ: 'jianqu-lease+jwt', currentDate: new Date(envelope.admission.serverTime) })
+      expect(protectedHeader).toEqual({ alg:'ES256', typ:'jianqu-lease+jwt', kid:createHash('sha256').update(publicKey.export({type:'spki',format:'der'})).digest('base64url') })
+      const claims = deviceLicenseClaimsSchema.parse(payload)
+      expect(claims).toMatchObject({ sub: deviceId, installationId, environment:'TEST', nonce, credentialBinding:createHash('sha256').update('jianqu-lease-v1:'+token).digest('hex'), revision:envelope.admission.revision, serverTime:envelope.admission.serverTime, leaseExpiresAt:envelope.admission.leaseExpiresAt })
+      expect(claims.exp * 1000).toBeLessThanOrEqual(claims.serverTime+86400000)
+      expect(claims.exp * 1000).toBeLessThanOrEqual(claims.leaseExpiresAt)
+      return { envelope, claims }
+    }
     try {
       const password = 'test-only-' + randomUUID()
       await bootstrapAdmin(databaseFor(db), { username: 'rental-admin', password })
@@ -60,10 +81,15 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       expect(device.status).toBe(201)
       deviceId = (await device.json() as { deviceId: string }).deviceId
       const pairing = devicePairingSchema.parse(await (await request('/devices/' + deviceId + '/pairing-code', 'POST', auth())).json())
-      const enrollment = await request('/device/v1/enroll', 'POST', { ...test, 'content-type': 'application/json' }, { pairingCode: pairing.pairingCode, installationId: randomUUID() })
+      const enrollment = await request('/device/v1/enroll', 'POST', { ...test, 'content-type': 'application/json' }, { pairingCode: pairing.pairingCode, installationId })
       expect(enrollment.status).toBe(201)
       token = deviceEnrollSchema.parse(await enrollment.json()).deviceToken
 
+      expect((await askLicense()).status).toBe(200)
+      expect(deviceLicenseSchema.parse(await (await askLicense()).json())).toMatchObject({admission:{accessState:'NOT_RENTED'},license:null})
+      expect((await askLicense({...test,Authorization:'Bearer '+randomBytes(32).toString('base64url')})).status).toBe(401)
+      expect((await askLicense({...deviceAuth(),'X-Jianqu-Environment':'PROD'})).status).toBe(409)
+      expect((await request(licensePath,'GET',deviceAuth())).status).toBe(400)
       const draft = await request('/rental/plans', 'POST', auth(), { code: 'TEST-MONTH', name: '测试月租', termMonths: 1, amountCents: 18000 })
       expect(draft.status).toBe(201)
       const plan = await (draft.json() as Promise<{ planId: string; status: string; version: number; testOnly: boolean }>)
@@ -132,6 +158,23 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       expect(admission).toMatchObject({ accessState: 'ACTIVE', leaseExpiresAt: firstLeaseEnd })
       expect(deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth())).json()).revision).toBeGreaterThan(1)
 
+      const firstNonce=randomUUID()
+      const firstLicense=await verifyLicense(await askLicense(deviceAuth(),firstNonce),firstNonce)
+      expect(firstLicense.claims.leaseExpiresAt).toBe(firstLeaseEnd)
+      const nonce2=randomUUID()
+      const nextLicense=await verifyLicense(await askLicense(deviceAuth(),nonce2),nonce2)
+      expect(nextLicense.claims.serverTime).toBeGreaterThanOrEqual(firstLicense.claims.serverTime)
+      expect(nextLicense.envelope.license).not.toBe(firstLicense.envelope.license)
+      expect(deviceLicenseSchema.parse(await (await askLicense(otherAuth)).json())).toMatchObject({admission:{deviceId:otherId,accessState:'NOT_RENTED'},license:null})
+      const noKeyApp=createApp(db,loadConfig(env))
+      expect((await noKeyApp.request(licensePath,{headers:{...deviceAuth(),'X-Jianqu-License-Nonce':randomUUID()}})).status).toBe(503)
+      expect(deviceAdmissionSchema.parse(await (await noKeyApp.request('/device/v1/admission',{headers:deviceAuth()})).json()).accessState).toBe('ACTIVE')
+      const rotate=generateKeyPairSync('ec',{namedCurve:'prime256v1'}), rotationFile=join(dir,'rotation.pem')
+      writeFileSync(rotationFile,rotate.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600})
+      const rotatedApp=createApp(db,loadConfig({...env,DEVICE_LICENSE_PRIVATE_KEY_FILE:rotationFile}))
+      const rotationNonce=randomUUID()
+      const rotated=await verifyLicense(await rotatedApp.request(licensePath,{headers:{...deviceAuth(),'X-Jianqu-License-Nonce':rotationNonce}}),rotationNonce,rotate.publicKey)
+      await expect(jwtVerify(rotated.envelope.license!,keys.publicKey,{algorithms:['ES256']})).rejects.toThrow()
       const duplicate = await request('/device/v1/payment-intents/' + order.payment!.intentId + '/simulate', 'POST', deviceAuth())
       expect(duplicate.status).toBe(200)
       expect((await db.execute('SELECT count(*) AS n FROM rental_leases')).rows[0]?.n).toBe(1)
@@ -142,6 +185,10 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       expect(renewed.lease!.startsAt).toBe(firstLeaseEnd)
       expect(renewed.lease!.endsAt).toBe(firstLeaseEnd + 30 * 24 * 60 * 60 * 1000)
 
+      const renewalNonce=randomUUID()
+      const renewalLicense=await verifyLicense(await askLicense(deviceAuth(),renewalNonce),renewalNonce)
+      expect(renewalLicense.claims.leaseExpiresAt).toBe(renewed.lease!.endsAt)
+      expect(renewalLicense.claims.revision).toBeGreaterThan(firstLicense.claims.revision)
       const cancelled = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
       expect((await request('/device/v1/rental-orders/' + cancelled.orderId + '/cancel', 'POST', deviceAuth())).status).toBe(200)
       const late = rentalOrderSchema.parse(await (await request('/device/v1/payment-intents/' + cancelled.payment!.intentId + '/simulate', 'POST', deviceAuth())).json())
@@ -184,10 +231,16 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       } finally { clock.mockRestore() }
 
       await db.execute('DROP TRIGGER rental_lease_immutable')
+      const shortEnd=Date.now()+60_000
+      await db.execute({ sql:'UPDATE rental_leases SET starts_at=?, ends_at=?', args:[shortEnd-120000,shortEnd] })
+      const shortNonce=randomUUID()
+      const short=await verifyLicense(await askLicense(deviceAuth(),shortNonce),shortNonce)
+      expect(short.claims.exp*1000).toBe(Math.floor(shortEnd/1000)*1000)
       const expiredNow = Date.now()
       await db.execute({ sql: 'UPDATE rental_leases SET starts_at=?, ends_at=?', args: [expiredNow - 2000, expiredNow - 1000] })
       const expired = deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth())).json())
       expect(expired.accessState).toBe('EXPIRED')
+      expect(deviceLicenseSchema.parse(await (await askLicense()).json())).toMatchObject({admission:{accessState:'EXPIRED'},license:null})
       const afterExpiry = rentalOrderSchema.parse(await (await request('/device/v1/rental-orders', 'POST', deviceAuth(), { planId: plan.planId, idempotencyKey: randomUUID() })).json())
       const before = Date.now()
       const fresh = rentalOrderSchema.parse(await (await request('/device/v1/payment-intents/' + afterExpiry.payment!.intentId + '/simulate', 'POST', deviceAuth())).json())
@@ -203,7 +256,14 @@ describe('RENT-01 real HTTP rental lifecycle', () => {
       await start()
       const persisted = deviceAdmissionSchema.parse(await (await request('/device/v1/admission', 'GET', deviceAuth())).json())
       expect(persisted).toMatchObject({ accessState: 'ACTIVE', deviceId })
+      const restartNonce=randomUUID()
+      await verifyLicense(await askLicense(deviceAuth(),restartNonce),restartNonce)
       expect((await request('/device/v1/rental-orders/' + orderId, 'GET', deviceAuth())).status).toBe(200)
+      const revoked=await request('/devices/'+deviceId+'/revoke','POST',auth())
+      expect(revoked.status).toBe(204)
+      expect((await askLicense()).status).toBe(403)
+      expect((await request('/devices/'+deviceId+'/status','PUT',auth(),{status:'disabled'})).status).toBe(200)
+      expect((await (await askLicense()).json()).error.code).toBe('device_disabled')
     } finally {
       await stop().catch(() => undefined)
     }

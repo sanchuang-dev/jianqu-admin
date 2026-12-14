@@ -54,7 +54,7 @@ export function validateReceipt(row:TaskRow,r:AppOpsReceipt):boolean {
   if(o.signerSha256!==t.signerSha256&&(r.reason==='NO_CHANGE'||row.action==='SELF_UPDATE'||r.systemStatus!==0||row.sessionId===null||r.sessionId!==row.sessionId))return false
   if(row.action==='SELF_UPDATE'){
     const h=r.health
-    return !!h&&h.launcherVersionCode===t.versionCode&&h.owner&&h.home&&h.credentialUsable&&h.recoveredTaskId===row.id
+    return r.reason!=='NO_CHANGE'&&row.sessionId!==null&&r.sessionId===row.sessionId&&!!h&&h.launcherVersionCode===t.versionCode&&h.owner&&h.home&&h.credentialUsable&&h.recoveredTaskId===row.id
   }
   return true
 }

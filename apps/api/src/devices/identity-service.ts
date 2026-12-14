@@ -96,11 +96,16 @@ export async function authenticatedDevice(db:Database|Tx,token:string):Promise<R
   if(row.revokedAt!==null)return deny('device_credential_revoked')
   return ok({credentialId:row.credentialId,deviceId:row.deviceId,assetCode:row.assetCode,displayName:row.displayName,status:row.status,revision:row.revision,serverTime:row.serverTime})
 }
-export async function admission(db:Database,config:NonNullable<Config['deviceBinding']>,token:string) {
-  const [row]=await db.select({deviceId:devices.id,status:devices.status,revision:devices.revision,revokedAt:deviceCredentials.revokedAt,serverTime:sql<number>`cast(unixepoch('subsec')*1000 as integer)`,leaseExpiresAt:sql<number|null>`(select max(ends_at) from rental_leases where device_id=devices.id)`}).from(deviceCredentials).innerJoin(devices,eq(devices.id,deviceCredentials.deviceId)).where(eq(deviceCredentials.tokenHash,hash(token))).limit(1)
+export async function admissionSnapshot(db:Database,config:NonNullable<Config['deviceBinding']>,token:string) {
+  const [row]=await db.select({deviceId:devices.id,status:devices.status,revision:devices.revision,revokedAt:deviceCredentials.revokedAt,installationId:deviceCredentials.installationId,credentialIssuedAt:deviceCredentials.issuedAt,deviceUpdatedAt:devices.updatedAt,serverTime:sql<number>`cast(unixepoch('subsec')*1000 as integer)`,leaseExpiresAt:sql<number|null>`(select max(ends_at) from rental_leases where device_id=devices.id)`}).from(deviceCredentials).innerJoin(devices,eq(devices.id,deviceCredentials.deviceId)).where(eq(deviceCredentials.tokenHash,hash(token))).limit(1)
   if(!row)return deny('device_credential_invalid')
   if(row.status==='disabled')return deny('device_disabled')
   if(row.revokedAt!==null)return deny('device_credential_revoked')
   const accessState=row.leaseExpiresAt===null?'NOT_RENTED' as const:row.leaseExpiresAt>row.serverTime?'ACTIVE' as const:'EXPIRED' as const
-  return ok({deviceId:row.deviceId,environment:config.environment,accessState,leaseExpiresAt:row.leaseExpiresAt,revision:row.revision,serverTime:row.serverTime})
+  return ok({snapshot:{deviceId:row.deviceId,environment:config.environment,accessState,leaseExpiresAt:row.leaseExpiresAt,revision:row.revision,serverTime:row.serverTime},installationId:row.installationId,credentialIssuedAt:row.credentialIssuedAt,deviceUpdatedAt:row.deviceUpdatedAt})
+}
+
+export async function admission(db:Database,config:NonNullable<Config['deviceBinding']>,token:string) {
+  const result = await admissionSnapshot(db,config,token)
+  return result.ok ? ok(result.value.snapshot) : result
 }
