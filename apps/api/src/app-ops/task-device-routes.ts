@@ -1,7 +1,7 @@
 import {Hono,type Context} from 'hono'
 import {and,eq,or,isNotNull} from 'drizzle-orm'
 import {z} from 'zod'
-import {deviceTokenSchema,appOpsPollSchema,appOpsPollResultSchema,appOpsCatalogSchema,appOpsClassifiedCatalogSchema,appOpsDeviceTaskResultSchema,appOpsAuthorizeSchema,appOpsAuthorizeResultSchema,appOpsReceiptSchema,type AppOpsReceipt} from '@starter/contracts'
+import {deviceTokenSchema,appOpsPollSchema,appOpsPollResultSchema,appOpsDeviceDistributionSchema,appOpsCatalogSchema,appOpsClassifiedCatalogSchema,appOpsDeviceTaskResultSchema,appOpsAuthorizeSchema,appOpsAuthorizeResultSchema,appOpsReceiptSchema,type AppOpsReceipt} from '@starter/contracts'
 import type {Database} from '../db/client.js'
 import type {Config} from '../config.js'
 import type {connectionGate} from '../db/connection-gate.js'
@@ -13,6 +13,8 @@ import {allowedObservationNames,currentTask,findTask,deviceRow,liveTask,mayAutho
 import {appOpsAssetPath} from './storage.js'
 import {open} from 'node:fs/promises'
 import {Readable} from 'node:stream'
+
+import {activeDistribution,distributionItems,materializeDistributionItem} from './distribution-data.js'
 
 const uuid=z.uuid()
 export function taskDeviceRoutes(db:Database,config:Config,run:ReturnType<typeof connectionGate>){
@@ -49,6 +51,13 @@ export function taskDeviceRoutes(db:Database,config:Config,run:ReturnType<typeof
     const rows=await db.select({appId:appOpsApps.id,packageName:appOpsApps.packageName,displayName:appOpsApps.displayName,iconUrl:appOpsApps.iconUrl,description:appOpsApps.description,category:appOpsApps.category,sortOrder:appOpsApps.sortOrder,versionId:appOpsVersions.id,versionCode:appOpsVersions.versionCode}).from(appOpsApps).innerJoin(appOpsVersions,eq(appOpsApps.currentVersionId,appOpsVersions.id)).where(and(eq(appOpsApps.kind,'THIRD_PARTY'),eq(appOpsApps.category,'LIFE_BENEFITS'),eq(appOpsApps.listed,true),eq(appOpsVersions.status,'APPROVED'))).orderBy(appOpsApps.sortOrder,appOpsApps.id)
     return c.json(appOpsCatalogSchema.parse({...envelope(a),apps:rows}))
   }))
+  routes.get('/distribution',c=>run(false,async()=>{
+    const a=await access(c,db);if(a instanceof Response)return a
+    const row=await activeDistribution(db,config,a.deviceId,a.credentialId)
+    const items=row?(await distributionItems(db,row.id)).filter(i=>i.taskId===null&&i.reason===null):[]
+    return c.json(appOpsDeviceDistributionSchema.parse({...envelope(a),distribution:row?{distributionId:row.id,
+      items:items.map(({appId,versionId,packageName})=>({appId,versionId,packageName}))}:null}))
+  }))
   routes.post('/poll',async c=>{
     const input=appOpsPollSchema.safeParse(await jsonInput(c))
     return run(true,()=>db.transaction(async tx=>{
@@ -56,12 +65,19 @@ export function taskDeviceRoutes(db:Database,config:Config,run:ReturnType<typeof
       if(!input.success)return invalidInput(c,input.error.issues)
       const d=await deviceRow(tx,a.deviceId)
       if(!d)return fail(c,'not_found')
-      let row=await currentTask(tx,a.deviceId)
+      const occupied=await currentTask(tx,a.deviceId)
+      let row=occupied
       if(row&&(row.credentialId!==a.credentialId||row.environment!==binding?.environment))row=undefined
+      const requested=c.req.query('distributionId')
+      if(requested!==undefined&&!uuid.safeParse(requested).success)return fail(c,'invalid_input')
+      const manifest=requested===undefined?undefined:await activeDistribution(tx,config,a.deviceId,a.credentialId)
+      if(requested!==undefined&&manifest?.id!==requested)return fail(c,'conflict')
       const {observations,...cap}=input.data
       const names=await allowedObservationNames(tx,a.deviceId,a.credentialId,row)
+      if(manifest)for(const item of await distributionItems(tx,manifest.id))names.add(item.packageName)
       if(observations.some(o=>!names.has(o.packageName)))return fail(c,'invalid_input')
       await recordContact(tx,a.deviceId,a.credentialId,cap,observations,Date.now())
+      if(!occupied&&manifest)row=await materializeDistributionItem(tx,config,manifest,observations)
       if(row?.status==='QUEUED'){
         if(!await liveTask(tx,config,row))row=undefined
         else [row]=await tx.update(appOpsTasks).set({status:'CLAIMED',claimedAt:Date.now(),updatedAt:Date.now()}).where(eq(appOpsTasks.id,row.id)).returning()
