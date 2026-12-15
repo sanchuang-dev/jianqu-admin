@@ -1,17 +1,19 @@
 import {Hono,type Context} from 'hono'
 import {and,count,desc,eq,sql} from 'drizzle-orm'
 import {z} from 'zod'
-import {appOpsTaskCreateSchema,appOpsTaskListQuerySchema,appOpsTaskListSchema,appOpsResolveSchema,appOpsEnabledInputSchema,appOpsDeviceStateSchema,appOpsDeviceDetailSchema,appOpsCapabilitiesSchema,appOpsObservationSchema,type AuditAction} from '@starter/contracts'
+import {appOpsTaskCreateSchema,appOpsTaskListQuerySchema,appOpsTaskListSchema,appOpsResolveSchema,appOpsEnabledInputSchema,appOpsDeviceStateSchema,appOpsDeviceDetailSchema,appOpsCapabilitiesSchema,appOpsObservationSchema,appOpsDistributionPublishSchema,appOpsCurrentDistributionSchema,type AuditAction} from '@starter/contracts'
 import type {Database} from '../db/client.js'
 import type {Config} from '../config.js'
 import type {connectionGate} from '../db/connection-gate.js'
-import {appOpsTasks,devices,auditEvents} from '../db/schema.js'
+import {appOpsTasks,devices,auditEvents,appOpsDistributions,appOpsDistributionItems} from '../db/schema.js'
 import {readSession,validWrite,actorGuard,type VerifiedSession} from '../auth/session.js'
 import {auditFailures} from '../audit/service.js'
 import {fail,invalidInput,jsonInput,type Env} from '../http.js'
 import {randomUUID} from 'node:crypto'
 import {adminTask,beforePermit,terminal,target} from './task-state.js'
-import {allowedActor,contact,currentCredential,currentTask,deviceRow,findTask,taskInput,type Tx} from './task-data.js'
+import {allowedActor,appRow,contact,currentCredential,currentTask,deviceRow,findTask,taskInput,type Tx} from './task-data.js'
+
+import {distributionById,currentDistribution,distributionItems,distributionView,stopDistribution} from './distribution-data.js'
 
 const uuid=z.uuid()
 async function audit(tx:Tx,c:Context<Env>,actor:VerifiedSession,action:AuditAction,id:string){
@@ -20,7 +22,7 @@ async function audit(tx:Tx,c:Context<Env>,actor:VerifiedSession,action:AuditActi
 export function taskAdminRoutes(db:Database,config:Config,run:ReturnType<typeof connectionGate>){
   const routes=new Hono<Env>()
   const binding=config.deviceBinding
-  const actions=[['/app-ops/tasks','app.task.create'],['/app-ops/tasks/:id/stop','app.task.stop'],['/app-ops/tasks/:id/resolve','app.task.resolve']] as const
+  const actions=[['/app-ops/tasks','app.task.create'],['/app-ops/tasks/:id/stop','app.task.stop'],['/app-ops/tasks/:id/resolve','app.task.resolve'],['/app-ops/distributions','app.distribution.publish'],['/app-ops/distributions/:id/stop','app.distribution.stop']] as const
   for(const [path,action] of actions)routes.post(path,auditFailures(db,action,'device','none',run))
   routes.put('/devices/:id/app-ops',auditFailures(db,'device.app_ops','device','param',run))
   async function access(c:Context<Env>,write:boolean){
@@ -30,6 +32,71 @@ export function taskAdminRoutes(db:Database,config:Config,run:ReturnType<typeof 
     if(write&&(!validWrite(c,config,actor.token)||actor.user.role!=='admin'))return fail(c,validWrite(c,config,actor.token)?'forbidden':'csrf_denied')
     return actor
   }
+  routes.get('/devices/:id/app-ops/distribution',c=>run(false,async()=>{
+    const actor=await access(c,false);if(actor instanceof Response)return actor
+    const id=uuid.safeParse(c.req.param('id'));if(!id.success)return fail(c,'invalid_input')
+    if(!await deviceRow(db,id.data))return fail(c,'not_found')
+    const row=await currentDistribution(db,id.data)
+    return c.json(appOpsCurrentDistributionSchema.parse({distribution:row?await distributionView(db,config,row):null}))
+  }))
+  routes.get('/app-ops/distributions/:id',c=>run(false,async()=>{
+    const actor=await access(c,false);if(actor instanceof Response)return actor
+    const id=uuid.safeParse(c.req.param('id'));if(!id.success)return fail(c,'invalid_input')
+    const row=await distributionById(db,id.data)
+    return row?c.json(await distributionView(db,config,row)):fail(c,'not_found')
+  }))
+  routes.post('/app-ops/distributions',async c=>{
+    const input=appOpsDistributionPublishSchema.safeParse(await jsonInput(c))
+    return run(true,async()=>{
+      const actor=await access(c,true);if(actor instanceof Response)return actor
+      if(!input.success)return invalidInput(c,input.error.issues)
+      if(!binding)return fail(c,'not_found')
+      const v=input.data
+      return db.transaction(async tx=>{
+        if(!await allowedActor(tx,actorGuard(actor)))return fail(c,'forbidden')
+        const prior=await distributionById(tx,v.distributionId)
+        if(prior){
+          const items=await distributionItems(tx,prior.id)
+          if(prior.deviceId!==v.deviceId||prior.replaceId!==v.replaceDistributionId||
+             items.length!==v.items.length||items.some((item,i)=>item.appId!==v.items[i]?.appId||item.versionId!==v.items[i]?.versionId))
+            return fail(c,'conflict')
+          return c.json(await distributionView(tx,config,prior))
+        }
+        const d=await deviceRow(tx,v.deviceId),credential=await currentCredential(tx,v.deviceId)
+        if(!d)return fail(c,'not_found')
+        if(!d.appOpsEnabled||d.status!=='enabled'||!credential)return fail(c,'forbidden')
+        const current=await currentDistribution(tx,d.id)
+        if((current?.id??null)!==v.replaceDistributionId)return fail(c,'conflict')
+        const items:typeof appOpsDistributionItems.$inferInsert[]=[]
+        for(const [ordinal,item] of v.items.entries()){
+          const app=await appRow(tx,item.appId)
+          if(app?.kind!=='THIRD_PARTY')return fail(c,'conflict')
+          const snapshot=await taskInput(tx,config,{taskId:v.distributionId,deviceId:d.id,...item,action:'INSTALL'},credential.pairingCodeId)
+          if(!snapshot)return fail(c,'conflict')
+          items.push({distributionId:v.distributionId,...item,ordinal,packageName:snapshot.packageName})
+        }
+        const now=Date.now()
+        if(current)await stopDistribution(tx,current,now)
+        const [row]=await tx.insert(appOpsDistributions).values({id:v.distributionId,deviceId:d.id,credentialId:credential.pairingCodeId,
+          revision:d.appOpsRevision,environment:binding.environment,replaceId:v.replaceDistributionId,createdAt:now}).returning()
+        await tx.insert(appOpsDistributionItems).values(items)
+        await audit(tx,c,actor,'app.distribution.publish',d.id)
+        return c.json(await distributionView(tx,config,row!),201)
+      },{behavior:'immediate'})
+    })
+  })
+  routes.post('/app-ops/distributions/:id/stop',c=>run(true,async()=>{
+    const actor=await access(c,true);if(actor instanceof Response)return actor
+    const id=uuid.safeParse(c.req.param('id'));if(!id.success)return fail(c,'invalid_input')
+    return db.transaction(async tx=>{
+      if(!await allowedActor(tx,actorGuard(actor)))return fail(c,'forbidden')
+      const row=await distributionById(tx,id.data);if(!row)return fail(c,'not_found')
+      if(row.stoppedAt!==null)return c.json(await distributionView(tx,config,row))
+      const stopped=await stopDistribution(tx,row,Date.now())
+      await audit(tx,c,actor,'app.distribution.stop',row.deviceId)
+      return c.json(await distributionView(tx,config,stopped))
+    },{behavior:'immediate'})
+  }))
   routes.get('/app-ops/tasks',c=>run(false,async()=>{
     const actor=await access(c,false);if(actor instanceof Response)return actor
     const q=appOpsTaskListQuerySchema.safeParse(c.req.query());if(!q.success)return invalidInput(c,q.error.issues)
