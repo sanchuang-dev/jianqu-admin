@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { appOpsPackageNameSchema, appOpsVersionSchema, appOpsAppSchema, appOpsVersionListQuerySchema } from './app-ops.js'
+import { appOpsPackageNameSchema, appOpsVersionSchema, appOpsAppSchema, appOpsVersionListQuerySchema, appOpsFunctionalCategorySchema } from './app-ops.js'
 import { deviceEnvironmentSchema } from './devices.js'
 
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -42,6 +42,7 @@ export const appOpsPollResultSchema = envelope.extend({appOpsEnabled:z.boolean()
 export const appOpsDeviceTaskResultSchema = envelope.extend({task:appOpsDeviceTaskSchema})
 export const appOpsAuthorizeResultSchema = envelope.extend({taskId:z.uuid(),eventId:z.uuid(),expiresAt:integer})
 export const appOpsCatalogSchema = envelope.extend({apps:z.array(appOpsAppSchema.pick({appId:true,packageName:true,displayName:true,iconUrl:true,description:true,category:true,sortOrder:true}).extend({versionId:z.uuid(),versionCode:positive}))})
+export const appOpsClassifiedCatalogSchema = envelope.extend({apps:appOpsCatalogSchema.shape.apps.element.extend({functionalCategory:appOpsFunctionalCategorySchema.nullable()}).array()})
 export type AppOpsTaskCreate = z.infer<typeof appOpsTaskCreateSchema>
 export type AppOpsTaskListQuery = z.infer<typeof appOpsTaskListQuerySchema>
 export type AppOpsTaskStatus = z.infer<typeof appOpsTaskStatusSchema>
