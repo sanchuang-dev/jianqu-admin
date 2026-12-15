@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url'
 import {randomUUID,createHash} from 'node:crypto'
 import {serve} from '@hono/node-server'
 import type {Client} from '@libsql/client'
-import {sessionSchema,deviceSchema,devicePairingSchema,deviceEnrollSchema,appOpsAppSchema,appOpsVersionSchema,appOpsFunctionalCategorySchema,appOpsAppListSchema,appOpsCatalogSchema,appOpsClassifiedCatalogSchema,appOpsTaskSchema,appOpsPollResultSchema,appOpsAuthorizeResultSchema,appOpsDeviceTaskResultSchema} from '@starter/contracts'
+import {sessionSchema,deviceSchema,devicePairingSchema,deviceEnrollSchema,appOpsAppSchema,appOpsVersionSchema,appOpsFunctionalCategorySchema,appOpsAppListSchema,appOpsCatalogSchema,appOpsClassifiedCatalogSchema,appOpsTaskSchema,appOpsPollResultSchema,appOpsAuthorizeResultSchema,appOpsDeviceTaskResultSchema,appOpsDeviceDistributionSchema,appOpsDistributionSchema} from '@starter/contracts'
 import {createApp} from '../src/app.js'
 import {bootstrapAdmin} from '../src/auth/bootstrap.js'
 import {loadConfig} from '../src/config.js'
@@ -58,6 +58,83 @@ describe('APP-OPS-04 single-device task lifecycle on real HTTP and SQLite',()=>{
     const enable=(id:string,enabled=true,headers=auth)=>req('/devices/'+id+'/app-ops','PUT',{enabled},headers)
     return {req,auth,operator,device,enroll,asset,enable}
   }
+  it('publishes immutable distribution intents, claims serially, and preserves old task truth on replacement',async()=>{
+    const {req,auth,operator,device,asset,enable}=await setup()
+    const d=await device(),other=await device()
+    const first=await asset(),second=await asset('com.example.appops.rotation','THIRD_PARTY','signature-v31.apk')
+    const path='/app-ops/distributions'
+    const body={distributionId:randomUUID(),deviceId:d.id,replaceDistributionId:null,items:[first,second].map(({app,version})=>({appId:app.appId,versionId:version.versionId}))}
+    const manifest=async(headers=d.headers)=>appOpsDeviceDistributionSchema.parse(await (await req(prefix+'/distribution','GET',undefined,headers)).json()).distribution
+    const view=async(id=body.distributionId)=>appOpsDistributionSchema.parse(await (await req(path+'/'+id,'GET',undefined,auth)).json())
+    const next=async(observations:ReturnType<typeof observation>[],id=body.distributionId)=>req(prefix+'/poll?distributionId='+id,'POST',poll(observations),d.headers)
+    expect((await req(path,'POST',body,auth)).status).toBe(403)
+    await enable(d.id)
+    expect((await req(path,'POST',body,operator)).status).toBe(403)
+    expect((await req(path,'POST',body,{cookie:auth.cookie})).status).toBe(403)
+    expect((await req(path,'POST',{...body,items:[body.items[0],body.items[0]]},auth)).status).toBe(400)
+    expect((await req(path,'POST',{...body,items:[{...body.items[0],versionId:second.version.versionId}]},auth)).status).toBe(409)
+    const created=await req(path,'POST',body,auth);expect(created.status).toBe(201)
+    expect(appOpsDistributionSchema.parse(await created.json()).items.map(i=>i.task)).toEqual([null,null])
+    expect((await req(path,'POST',body,auth)).status).toBe(200)
+    expect((await req(path,'POST',{...body,items:[...body.items].reverse()},auth)).status).toBe(409)
+    expect((await req(path,'POST',{...body,distributionId:randomUUID()},auth)).status).toBe(409)
+    expect(await manifest(other.headers)).toBeNull()
+    expect((await manifest())?.items.map(i=>i.packageName)).toEqual([first.app.packageName,second.app.packageName])
+    expect(appOpsPollResultSchema.parse(await (await req(prefix+'/poll','POST',poll([observation('ABSENT')]),d.headers)).json()).task).toBeNull()
+    const obs=[observation('ABSENT'),observation('ABSENT',null,null,second.app.packageName)]
+    expect((await next([...obs,observation('ABSENT',null,null,'com.example.unassigned')])).status).toBe(400)
+    const claims=await Promise.all([next(obs),next(obs)])
+    const tasks=await Promise.all(claims.map(async res=>{expect(res.status).toBe(200);return appOpsPollResultSchema.parse(await res.json()).task!}))
+    expect(tasks[0]).toMatchObject({appId:first.app.appId,action:'INSTALL',status:'CLAIMED'})
+    expect(tasks[1]?.taskId).toBe(tasks[0]?.taskId)
+    expect((await view()).items[1]?.task).toBeNull()
+    const p=prefix+'/tasks/'+tasks[0]!.taskId
+    expect((await req(p+'/receipts','POST',receipt(1,'FAILED',null,{reason:'NETWORK'}),d.headers)).status).toBe(200)
+    const response=await next(obs);expect(response.status).toBe(200)
+    const task=appOpsPollResultSchema.parse(await response.json()).task!
+    expect(task).toMatchObject({appId:second.app.appId,action:'INSTALL',status:'CLAIMED'})
+    expect((await view()).items[0]?.task?.status).toBe('FAILED')
+    const replacement={...body,distributionId:randomUUID(),replaceDistributionId:body.distributionId,items:[body.items[0]!]}
+    expect((await req(path,'POST',replacement,auth)).status).toBe(201)
+    const stopped=await view()
+    expect(stopped.stoppedAt).not.toBeNull()
+    expect(stopped.items.map(i=>i.task?.status)).toEqual(['FAILED','CANCELLED'])
+    expect((await next(obs)).status).toBe(409)
+    const retry=await next([obs[0]!],replacement.distributionId)
+    expect(appOpsPollResultSchema.parse(await retry.json()).task?.appId).toBe(first.app.appId)
+    expect((await req(path+'/'+replacement.distributionId+'/stop','POST',undefined,auth)).status).toBe(200)
+    expect((await view(replacement.distributionId)).items[0]?.task?.status).toBe('CANCELLED')
+    expect(await manifest()).toBeNull()
+  },60000)
+  it('never revives withdrawn pending intent or claims past a quarantined UNKNOWN',async()=>{
+    const {req,auth,device,asset,enable,enroll}=await setup()
+    const d=await device(),first=await asset(),second=await asset('com.example.appops.rotation','THIRD_PARTY','signature-v31.apk')
+    await enable(d.id)
+    const path='/app-ops/distributions'
+    const body={distributionId:randomUUID(),deviceId:d.id,replaceDistributionId:null,items:[first,second].map(({app,version})=>({appId:app.appId,versionId:version.versionId}))}
+    expect((await req(path,'POST',body,auth)).status).toBe(201)
+    const appPath='/app-ops/apps/'+second.app.appId+'/distribution'
+    expect((await req(appPath,'PUT',{listed:false,currentVersionId:null},auth)).status).toBe(200)
+    expect((await req(appPath,'PUT',{listed:true,currentVersionId:second.version.versionId},auth)).status).toBe(200)
+    const next=async(headers=d.headers,id=body.distributionId)=>req(prefix+'/poll?distributionId='+id,'POST',poll([observation('ABSENT'),observation('ABSENT',null,null,second.app.packageName)]),headers)
+    const claimed=await next();expect(claimed.status).toBe(200)
+    const task=appOpsPollResultSchema.parse(await claimed.json()).task!
+    expect(task.appId).toBe(first.app.appId)
+    const taskPath=prefix+'/tasks/'+task.taskId
+    expect((await req(taskPath+'/receipts','POST',receipt(1,'READY',observation('ABSENT')),d.headers)).status).toBe(200)
+    expect((await req(taskPath+'/authorize','POST',{eventId:randomUUID(),expectedEventSeq:1},d.headers)).status).toBe(200)
+    expect((await req('/devices/'+d.id+'/revoke','POST',undefined,auth)).status).toBe(204)
+    const old=appOpsDistributionSchema.parse(await (await req(path+'/'+body.distributionId,'GET',undefined,auth)).json())
+    expect(old.authorized).toBe(false)
+    expect(old.items[0]?.task?.status).toBe('UNKNOWN')
+    expect(old.items[1]).toMatchObject({reason:'STOP_REQUESTED',task:null})
+    const headers=await enroll(d.id);await enable(d.id)
+    const replacement={...body,distributionId:randomUUID(),replaceDistributionId:body.distributionId,items:[body.items[1]!]}
+    expect((await req(path,'POST',replacement,auth)).status).toBe(201)
+    const blocked=await next(headers,replacement.distributionId);expect(blocked.status).toBe(200)
+    expect(appOpsPollResultSchema.parse(await blocked.json()).task).toBeNull()
+    expect(appOpsDistributionSchema.parse(await (await req(path+'/'+replacement.distributionId,'GET',undefined,auth)).json()).items[0]?.task).toBeNull()
+  },60000)
   it('maintains functional categories without losing benefits or approved assets',async()=>{
     const {req,auth,operator,device,asset}=await setup()
     const d=await device(),{app,version}=await asset()
