@@ -216,6 +216,12 @@ export const paymentRuntime = sqliteTable('payment_runtime', {
   changedAt: integer('changed_at').notNull(),
 })
 
+export const appOpsFunctionalCategories = sqliteTable('app_ops_functional_categories', {
+  id:text('id').primaryKey(), name:text('name').notNull().unique(),
+  column:text('column',{enum:['CONTENT_AV','CONTENT_NEWS','STOREFRONT','SERVICES','CONTENT_HEALTH']}),
+  sortOrder:integer('sort_order').notNull().default(0),
+})
+
 export const appOpsApps = sqliteTable('app_ops_apps', {
   id: text('id').primaryKey(),
   packageName: text('package_name').notNull().unique(),
@@ -224,6 +230,7 @@ export const appOpsApps = sqliteTable('app_ops_apps', {
   iconUrl: text('icon_url'),
   description: text('description').notNull().default(''),
   category: text('category', { enum: ['LIFE_BENEFITS'] }),
+  functionalCategoryId:text('functional_category_id').references(()=>appOpsFunctionalCategories.id),
   sortOrder: integer('sort_order').notNull().default(0),
   source: text('source').notNull(),
   distributionAuthorization: text('distribution_authorization').notNull(),
@@ -231,7 +238,7 @@ export const appOpsApps = sqliteTable('app_ops_apps', {
   currentVersionId: text('current_version_id').references((): AnySQLiteColumn => appOpsVersions.id),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
-}, table => [index('app_ops_apps_created').on(table.createdAt, table.id)])
+}, table => [index('app_ops_apps_created').on(table.createdAt, table.id),index('app_ops_apps_functional_category').on(table.functionalCategoryId)])
 
 export const appOpsVersions = sqliteTable('app_ops_versions', {
   id: text('id').primaryKey(),

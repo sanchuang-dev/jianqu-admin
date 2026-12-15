@@ -8,6 +8,7 @@ export const auditActionSchema = z.enum([
   'rental_plan.create', 'rental_plan.edit', 'rental_plan.status',
   'rental_order.create', 'rental_order.cancel', 'rental_order.close', 'rental_order.payment', 'rental_order.fulfill', 'rental_order.reconcile', 'rental_order.channel_close_request', 'payment_channel.save_candidate', 'payment_channel.diagnose', 'payment_channel.runtime_change',
   'app.create', 'app.edit', 'app.version.upload', 'app.version.status', 'app.distribution',
+  'app.category.create','app.category.edit','app.category.delete',
   'device.app_ops','app.task.create','app.task.stop','app.task.resolve',
 ])
 export const auditActionLabels = {
@@ -23,6 +24,7 @@ export const auditActionLabels = {
   'app.create': '创建应用档案', 'app.edit': '编辑应用档案',
   'app.version.upload': '上传应用版本', 'app.version.status': '批准或撤回应用版本',
   'app.distribution': '变更应用分发状态',
+  'app.category.create':'新增应用分类','app.category.edit':'编辑应用分类','app.category.delete':'删除应用分类',
   'device.app_ops':'变更设备运维授权','app.task.create':'创建应用任务','app.task.stop':'停止应用任务','app.task.resolve':'现场核实并结案',
 } as const
 export const auditOutcomeSchema = z.enum(['success', 'denied', 'failed'])
