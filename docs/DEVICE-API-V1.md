@@ -113,9 +113,19 @@ X-Request-Id 与 envelope requestId 一致；字段错误仅针对已知字段�
 - 停用恢复：只有明确“已联系运营，重新配对”的用户操作才进入配对入口，运营须重新启用并签发新码，成功取得新凭证再查询；新凭证安全保存前保持停用事实，不能通过重启/重试清掉 gate。没有旧凭证时不得假装可以查询服务端启用状态。
 - 状态命名由 Launcher 自定，语义不可合并为“未租赁”或统一“检查网络”。429 尊重 Retry-After，限制对应操作的重试，不自动提交写请求；配置/环境错误引导检查配置，解析错误提示服务异常，网络错误才提示网络。
 - EnvironmentSession 单一所有者、DeviceAccessSource.current 内存快照、requestRefresh 非阻塞、close 取消；主线程交付。核对 generation、environment/origin、source/provider、请求序号及 credential epoch；旧 token/旧响应/旧 UI 不得覆盖新状态。Activity 销毁/重建、前后台及切换应解绑旧订阅并清理不再授权的业务内页；快照与错误原因共同驱动 UI，不只按枚举决定是否重绘。HOME/Back/resume/gate 重试与商业内页统一 admit()。
-- 首次、每次恢复前台、配对成功后即时复查；恢复前台未获得当前可信响应前不消费旧 ACTIVE。前台 single-flight，最长 60 秒从上次请求开始计时启动复查，总请求期限 15 秒。已授权且仍前台的快照只可在上次请求开始后最多 75 秒内使用（包括请求期限），并受租期到期限制；任何确认失败、连接明确断开、超时、非法响应立即关闭商业 gate。无离线凭证，无无限期历史 ACTIVE；此轮轮询不承诺零延迟撤销或后台推送，真实业务 API 每次仍须服务端验权。
-- ACTIVE 的本地截止单调时刻 = min(本次请求开始单调时刻 + (leaseExpiresAt - serverTime), 本次请求开始单调时刻 + 75000ms)。即将整个往返耗时从租期剩余中保守扣除；若响应到达即超截止，不授权。使用 monotonic elapsed（包含休眠），不用可调设备墙钟；到期定时关 gate，恢复前台/每次进入受限路径再检查。不得用旧 revision 或客户端时间延长租约。取消读请求不产生新可信快照，取消写不代表回滚。
+- **旧版在线 admission 客户端兼容规则**（新版使用下述 lease-license 契约）：首次、每次恢复前台、配对成功后即时复查；恢复前台未获得当前可信响应前不消费旧 ACTIVE。前台 single-flight，最长 60 秒从上次请求开始计时启动复查，总请求期限 15 秒。已授权且仍前台的快照只可在上次请求开始后最多 75 秒内使用（包括请求期限），并受租期到期限制；任何确认失败、连接明确断开、超时、非法响应立即关闭商业 gate。无离线凭证，无无限期历史 ACTIVE；此轮轮询不承诺零延迟撤销或后台推送，真实业务 API 每次仍须服务端验权。
+- 旧版 ACTIVE 的本地截止单调时刻 = min(本次请求开始单调时刻 + (leaseExpiresAt - serverTime), 本次请求开始单调时刻 + 75000ms)。即将整个往返耗时从租期剩余中保守扣除；若响应到达即超截止，不授权。使用 monotonic elapsed（包含休眠），不用可调设备墙钟；到期定时关 gate，恢复前台/每次进入受限路径再检查。不得用旧 revision 或客户端时间延长租约。取消读请求不产生新可信快照，取消写不代表回滚。
 - 上述只是在线复查工程策略，不是商用离线授权；强实时撤销、离线授权另行批准。仅 MOCK/PREVIEW 可使用明确模拟入口。§1 的真实求助说明不受商业 gate 限制。
+
+
+### DEVICE-AUTH：离线租赁许可证（新客户端，旧 admission 保持兼容）
+
+- 新接口 GET /api/device/v1/lease-license，沿用 §2 的 HTTPS、环境头、设备 bearer、no-store、15s 时限及禁止重定向。额外请求头 X-Jianqu-License-Nonce 为每次请求独立随机 UUIDv4；响应为严格对象 { admission: 原 admission JSON, nonce: 请求 nonce, license: compact JWT 或 null }。从同一 SQL 快照读取凭证、安装实例、租约、revision 和服务端时间。NOT_RENTED/EXPIRED 返回 null；停用、撤销、无效凭证、环境错误沿用现有错误。ACTIVE 仅返回有效签名许可；缺签名配置、时钟回退至身份更新时间之前、剩余不足一秒时返回 device_license_unavailable (503)，不表示欠费。旧 GET /admission 响应与行为完全不变。
+- 标准 compact JWS/JWT，固定 ES256（P-256），protected header 只允许 alg、typ=jianqu-lease+jwt、kid=SHA256(SPKI DER) 的 base64url。信任根由受控 Launcher 构建按环境和 origin 固定，拒绝未知 kid、其他算法、jwk/jku/x5u 或自带公钥。服务端私钥由 DEVICE_LICENSE_PRIVATE_KEY_FILE 指定绝对路径，部署权限保护，独立 TEST/PROD 密钥，不入 Git、APK、日志。启动拒绝错误配置；未配置仍兼容旧端。公钥线下交付，轮换先让客户端同时信任旧/新公钥，再切服务端签发密钥；旧许可自然到期后去掉旧公钥。未经授权不配置生产密钥。
+- 严格 claims 见 packages/contracts/src/devices.ts 的 deviceLicenseClaimsSchema：iss=jianqu-bcm，aud=jianqu-home，sub=设备 UUID，installationId=配对安装 UUID，environment，credentialBinding=hex SHA256(UTF-8('jianqu-lease-v1:'+bearer))，nonce，revision，serverTime、leaseExpiresAt（epoch ms），iat、exp（整数 NumericDate 秒）。iat=floor(serverTime/1000)，exp=floor(min(serverTime+86400000,leaseExpiresAt)/1000)；向下取整绝不延长租期。签名内外快照必须完全对应。绑定当前凭证代次、环境/origin、设备、安装实例。nonce 必须与当前唯一在途请求匹配，拒绝迟到、旧 revision、回退 serverTime；缓存许可证不得重新锚定时间。可信 TLS 上当前关联请求明确返回真实 NOT_RENTED/EXPIRED 或凭证停用/撤销/无效时持久失效；网络/429/5xx/无效响应仅同步失败，不把仍有效许可变成欠费。
+- 客户端保守 deadline = 请求开始 elapsedRealtime + (exp*1000-serverTime)，扣除全 RTT；同 boot 以原始单调锚点和启动计数原子持久化，休眠/进程重启可继续。未知或不同 boot 必须在线核验，不依赖可修改墙钟；实机 01 已验证 app-context BOOT_COUNT、Keystore、AtomicFile 和进程重启，维护者明确不做断电实验。不能承诺离线跨整机重启。前台60s，后台复用WorkManager 15min，履约及网络恢复触发即时同步；有效许可不依赖轮询按时运行。离线撤销最长24h。设备通信在线观测不等于权益；许可证不作为 API bearer，不替代 APP-OPS permit。
+- 迁移顺序：先交付 BCM 兼容路由、受控签名密钥及 ingress，再交付包含受信公钥的 Launcher；旧 APK 继续严格消费原 admission；新端不得在新接口 404 时静默使用旧 ACTIVE 延长离线授权。回退先回退 Launcher 至旧在线模式，再按授权撤下新接口/密钥；已签发许可只能在其固有期限内有效，除非在线收到可信撤销。原支付/租约/运维协议不变。相关联合验收见 DEVICE-AUTH #61/#66。
+
 
 ## 6. Admin 运营接口（后台内部，Launcher 不消费）
 

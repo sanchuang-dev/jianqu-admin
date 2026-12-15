@@ -31,3 +31,24 @@ export type DeviceCreate = z.input<typeof deviceCreateSchema>
 export type DeviceEdit = z.infer<typeof deviceEditSchema>
 export type DeviceStatus = z.infer<typeof deviceStatusSchema>
 export type DeviceListQuery = z.infer<typeof deviceListQuerySchema>
+
+export const deviceLicenseNonceSchema = z.uuidv4()
+export const deviceLicenseMaxAgeMs = 86_400_000
+export const deviceLicenseIssuer = 'jianqu-bcm'
+export const deviceLicenseAudience = 'jianqu-home'
+export const deviceLicenseType = 'jianqu-lease+jwt'
+export const deviceLicenseClaimsSchema = z.object({
+  iss: z.literal(deviceLicenseIssuer), aud: z.literal(deviceLicenseAudience),
+  sub: z.uuid(), installationId: z.uuidv4(), environment: deviceEnvironmentSchema,
+  credentialBinding: z.string().regex(/^[a-f0-9]{64}$/),
+  nonce: deviceLicenseNonceSchema, revision: epoch,
+  serverTime: epoch, leaseExpiresAt: epoch,
+  iat: epoch, exp: epoch,
+}).strict().refine(v => v.iat === Math.floor(v.serverTime / 1000)
+  && v.exp === Math.floor(Math.min(v.serverTime + deviceLicenseMaxAgeMs, v.leaseExpiresAt) / 1000)
+  && v.exp * 1000 > v.serverTime)
+export const deviceLicenseSchema = z.object({
+  admission: deviceAdmissionSchema,
+  nonce: deviceLicenseNonceSchema,
+  license: z.string().min(1).max(8192).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).nullable(),
+}).strict().refine(v => (v.admission.accessState === 'ACTIVE') === (v.license !== null))

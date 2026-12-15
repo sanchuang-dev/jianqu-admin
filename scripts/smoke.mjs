@@ -23,6 +23,8 @@ env.RENTAL_WECHAT_MANAGED = '0'
 env.RENTAL_WECHAT_NATIVE_ENABLED = '0'
 delete env.RENTAL_WECHAT_NATIVE_CONFIG_FILE
 delete env.RENTAL_WECHAT_CANDIDATE_KEY_FILE
+// Smoke uses no commercial lease-signing key; never inherit it from the caller.
+delete env.DEVICE_LICENSE_PRIVATE_KEY_FILE
 // Only the explicit isolated diagnosis/runtime fixtures exercise the provider; smoke never inherits merchant credentials.
 if (nativeBrowser || diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
 if (diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser')) {

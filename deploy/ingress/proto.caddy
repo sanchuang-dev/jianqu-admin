@@ -65,7 +65,7 @@ bcm-api.proto.3cgroup.cn {
   }
   @admission {
     method GET
-    path /api/device/v1/admission
+    path /api/device/v1/admission /api/device/v1/lease-license
   }
   @rentalPlans {
     method GET
