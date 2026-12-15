@@ -39,6 +39,7 @@ export function DistributionDialog({session,device,detail,onClose,onTask}:{sessi
  const failed=shown?.items.filter(retryable).length??0
  const unknown=shown?.items.filter(i=>i.task?.status==='UNKNOWN').length??0
  const pending=shown?.items.filter(i=>!i.task&&!i.reason&&shown.authorized&&shown.stoppedAt===null).length??0
+ const active=shown?.items.filter(i=>i.task&&!terminal(i.task.status)&&i.task.status!=='UNKNOWN').length??0
  async function stop(){
   if(!stopping||session.user.role!=='admin')return
   const id=stopping
@@ -58,7 +59,7 @@ export function DistributionDialog({session,device,detail,onClose,onTask}:{sessi
  {loading?<Spin/>:shown?<><Descriptions size="small" column={{xs:1,sm:2}} items={[
  {key:'status',label:'清单状态',children:<Tag color={shown.stoppedAt===null&&shown.authorized?'processing':undefined}>{shown.stoppedAt!==null?'已停止':shown.authorized?'已发布':'授权已失效'}</Tag>},
  {key:'time',label:'发布时间',children:date(shown.createdAt)},
- {key:'result',label:'执行结果',children:<Space wrap><Tag color="success">成功 {succeeded}</Tag><Tag color={failed?'error':undefined}>失败/终止 {failed}</Tag><Tag color={unknown?'warning':undefined}>未知 {unknown}</Tag><Tag>待领取 {pending}</Tag><Typography.Text type="secondary">共 {shown.items.length} 项</Typography.Text></Space>},
+ {key:'result',label:'执行结果',children:<Space wrap><Tag color="success">成功 {succeeded}</Tag><Tag color={failed?'error':undefined}>失败/终止 {failed}</Tag><Tag color={unknown?'warning':undefined}>未知 {unknown}</Tag><Tag>待领取 {pending}</Tag><Tag color={active?'processing':undefined}>执行中 {active}</Tag><Typography.Text type="secondary">共 {shown.items.length} 项</Typography.Text></Space>},
  {key:'id',label:'清单 ID',children:<Typography.Text copyable style={{overflowWrap:'anywhere'}}>{shown.distributionId}</Typography.Text>},
  ]}/>
  <Space wrap>{shown.replaceDistributionId&&<Button onClick={()=>setHistory(shown.replaceDistributionId)}>上一份清单</Button>}
@@ -84,6 +85,7 @@ function PublishDistribution({session,device,replaceId,initial,canPublish,onClos
  const feedback=useOperationFeedback(),guard=useSubmitGuard()
  const key=['account',session.user.id,'app-ops'] as const
  const [selected,setSelected]=useState<Choice[]>(initial)
+ const [expectedReplaceId]=useState(replaceId)
  const [search,setSearch]=useState('')
  const [page,setPage]=useState(1)
  const [error,setError]=useState<unknown>(null)
@@ -95,7 +97,7 @@ function PublishDistribution({session,device,replaceId,initial,canPublish,onClos
   setSelected(old=>checked&&app.currentVersionId&&old.length<50?[...old.filter(i=>i.appId!==app.appId),{appId:app.appId,versionId:app.currentVersionId,packageName:app.packageName,name:app.displayName}]:old.filter(i=>i.appId!==app.appId))
  }
  function prepare(){
-  const result=appOpsDistributionPublishSchema.safeParse({distributionId:crypto.randomUUID(),deviceId:device.deviceId,replaceDistributionId:replaceId,items:selected.map(({appId,versionId})=>({appId,versionId}))})
+  const result=appOpsDistributionPublishSchema.safeParse({distributionId:crypto.randomUUID(),deviceId:device.deviceId,replaceDistributionId:expectedReplaceId,items:selected.map(({appId,versionId})=>({appId,versionId}))})
   if(result.success){setDraft(result.data);setError(null);setAttempted(false)}
  }
  async function submit(){
@@ -106,11 +108,12 @@ function PublishDistribution({session,device,replaceId,initial,canPublish,onClos
    await onPublished(result)
   }catch(e){setError(e)}})
  }
- return <Modal title={draft?'确认发布分发清单':'选择分发应用'} open width={720} onCancel={()=>{if(!guard.pending)onClose()}} okText={draft?'确认发布':'下一步'} cancelText="取消" confirmLoading={guard.pending} closable={!guard.pending} keyboard={!guard.pending} maskClosable={!guard.pending} cancelButtonProps={{disabled:guard.pending}} okButtonProps={{disabled:!canPublish||selected.length===0}} onOk={()=>draft?void submit():prepare()}
+ return <Modal title={draft?'确认发布分发清单':'选择分发应用'} open width={720} onCancel={()=>{if(!guard.pending)onClose()}} okText={draft?'确认发布':'下一步'} cancelText="取消" confirmLoading={guard.pending} closable={!guard.pending} keyboard={!guard.pending} maskClosable={!guard.pending} cancelButtonProps={{disabled:guard.pending}} okButtonProps={{disabled:!canPublish||selected.length===0||(!draft&&expectedReplaceId!==replaceId)}} onOk={()=>draft?void submit():prepare()}
  footer={(_, {OkBtn,CancelBtn})=><Space>{draft&&!attempted&&<Button onClick={()=>{setDraft(null);setError(null)}}>返回编辑</Button>}<CancelBtn/><OkBtn/></Space>}>
  <Space orientation="vertical" size="middle" style={{width:'100%'}}>
  <Descriptions size="small" column={1} items={[{key:'device',label:'目标设备',children:device.displayName+' · '+device.assetCode}]}/>
  <RequestAlert error={error}/>
+ {!draft&&expectedReplaceId!==replaceId&&<Alert type="warning" title="当前清单已变化，请关闭后重新选择。"/>}
  {draft?<>{draft.replaceDistributionId&&<Alert type="warning" showIcon title="将替换当前清单，停止旧清单尚未执行的项目。"/>}
  <Typography.Text>共 {selected.length} 项，发布成功不代表安装成功。</Typography.Text>
  <List size="small" dataSource={selected} renderItem={item=><List.Item key={item.appId}><Space orientation="vertical" size={0}><Typography.Text strong>{item.name}</Typography.Text><Typography.Text type="secondary" style={{overflowWrap:'anywhere'}}>{item.packageName} · 版本 ID {item.versionId}</Typography.Text></Space></List.Item>}/></>:<>
