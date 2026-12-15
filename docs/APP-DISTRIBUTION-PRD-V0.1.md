@@ -2,7 +2,7 @@
 
 **2026-12-09 APP-OPS-02 修订；产品合同候选，合入 dev 后作为实施基线，不代表已实现或已部署。** 适用 Android 11+，首个第三方应用场景为生活福利。
 
-**2026-12-15 二期生产化设计候选（§9）**：维护者要求批量拉取安装、按分类呈现、开发者模式统一初始化入口。§1–8 记录既有 V1 产品与协议基线；§9 为拟定目标，待产品审定及对应 Issue / wire 合同修订后实施，不把目标冒充当前能力，不授权生产发布。
+**2026-12-15 二期生产化设计（§9，维护者已批准实施）**：维护者要求批量拉取安装、按分类呈现、开发者模式统一初始化入口。§1–8 记录既有 V1 产品与协议基线；§9 为已批准的产品目标，按独立 Issue / wire 合同实施，不把目标冒充当前能力，不授权生产发布。
 
 ## 1. 产品目标与边界
 
@@ -77,7 +77,7 @@ V1 只显示真实任务状态、实际包版本、观测时间、最后联系�
 
 验收实际 SQLite/HTTP 权限、环境、APK 校验、幂等、拒绝和真实 UI，目标硬件验证单台静默安装/更新/卸载与自更新恢复，Android 11 普通确认路径、错误签名/版本、重启、断网、重复、撤销、存储不足、厂商后台限制及资源；不破坏租赁、支付、SOS、个人数据隔离。真机重启和正式 Owner 安全交付/退出/救援未完成则明确阻断量产。测试通过不授权生产发布。CI 仅辅助证据。
 
-## 9. 二期生产化整改设计（2026-12-15，待审定）
+## 9. 二期生产化整改设计（2026-12-15，批准实施）
 
 ### 9.1 产品目标与不变量
 
@@ -137,6 +137,8 @@ V1 只显示真实任务状态、实际包版本、观测时间、最后联系�
 
 数据来自 TEST BCM 真实任务及事件记录（提交/回执按秒展示）；不是系统安装本身耗时。现有 AppOpsForeground 60 秒、AppOpsRunner 单轮推进一次、AppOpsResultReceiver 仅落盘结果而未唤醒执行器，导致完成核验与回执横跨轮询。按本次安装端到端耗时线性估计 22 项约 53 分钟，仅用于暴露瓶颈，不是实测批量吞吐。
 
+[独立 POC 实测](https://github.com/sanchuang-dev/jianqu-admin/pull/70#issuecomment-7729316917)：22 个合成可启动 APK（189146 bytes）经真实 loopback HTTP 下载、校验、PackageInstaller 串行回调与实际包核验，22/22 成功，8.833 秒；提交至回调 p95 399 ms，重复同步 58 ms（22/22 跳过），HTTP 404 单项失败不阻断后续，恢复后补齐。六类样本投影及实际点击启动通过。维护者已批准以该机制实施；不代表大包、真实 BCM、ARM、正式 Owner 或生产验收通过。
+
 参考与选型依据：
 
 - [Android 专用设备](https://developer.android.com/work/dpc/dedicated-devices)、[Android 12 企业管理变更](https://developer.android.com/work/versions/android-12)、[PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller)、[WorkManager 周期任务](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)。
@@ -154,4 +156,4 @@ V1 只显示真实任务状态、实际包版本、观测时间、最后联系�
 | 初始化/自更新 | 官方/OEM 初始化与退出救援、真实同签名 Launcher 自升级及新版健康回执，旧身份、Owner、HOME、租约和关键业务保留 |
 | 生产门槛 | 保留 #44 原有权限、异常、备份/恢复及资源门槛；未完成真实正向验收不得进入 PROD，不进行未经授权断电/复位/真实资金操作 |
 
-后续工作由唯一台账 [#39](https://github.com/sanchuang-dev/jianqu-admin/issues/39) 统一组织，结合 [#64](https://github.com/sanchuang-dev/jianqu-admin/issues/64) 的批量运营、[Launcher #87](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/87) 的真实栏目和 #44 的联合验收，避免另立并行里程碑。先审定本产品设计，再修订受影响任务合同与跨端 wire；具体拆卡、施工、合并、环境晋级及生产发布分别授权。本次文档不改变运行代码、生产数据或现有设备权限。
+后续工作由唯一台账 [#39](https://github.com/sanchuang-dev/jianqu-admin/issues/39) 统一组织，结合 [#64](https://github.com/sanchuang-dev/jianqu-admin/issues/64) 的批量运营、[Launcher #87](https://github.com/sanchuang-dev/jianqu-senior-agent/issues/87) 的真实栏目和 #44 的联合验收，避免另立并行里程碑。维护者已批准 POC 及本设计实施，按受影响任务合同与跨端 wire 分切片实施；合并、环境晋级及生产发布仍遵守独立授权。本次文档不改变运行代码、生产数据或现有设备权限。
