@@ -7,7 +7,7 @@ import {
   rentalPlanSchema, rentalPlanListSchema, rentalOrderSchema, rentalOrderListSchema, rentalLeaseListSchema,
   type RentalPlanCreate, type RentalPlanEdit, type RentalPlanListQuery, type RentalOrderListQuery, type RentalLeaseListQuery,
   appOpsAppSchema, appOpsAppListSchema, appOpsVersionSchema, appOpsVersionListSchema, appOpsFunctionalCategorySchema,appOpsFunctionalCategoryListSchema,type AppOpsFunctionalCategoryInput,
-  appOpsTaskSchema,appOpsTaskListSchema,appOpsDeviceDetailSchema,appOpsDeviceStateSchema,type AppOpsTaskCreate,type AppOpsTaskListQuery,
+  appOpsTaskSchema,appOpsTaskListSchema,appOpsDeviceDetailSchema,appOpsDeviceStateSchema,type AppOpsTaskCreate,type AppOpsTaskListQuery,appOpsDistributionSchema,appOpsCurrentDistributionSchema,type AppOpsDistributionPublish,
   type AppOpsAppCreate, type AppOpsAppEdit, type AppOpsAppListQuery, type AppOpsVersionListQuery, type AppOpsVersionStatus,
 } from '@starter/contracts'
 
@@ -153,6 +153,10 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     revokeDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/revoke', null, {method:'POST', csrf}),
     getDeviceAppOps: (id:string,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceDetailSchema,{signal}),
     setDeviceAppOps: (id:string,enabled:boolean,csrf:string)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceStateSchema,{method:'PUT',body:{enabled},csrf}),
+    getCurrentAppOpsDistribution:(deviceId:string,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(deviceId)+'/app-ops/distribution',appOpsCurrentDistributionSchema,{signal}),
+    getAppOpsDistribution:(id:string,signal?:AbortSignal)=>request('/app-ops/distributions/'+encodeURIComponent(id),appOpsDistributionSchema,{signal}),
+    publishAppOpsDistribution:(body:AppOpsDistributionPublish,csrf:string)=>request('/app-ops/distributions',appOpsDistributionSchema,{method:'POST',body,csrf}),
+    stopAppOpsDistribution:(id:string,csrf:string)=>request('/app-ops/distributions/'+encodeURIComponent(id)+'/stop',appOpsDistributionSchema,{method:'POST',csrf}),
     listAppOpsTasks: (query:AppOpsTaskListQuery,signal?:AbortSignal)=>request('/app-ops/tasks?'+new URLSearchParams(Object.entries(query).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)])).toString(),appOpsTaskListSchema,{signal}),
     createAppOpsTask: (body:AppOpsTaskCreate,csrf:string)=>request('/app-ops/tasks',appOpsTaskSchema,{method:'POST',body,csrf}),
     getAppOpsTask: (id:string,signal?:AbortSignal)=>request('/app-ops/tasks/'+encodeURIComponent(id),appOpsTaskSchema,{signal}),
