@@ -266,3 +266,20 @@ SUCCEEDED 安装/更新必须同包目标 versionCode 并有真实系统成功/�
 ```
 
 示例仅说明字段，必须经真实任务状态/目标核验才可接受。03/04 建立 Zod 正反例及真实 SQLite/HTTP、事务并发与审计，05 使用相同 fixture Kotlin 解析和系统验证；01 实验不能替代实际 Launcher。Ingress 现有 Caddy/Nginx 方法/路径 allowlist 必须由 03/04 随实际路由精确增加并做拒绝测试，禁止扩大成整个 /api；不在 02 提前开放路由。Admin origin 不开放 device API，device origin 不开放人员/静态 APK；不改变既有支付/租赁入口。07 验证真实 TEST HTTPS、设备安装与新版健康、权限撤销/停止、未知恢复、真机重启和正式 Owner 交付/退出/救援。未经单独授权不晋级。
+
+### 9.6 批量分发清单（#64，批准实施；本节为目标合同，未完成联验）
+
+清单是指定设备的一次性、不可变的应用版本意图，不是第二任务执行系统。仍保留 app_ops_tasks 的单设备唯一非终态约束（含 UNKNOWN）；每项至多物化一个真实任务，回执/许可/受管来源沿用 §9.4。无自动卸载、降级或定期强制重装。首切片最多 50 项，单设备，串行执行。
+
+管理接口（沿用管理员写权限、Cookie/Origin/CSRF、审计；运营员只读）：
+- POST /app-ops/distributions：{distributionId,deviceId,replaceDistributionId:UUID|null,items:[{appId,versionId}]}。1–50 项，appId 唯一，固定顺序及版本。全量校验第三方、已上架、已批准、版本属于对应 app、设备 enabled/当前凭证/运维授权。相同 ID 和相同请求返回原清单；不同内容 409。replaceDistributionId 必须匹配该设备当前未停止的清单，否则 409；新发布明确替代旧清单，旧未执行项停止，已物化任务按原 stop 语义处理，已提交系统的仍核验结果。禁止清单绕过手工任务的单非终态约束。
+- GET /app-ops/listing-candidates?page=1&pageSize=20：管理端分页选择未上架第三方应用的已批准版本。批量确认逐项复用 PUT /app-ops/apps/:appId/distribution，带 requireUnlisted:true 及明确的 currentVersionId。已上架项返回 409，不覆盖其他操作员的选择。每项独立鉴权、审计与反馈，不自动批准版本。
+- GET /devices/:id/app-ops/distributions?page=1&pageSize=10：管理端按发布时间、ID 倒序返回该设备全部清单摘要 {rows,total}，含已停止和已替代记录。逐项结果按清单 ID 读取。
+- GET /devices/:id/app-ops/distribution：{distribution: Distribution|null}，返回当前未停止清单（即使已完成或授权失效）；GET /app-ops/distributions/:id：按 ID 读历史；POST /app-ops/distributions/:id/stop：幂等停止，返回 Distribution。
+- Distribution = {distributionId,deviceId,environment,replaceDistributionId,createdAt,stoppedAt,authorized,items:[{appId,versionId,packageName,task:Task|null,reason:Reason|null}]}。任务状态由原任务对象唯一投影；未物化且 reason=null、stoppedAt=null、authorized=true 为待执行。未物化且清单停止或授权代际失效表示不再执行；reason 非空是未物化拒绝/撤回原因。已物化项保留真实结果，不把停止/失效覆盖成虚假终态。重试通过明确新发布选择失败项，不改历史任务或自动复活。authorized 仅表示当前设备授权与发布代际一致，不表示系统 Owner 或安装已成功。
+
+设备接口：
+- GET /device/v1/app-ops/distribution：原 deviceId/environment/serverTime envelope + distribution: null 或 {distributionId,items:[{appId,versionId,packageName}]}，仅当前凭证、环境、运维授权代际一致的未停止清单，items 仅尚未物化且未被拒绝项（已完成返回空数组）。不暴露其他设备、资产路径或凭据。
+- POST /device/v1/app-ops/poll?distributionId=UUID：原 Poll 请求/响应形状不变，客户端先读取清单、点查对应包名并上报 observations，优先清单项，仍最多 100 项。无 query 的旧客户端只走旧单项领取，不能物化新清单项。指定清单已替代/停止/失效返回 409，客户端重新同步；仅允许观察当前清单所列包名及既有许可范围，不能枚举全量安装清单。未报告某个包时不猜状态；明确 UNKNOWN 则拒绝该项（STATE_UNKNOWN）。当前有任意非终态任务时只恢复/领取现有任务（不同凭证的旧任务阻塞新副作用），不得生成另一项。无当前任务时在同一立即事务中按清单顺序选择首个有本次观察的待执行项，核验当前资产及授权：ABSENT 生成 INSTALL，INSTALLED 生成 UPDATE（已符合版本由现有 NO_CHANGE 核验，更高版本/非受管来源按既有 preflight 拒绝）；不合格资产标记未物化拒绝，不无限重试。记录项与任务关联后按原规则领取，直到真实终态才允许下一项。签名、观察真实性、实际安装来源及 permit 仍由原执行链路独立验证。撤回/下架使尚未物化的相关项永久停止，不因后续重新上架复活。
+- 发布时不预创建 22 个 QUEUED 任务。客户端最终回执后重新同步/领取下一项，旧协议保留给实际旧客户端；本切片先交付 BCM 后端，Android 消费/连续领取、Admin UI、入口白名单与真实设备验收须随后接通，不以 API 测试代替整卡验收。
+

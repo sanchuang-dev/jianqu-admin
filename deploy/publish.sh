@@ -83,15 +83,18 @@ app_ops_probe() {
 target_upper="${target^^}"
 sample=00000000-0000-4000-8000-000000000001
 app_ops_probe 401 GET /api/device/v1/app-ops/catalog "$device"
+app_ops_probe 401 GET /api/device/v1/app-ops/distribution "$device"
 app_ops_probe 401 POST /api/device/v1/app-ops/poll "$device"
 app_ops_probe 401 GET "/api/device/v1/app-ops/tasks/$sample" "$device"
 app_ops_probe 401 GET "/api/device/v1/app-ops/tasks/$sample/apk" "$device"
 app_ops_probe 401 POST "/api/device/v1/app-ops/tasks/$sample/receipts" "$device"
 app_ops_probe 404 GET /api/device/v1/app-ops/catalog "$admin"
+app_ops_probe 404 GET /api/device/v1/app-ops/distribution "$admin"
 app_ops_probe 404 GET /api/app-ops/apps "$device"
 # Caddy rejects this method with 404; Nginx explicitly returns 405.
 case "$target" in test) denied_method=404 ;; prod) denied_method=405 ;; esac
 app_ops_probe "$denied_method" POST /api/device/v1/app-ops/catalog "$device"
+app_ops_probe "$denied_method" POST /api/device/v1/app-ops/distribution "$device"
 echo BCM_APP_OPS_INGRESS_ISOLATION=PASS
 remote "rm -rf -- '$stage'"
 echo "BCM_HTTPS_VERIFIED_SHA=$sha target=$target"

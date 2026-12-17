@@ -18,6 +18,7 @@ const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: 
 const nativeBrowser = process.argv.includes('--native-browser')
 const diagnosisBrowser = process.argv.includes('--diagnosis-browser')
 const runtimeBrowser = process.argv.includes('--runtime-browser')
+const appOpsBrowser = process.argv.includes('--app-ops-browser')
 // Never inherit permission or actual merchant configuration into a smoke test.
 env.RENTAL_WECHAT_MANAGED = '0'
 env.RENTAL_WECHAT_NATIVE_ENABLED = '0'
@@ -26,7 +27,7 @@ delete env.RENTAL_WECHAT_CANDIDATE_KEY_FILE
 // Smoke uses no commercial lease-signing key; never inherit it from the caller.
 delete env.DEVICE_LICENSE_PRIVATE_KEY_FILE
 // Only the explicit isolated diagnosis/runtime fixtures exercise the provider; smoke never inherits merchant credentials.
-if (nativeBrowser || diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
+if (nativeBrowser || diagnosisBrowser || runtimeBrowser || appOpsBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
 if (diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser')) {
   const candidateKeyFile = join(directory, 'payment-candidate.key')
   writeFileSync(candidateKeyFile, randomBytes(32), { mode: 0o600 })
@@ -118,6 +119,27 @@ try {
     assert.deepEqual(await (await fetchReady(base + '/api/healthz', record)).json(), expected)
     console.log('PASS ' + record.name + ' HTML and same-origin API proxy')
   }
+  if(appOpsBrowser){
+    const {chromium,expect}=await import('@playwright/test')
+    const {checkAppOpsBrowser,checkAppOpsOperator}=await import('./app-ops-browser.mjs')
+    const browser=await chromium.launch({channel:process.env.STARTER_BROWSER_CHANNEL||undefined,headless:true})
+    try{
+      const page=await browser.newPage({viewport:{width:1440,height:900}})
+      await page.goto(origin+'/apps')
+      await page.getByLabel('用户名').fill('smoke-admin')
+      await page.getByLabel('密码',{exact:true}).fill(password)
+      await page.getByRole('button',{name:'登录',exact:true}).click()
+      await expect(page.getByRole('heading',{name:'应用管理'})).toBeVisible()
+      const id=await checkAppOpsBrowser(page,origin)
+      const operator=await browser.newPage({viewport:{width:1440,height:900}})
+      await operator.goto(origin+'/apps')
+      await operator.getByLabel('用户名').fill('smoke-operator')
+      await operator.getByLabel('密码',{exact:true}).fill(password)
+      await operator.getByRole('button',{name:'登录',exact:true}).click()
+      await expect(operator.getByRole('heading',{name:'应用管理'})).toBeVisible()
+      await checkAppOpsOperator(operator,origin,id)
+    }finally{await browser.close()}
+  }else{
   assert.equal((await request('/records')).status, 401)
   const login = await request('/auth/login', 'POST', { username: 'smoke-admin', password })
   assert.equal(login.status, 200)
@@ -164,6 +186,7 @@ try {
   } else if (process.argv.includes('--browser')) {
     const { checkAdminBrowser } = await import('./admin-browser.mjs')
     await checkAdminBrowser(origin, password)
+  }
   }
 } catch (error) {
   for (const record of processes) console.error(record.name + ':\n' + record.output)

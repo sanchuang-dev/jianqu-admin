@@ -51,3 +51,21 @@ export type AppOpsObservation = z.infer<typeof appOpsObservationSchema>
 export type AppOpsPoll = z.infer<typeof appOpsPollSchema>
 export type AppOpsTarget = z.infer<typeof appOpsTargetSchema>
 export type AppOpsReason = z.infer<typeof appOpsReasonSchema>
+
+const distributionItem = z.object({appId:z.uuid(),versionId:z.uuid()}).strict()
+const distributionItems = z.array(distributionItem).min(1).max(50).refine(items=>new Set(items.map(i=>i.appId)).size===items.length)
+export const appOpsDistributionPublishSchema = z.object({distributionId:z.uuid(),deviceId:z.uuid(),replaceDistributionId:z.uuid().nullable(),items:distributionItems}).strict()
+const distributionDeviceItem = distributionItem.extend({packageName:appOpsPackageNameSchema})
+export const appOpsDistributionSchema = z.object({
+  distributionId:z.uuid(),deviceId:z.uuid(),environment:deviceEnvironmentSchema,replaceDistributionId:z.uuid().nullable(),
+  createdAt:integer,stoppedAt:integer.nullable(),authorized:z.boolean(),
+  items:z.array(distributionDeviceItem.extend({task:appOpsTaskSchema.nullable(),reason:appOpsReasonSchema.nullable()})).min(1).max(50),
+}).strict()
+export const appOpsDistributionHistorySchema = z.object({
+  rows:z.array(appOpsDistributionSchema.pick({distributionId:true,createdAt:true,stoppedAt:true,replaceDistributionId:true})),
+  total:z.number().int().nonnegative(),
+}).strict()
+export const appOpsCurrentDistributionSchema = z.object({distribution:appOpsDistributionSchema.nullable()}).strict()
+export const appOpsDeviceDistributionSchema = envelope.extend({distribution:z.object({distributionId:z.uuid(),items:z.array(distributionDeviceItem).max(50)}).strict().nullable()})
+export type AppOpsDistributionPublish = z.infer<typeof appOpsDistributionPublishSchema>
+export type AppOpsDistribution = z.infer<typeof appOpsDistributionSchema>

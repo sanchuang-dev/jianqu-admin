@@ -8,6 +8,7 @@ import {RequestAlert,RequestPageError,fieldErrorsFor,useOperationFeedback,useSub
 import {DataPanel,type PanelColumn,type PanelQuery} from '../../shared/components/DataPanel'
 import {PageHeader} from '../../components/PageHeader'
 import {CategoryDialog} from './CategoryDialog'
+import {BatchListingDialog} from './BatchListingDialog'
 import {VersionsDialog} from './VersionsDialog'
 import {date} from './display'
 
@@ -34,6 +35,7 @@ export function AppAssetsPage({session}:{session:Session}){
  const query:PanelQuery<Filters,never>=parsed.success?{page:parsed.data.page,pageSize:parsed.data.pageSize,filters:{search:parsed.data.search,functionalCategoryId:parsed.data.functionalCategoryId}}:{page:1,pageSize:20,filters:{}}
  const list=useQuery({queryKey:[...key,'apps',parsed.success?parsed.data:null],enabled:parsed.success,queryFn:({signal})=>api.listAppOpsApps(appOpsAppListQuerySchema.parse({...query.filters,page:query.page,pageSize:query.pageSize}),signal)})
  const [editor,setEditor]=useState<AppOpsApp|'new'|null>(null)
+ const [listing,setListing]=useState(false)
  const [versions,setVersions]=useState<AppOpsApp|null>(null)
  const [error,setError]=useState<unknown>(null)
  const [form]=Form.useForm<AppOpsAppCreate>()
@@ -58,7 +60,7 @@ export function AppAssetsPage({session}:{session:Session}){
   })
  }
  return <div className="page"><PageHeader title="应用管理" description="登记授权分发的应用、验证 APK、审核版本及管理上架。"/>
- {!parsed.success?<RequestPageError title="查询条件无效" error={new Error('Invalid query')} onRetry={()=>setParams({})}/>:<DataPanel<AppOpsApp,Filters,never> id="app-ops-assets" label="应用档案" rowKey={r=>r.appId} query={query} initialFilters={initialFilters} filters={[{key:'search',kind:'text',label:'名称 / 包名'},{key:'functionalCategoryId',kind:'select',label:'功能分类',options:[{value:'UNCLASSIFIED',label:'未归类'},...categoryOptions]}]} onQueryChange={q=>{const p=appOpsAppListQuerySchema.safeParse({...q.filters,page:q.page,pageSize:q.pageSize});if(!p.success)return false;setParams(new URLSearchParams(Object.entries(p.data).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)])),{replace:true})}} columns={classifiedColumns} data={{rows:list.data?.rows??[],total:list.data?.total??0,loading:list.isFetching,error:list.isError?new Error(errorMessage(list.error)):undefined}} onRefresh={()=>void list.refetch()} toolbarExtra={<Space><Button onClick={()=>setManageCategories(true)}>分类管理</Button>{admin&&<Button type="primary" onClick={()=>open('new')}>登记应用</Button>}</Space>} renderCard={r=><Space orientation="vertical"><Typography.Text strong>{r.displayName}</Typography.Text><Typography.Text>{r.packageName}</Typography.Text><Tag>{r.listed?'已上架':'未上架'}</Tag></Space>} rowActions={r=>[{key:'versions',label:'版本管理',onClick:()=>setVersions(r)},...(admin?[{key:'edit',label:'编辑',onClick:()=>open(r)}]:[])]}/>}
+ {!parsed.success?<RequestPageError title="查询条件无效" error={new Error('Invalid query')} onRetry={()=>setParams({})}/>:<DataPanel<AppOpsApp,Filters,never> id="app-ops-assets" label="应用档案" rowKey={r=>r.appId} query={query} initialFilters={initialFilters} filters={[{key:'search',kind:'text',label:'名称 / 包名'},{key:'functionalCategoryId',kind:'select',label:'功能分类',options:[{value:'UNCLASSIFIED',label:'未归类'},...categoryOptions]}]} onQueryChange={q=>{const p=appOpsAppListQuerySchema.safeParse({...q.filters,page:q.page,pageSize:q.pageSize});if(!p.success)return false;setParams(new URLSearchParams(Object.entries(p.data).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)])),{replace:true})}} columns={classifiedColumns} data={{rows:list.data?.rows??[],total:list.data?.total??0,loading:list.isFetching,error:list.isError?new Error(errorMessage(list.error)):undefined}} onRefresh={()=>void list.refetch()} toolbarExtra={<Space wrap>{admin&&<Button onClick={()=>setListing(true)}>批量上架</Button>}<Button onClick={()=>setManageCategories(true)}>分类管理</Button>{admin&&<Button type="primary" onClick={()=>open('new')}>登记应用</Button>}</Space>} renderCard={r=><Space orientation="vertical"><Typography.Text strong>{r.displayName}</Typography.Text><Typography.Text>{r.packageName}</Typography.Text><Tag>{r.listed?'已上架':'未上架'}</Tag></Space>} rowActions={r=>[{key:'versions',label:'版本管理',onClick:()=>setVersions(r)},...(admin?[{key:'edit',label:'编辑',onClick:()=>open(r)}]:[])]}/>}
  <Modal title={editor==='new'?'登记应用':'编辑应用'} open={editor!==null} onCancel={()=>{if(!guard.pending)setEditor(null)}} onOk={()=>form.submit()} okText="保存" cancelText="取消" confirmLoading={guard.pending} maskClosable={!guard.pending} closable={!guard.pending} keyboard={!guard.pending} cancelButtonProps={{disabled:guard.pending}} forceRender>
  <RequestAlert error={error}/><Form form={form} layout="vertical" disabled={guard.pending} onFinish={v=>void save(v)}>
  <Form.Item name="kind" label="应用类型" rules={[{required:true}]}><Select disabled={editor!=='new'} options={[{value:'THIRD_PARTY',label:'第三方应用'},{value:'LAUNCHER',label:'Launcher'}]}/></Form.Item>
@@ -73,6 +75,7 @@ export function AppAssetsPage({session}:{session:Session}){
  <Form.Item name="iconUrl" label="图标路径"><Input maxLength={500} placeholder="同源路径，可留空"/></Form.Item>
  <Form.Item name="sortOrder" label="排序"><InputNumber min={0} precision={0}/></Form.Item>
  </Form></Modal>
+ {admin&&listing&&<BatchListingDialog session={session} onClose={()=>setListing(false)}/>}
  {manageCategories&&<CategoryDialog session={session} onClose={()=>setManageCategories(false)}/>}
  {versions&&<VersionsDialog session={session} appId={versions.appId} initial={versions} onClose={()=>setVersions(null)}/>}
  </div>
