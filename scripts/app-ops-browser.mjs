@@ -105,7 +105,7 @@ export async function checkAppOpsBrowser(page,origin){
  expect((await page.request.put(listingPath,{headers,data:{listed:false,currentVersionId:null}})).status()).toBe(200)
  await button(dialog,'重试未成功项').click()
  await expect(dialog.getByText('已上架 2 / 2',{exact:true})).toBeVisible()
- await dialog.getByRole('button',{name:/^完\s*成$/}).click()
+ await button(dialog,'返回应用管理').click()
  await expect(dialog).toBeHidden()
  console.log('PASS batch listing of two approved versions')
  await page.goto(origin+'/device-ops?deviceId='+device.deviceId)

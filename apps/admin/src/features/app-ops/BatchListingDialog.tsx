@@ -41,7 +41,7 @@ export function BatchListingDialog({session,onClose}:{session:Session;onClose:()
   })
  }
  return <Modal open width={680} title={choosing?'批量上架':stage==='confirm'?'确认批量上架':'上架结果'}
-  okText={choosing?'下一步':stage==='confirm'?'确认上架':pending.length?'重试未成功项':'完成'}
+  okText={choosing?'下一步':stage==='confirm'?'确认上架':pending.length?'重试未成功项':'返回应用管理'}
   cancelText={stage==='confirm'?'返回':'关闭'} onCancel={()=>{if(!guard.pending){if(stage==='confirm')setStage('choose');else onClose()}}}
   mask={{closable:!guard.pending}} keyboard={!guard.pending} closable={!guard.pending} confirmLoading={guard.pending}
   cancelButtonProps={{disabled:guard.pending}} okButtonProps={{disabled:!selected.length}} onOk={()=>void submit()}>
