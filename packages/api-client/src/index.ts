@@ -6,7 +6,7 @@ import {
   type FieldError, type RecordInput, type Session, accountSchema, accountListSchema, type AccountListQuery, type AccountCreate, type AccountEdit, type Profile, type PasswordChange,
   rentalPlanSchema, rentalPlanListSchema, rentalOrderSchema, rentalOrderListSchema, rentalLeaseListSchema,
   type RentalPlanCreate, type RentalPlanEdit, type RentalPlanListQuery, type RentalOrderListQuery, type RentalLeaseListQuery,
-  appOpsAppSchema, appOpsAppListSchema, appOpsVersionSchema, appOpsVersionListSchema, appOpsFunctionalCategorySchema,appOpsFunctionalCategoryListSchema,type AppOpsFunctionalCategoryInput,
+  appOpsAppSchema, appOpsAppListSchema, appOpsVersionSchema, appOpsVersionListSchema, appOpsDistributionHistorySchema, appOpsListingCandidatesSchema, appOpsFunctionalCategorySchema,appOpsFunctionalCategoryListSchema,type AppOpsFunctionalCategoryInput,
   appOpsTaskSchema,appOpsTaskListSchema,appOpsDeviceDetailSchema,appOpsDeviceStateSchema,type AppOpsTaskCreate,type AppOpsTaskListQuery,appOpsDistributionSchema,appOpsCurrentDistributionSchema,type AppOpsDistributionPublish,
   type AppOpsAppCreate, type AppOpsAppEdit, type AppOpsAppListQuery, type AppOpsVersionListQuery, type AppOpsVersionStatus,
 } from '@starter/contracts'
@@ -153,6 +153,8 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     revokeDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/revoke', null, {method:'POST', csrf}),
     getDeviceAppOps: (id:string,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceDetailSchema,{signal}),
     setDeviceAppOps: (id:string,enabled:boolean,csrf:string)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceStateSchema,{method:'PUT',body:{enabled},csrf}),
+    listAppOpsDistributions:(deviceId:string,page:number,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(deviceId)+'/app-ops/distributions?page='+page+'&pageSize=10',appOpsDistributionHistorySchema,{signal}),
+    listAppOpsListingCandidates:(page:number,signal?:AbortSignal)=>request('/app-ops/listing-candidates?page='+page+'&pageSize=20',appOpsListingCandidatesSchema,{signal}),
     getCurrentAppOpsDistribution:(deviceId:string,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(deviceId)+'/app-ops/distribution',appOpsCurrentDistributionSchema,{signal}),
     getAppOpsDistribution:(id:string,signal?:AbortSignal)=>request('/app-ops/distributions/'+encodeURIComponent(id),appOpsDistributionSchema,{signal}),
     publishAppOpsDistribution:(body:AppOpsDistributionPublish,csrf:string)=>request('/app-ops/distributions',appOpsDistributionSchema,{method:'POST',body,csrf}),
@@ -176,7 +178,7 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
       return request('/app-ops/apps/' + encodeURIComponent(id) + '/versions', appOpsVersionSchema, { method: 'POST', rawBody: form, csrf, timeoutMs: 15 * 60 * 1000 })
     },
     setAppOpsVersionStatus: (id: string, status: AppOpsVersionStatus, csrf: string) => request('/app-ops/versions/' + encodeURIComponent(id) + '/status', appOpsVersionSchema, { method: 'PUT', body: { status }, csrf }),
-    updateAppOpsDistribution: (id: string, body: { listed: boolean; currentVersionId: string | null }, csrf: string) => request('/app-ops/apps/' + encodeURIComponent(id) + '/distribution', appOpsAppSchema, { method: 'PUT', body, csrf }),
+    updateAppOpsDistribution: (id: string, body: { listed: boolean; currentVersionId: string | null; requireUnlisted?:true }, csrf: string) => request('/app-ops/apps/' + encodeURIComponent(id) + '/distribution', appOpsAppSchema, { method: 'PUT', body, csrf }),
     listRentalPlans: (query: RentalPlanListQuery, signal?: AbortSignal) => request('/rental/plans?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalPlanListSchema, { signal }),
     createRentalPlan: (body: RentalPlanCreate, csrf: string) => request('/rental/plans', rentalPlanSchema, { method: 'POST', body, csrf }),
     editRentalPlan: (id: string, body: RentalPlanEdit, csrf: string) => request('/rental/plans/' + encodeURIComponent(id), rentalPlanSchema, { method: 'PUT', body, csrf }),

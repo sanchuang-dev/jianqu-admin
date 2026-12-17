@@ -61,6 +61,10 @@ export const appOpsDistributionSchema = z.object({
   createdAt:integer,stoppedAt:integer.nullable(),authorized:z.boolean(),
   items:z.array(distributionDeviceItem.extend({task:appOpsTaskSchema.nullable(),reason:appOpsReasonSchema.nullable()})).min(1).max(50),
 }).strict()
+export const appOpsDistributionHistorySchema = z.object({
+  rows:z.array(appOpsDistributionSchema.pick({distributionId:true,createdAt:true,stoppedAt:true,replaceDistributionId:true})),
+  total:z.number().int().nonnegative(),
+}).strict()
 export const appOpsCurrentDistributionSchema = z.object({distribution:appOpsDistributionSchema.nullable()}).strict()
 export const appOpsDeviceDistributionSchema = envelope.extend({distribution:z.object({distributionId:z.uuid(),items:z.array(distributionDeviceItem).max(50)}).strict().nullable()})
 export type AppOpsDistributionPublish = z.infer<typeof appOpsDistributionPublishSchema>

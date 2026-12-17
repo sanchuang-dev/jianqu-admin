@@ -24,6 +24,9 @@ const choice=(item:Item):Choice=>({appId:item.appId,versionId:item.versionId,pac
 export function DistributionDialog({session,device,detail,onClose,onTask}:{session:Session;device:Device;detail:Detail;onClose:()=>void;onTask:(id:string)=>void}){
  const key=['account',session.user.id,'app-ops'] as const
  const qc=useQueryClient(),feedback=useOperationFeedback(),guard=useSubmitGuard()
+ const [historyPage,setHistoryPage]=useState<number|null>(null)
+ const archive=useQuery({queryKey:[...key,'distribution-history',device.deviceId,historyPage],enabled:historyPage!==null,
+  queryFn:({signal})=>api.listAppOpsDistributions(device.deviceId,historyPage!,signal)})
  const [history,setHistory]=useState<string|null>(null)
  const [publishing,setPublishing]=useState<Choice[]|null>(null)
  const [stopping,setStopping]=useState<string|null>(null)
@@ -54,7 +57,8 @@ export function DistributionDialog({session,device,detail,onClose,onTask}:{sessi
  <Drawer title="批量分发" aria-label="批量分发" open size="large" onClose={onClose} extra={<Space wrap><Button loading={current.isFetching||(!!history&&past.isFetching)} onClick={()=>{void current.refetch();if(history)void past.refetch()}}>刷新</Button>{canPublish&&<Button type="primary" onClick={()=>setPublishing([])}>发布清单</Button>}</Space>}>
  <Space orientation="vertical" size="middle" style={{width:'100%'}}>
  <Descriptions size="small" column={1} items={[{key:'device',label:'目标设备',children:device.displayName+' · '+device.assetCode}]}/>
- {history&&<Button onClick={()=>setHistory(null)}>返回当前清单</Button>}
+ <Space wrap><Button onClick={()=>setHistoryPage(1)}>历史清单</Button>
+ {history&&<Button onClick={()=>setHistory(null)}>返回当前清单</Button>}</Space>
  <RequestAlert error={shownError} onRetry={()=>void (history?past.refetch():current.refetch())}/>
  {loading?<Spin/>:shown?<><Descriptions size="small" column={{xs:1,sm:2}} items={[
  {key:'status',label:'清单状态',children:<Tag color={shown.stoppedAt===null&&shown.authorized?'processing':undefined}>{shown.stoppedAt!==null?'已停止':shown.authorized?'已发布':'授权已失效'}</Tag>},
@@ -74,6 +78,18 @@ export function DistributionDialog({session,device,detail,onClose,onTask}:{sessi
  </Space></List.Item>}/>
  </>:!shownError&&<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无分发清单"/>}
  </Space></Drawer>
+ <Modal title="历史清单" open={historyPage!==null} footer={null} onCancel={()=>setHistoryPage(null)}>
+ <RequestAlert error={archive.error} onRetry={()=>void archive.refetch()}/>
+ <List loading={archive.isPending} dataSource={archive.data?.rows??[]} locale={{emptyText:'暂无分发记录'}}
+  renderItem={row=><List.Item key={row.distributionId} actions={[<Button key="view" type="link" onClick={()=>{setHistory(row.distributionId);setHistoryPage(null)}}>查看详情</Button>]}>
+   <Space orientation="vertical" size={4} style={{minWidth:0}}>
+    <Space wrap>{date(row.createdAt)}<Tag>{row.stoppedAt!==null?'已停止':'当前清单'}</Tag></Space>
+    <Typography.Text type="secondary" style={{overflowWrap:'anywhere'}}>{row.distributionId}</Typography.Text>
+    {row.stoppedAt!==null&&<Typography.Text type="secondary">停止于 {date(row.stoppedAt)}</Typography.Text>}
+   </Space>
+  </List.Item>}/>
+ <Pagination simple hideOnSinglePage pageSize={10} current={historyPage??1} total={archive.data?.total??0} onChange={p=>setHistoryPage(p)}/>
+ </Modal>
  {publishing!==null&&<PublishDistribution session={session} device={device} replaceId={currentId} initial={publishing} canPublish={canPublish}
  onClose={()=>setPublishing(null)} onPublished={async result=>{qc.setQueryData([...key,'distribution-current',device.deviceId],{distribution:result});setPublishing(null);setHistory(null);await qc.invalidateQueries({queryKey:key})}}/>}
  <Modal title="停止分发清单？" open={stopping!==null} onCancel={()=>{if(!guard.pending)setStopping(null)}} onOk={()=>void stop()} okText="确认停止" cancelText="取消" confirmLoading={guard.pending} closable={!guard.pending} keyboard={!guard.pending} maskClosable={!guard.pending} okButtonProps={{danger:true}}>

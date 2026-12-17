@@ -105,6 +105,28 @@ describe('APP-OPS-04 single-device task lifecycle on real HTTP and SQLite',()=>{
     expect((await req(path+'/'+replacement.distributionId+'/stop','POST',undefined,auth)).status).toBe(200)
     expect((await view(replacement.distributionId)).items[0]?.task?.status).toBe('CANCELLED')
     expect(await manifest()).toBeNull()
+    const history='/devices/'+d.id+'/app-ops/distributions'
+    expect((await req(history)).status).toBe(401)
+    expect((await req(history+'?page=0','GET',undefined,auth)).status).toBe(400)
+    for(const [index,id] of [replacement.distributionId,body.distributionId].entries()){
+      const page=await req(history+'?pageSize=1&page='+(index+1),'GET',undefined,operator)
+      expect(await page.json()).toMatchObject({total:2,rows:[{distributionId:id,stoppedAt:expect.any(Number)}]})
+    }
+    expect(await (await req('/devices/'+other.id+'/app-ops/distributions','GET',undefined,auth)).json()).toEqual({total:0,rows:[]})
+  },60000)
+  it('lists approved unlisted versions and rejects concurrent stale selections',async()=>{
+    const {req,auth,operator,asset}=await setup()
+    const {app,version}=await asset()
+    const path='/app-ops/apps/'+app.appId+'/distribution'
+    const options=async()=> (await req('/app-ops/listing-candidates','GET',undefined,auth)).json()
+    expect(await options()).toEqual({rows:[],total:0})
+    expect((await req(path,'PUT',{listed:false,currentVersionId:null},auth)).status).toBe(200)
+    expect(await options()).toMatchObject({total:1,rows:[{appId:app.appId,versionId:version.versionId}]})
+    const input={listed:true,currentVersionId:version.versionId,requireUnlisted:true}
+    expect((await req(path,'PUT',input,operator)).status).toBe(403)
+    const results=await Promise.all([req(path,'PUT',input,auth),req(path,'PUT',input,auth)])
+    expect(results.map(r=>r.status).sort()).toEqual([200,409])
+    expect(await options()).toEqual({rows:[],total:0})
   },60000)
   it('never revives withdrawn pending intent or claims past a quarantined UNKNOWN',async()=>{
     const {req,auth,device,asset,enable,enroll}=await setup()

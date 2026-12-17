@@ -1,7 +1,7 @@
 import {Hono,type Context} from 'hono'
 import {and,count,desc,eq,sql} from 'drizzle-orm'
 import {z} from 'zod'
-import {appOpsTaskCreateSchema,appOpsTaskListQuerySchema,appOpsTaskListSchema,appOpsResolveSchema,appOpsEnabledInputSchema,appOpsDeviceStateSchema,appOpsDeviceDetailSchema,appOpsCapabilitiesSchema,appOpsObservationSchema,appOpsDistributionPublishSchema,appOpsCurrentDistributionSchema,type AuditAction} from '@starter/contracts'
+import {appOpsTaskCreateSchema,appOpsTaskListQuerySchema,appOpsTaskListSchema,appOpsResolveSchema,appOpsEnabledInputSchema,appOpsDeviceStateSchema,appOpsDeviceDetailSchema,appOpsCapabilitiesSchema,appOpsObservationSchema,appOpsDistributionPublishSchema,appOpsCurrentDistributionSchema,appOpsDistributionHistorySchema,appOpsVersionListQuerySchema,type AuditAction} from '@starter/contracts'
 import type {Database} from '../db/client.js'
 import type {Config} from '../config.js'
 import type {connectionGate} from '../db/connection-gate.js'
@@ -32,6 +32,21 @@ export function taskAdminRoutes(db:Database,config:Config,run:ReturnType<typeof 
     if(write&&(!validWrite(c,config,actor.token)||actor.user.role!=='admin'))return fail(c,validWrite(c,config,actor.token)?'forbidden':'csrf_denied')
     return actor
   }
+  routes.get('/devices/:id/app-ops/distributions',c=>run(false,async()=>{
+    const actor=await access(c,false);if(actor instanceof Response)return actor
+    const id=uuid.safeParse(c.req.param('id'))
+    const query=appOpsVersionListQuerySchema.safeParse(c.req.query())
+    if(!id.success||!query.success)return fail(c,'invalid_input')
+    if(!await deviceRow(db,id.data))return fail(c,'not_found')
+    const {page,pageSize}=query.data
+    const d=appOpsDistributions,where=eq(d.deviceId,id.data)
+    const [[total],rows]=await db.batch([
+      db.select({total:count()}).from(d).where(where),
+      db.select({distributionId:d.id,createdAt:d.createdAt,stoppedAt:d.stoppedAt,replaceDistributionId:d.replaceId})
+        .from(d).where(where).orderBy(desc(d.createdAt),desc(d.id)).limit(pageSize).offset((page-1)*pageSize),
+    ])
+    return c.json(appOpsDistributionHistorySchema.parse({rows,total:total?.total??0}))
+  }))
   routes.get('/devices/:id/app-ops/distribution',c=>run(false,async()=>{
     const actor=await access(c,false);if(actor instanceof Response)return actor
     const id=uuid.safeParse(c.req.param('id'));if(!id.success)return fail(c,'invalid_input')

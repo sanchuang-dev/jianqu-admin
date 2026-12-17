@@ -273,6 +273,8 @@ SUCCEEDED 安装/更新必须同包目标 versionCode 并有真实系统成功/�
 
 管理接口（沿用管理员写权限、Cookie/Origin/CSRF、审计；运营员只读）：
 - POST /app-ops/distributions：{distributionId,deviceId,replaceDistributionId:UUID|null,items:[{appId,versionId}]}。1–50 项，appId 唯一，固定顺序及版本。全量校验第三方、已上架、已批准、版本属于对应 app、设备 enabled/当前凭证/运维授权。相同 ID 和相同请求返回原清单；不同内容 409。replaceDistributionId 必须匹配该设备当前未停止的清单，否则 409；新发布明确替代旧清单，旧未执行项停止，已物化任务按原 stop 语义处理，已提交系统的仍核验结果。禁止清单绕过手工任务的单非终态约束。
+- GET /app-ops/listing-candidates?page=1&pageSize=20：管理端分页选择未上架第三方应用的已批准版本。批量确认逐项复用 PUT /app-ops/apps/:appId/distribution，带 requireUnlisted:true 及明确的 currentVersionId。已上架项返回 409，不覆盖其他操作员的选择。每项独立鉴权、审计与反馈，不自动批准版本。
+- GET /devices/:id/app-ops/distributions?page=1&pageSize=10：管理端按发布时间、ID 倒序返回该设备全部清单摘要 {rows,total}，含已停止和已替代记录。逐项结果按清单 ID 读取。
 - GET /devices/:id/app-ops/distribution：{distribution: Distribution|null}，返回当前未停止清单（即使已完成或授权失效）；GET /app-ops/distributions/:id：按 ID 读历史；POST /app-ops/distributions/:id/stop：幂等停止，返回 Distribution。
 - Distribution = {distributionId,deviceId,environment,replaceDistributionId,createdAt,stoppedAt,authorized,items:[{appId,versionId,packageName,task:Task|null,reason:Reason|null}]}。任务状态由原任务对象唯一投影；未物化且 reason=null、stoppedAt=null、authorized=true 为待执行。未物化且清单停止或授权代际失效表示不再执行；reason 非空是未物化拒绝/撤回原因。已物化项保留真实结果，不把停止/失效覆盖成虚假终态。重试通过明确新发布选择失败项，不改历史任务或自动复活。authorized 仅表示当前设备授权与发布代际一致，不表示系统 Owner 或安装已成功。
 
