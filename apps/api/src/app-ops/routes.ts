@@ -4,7 +4,7 @@ import { and, count, desc, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   appOpsAppCreateSchema, appOpsAppEditSchema, appOpsAppListQuerySchema, appOpsAppListSchema, appOpsAppSchema,
-  appOpsDistributionInputSchema, appOpsVersionListQuerySchema, appOpsVersionListSchema, appOpsVersionSchema,
+  appOpsListingCandidatesSchema, appOpsDistributionInputSchema, appOpsVersionListQuerySchema, appOpsVersionListSchema, appOpsVersionSchema,
   appOpsVersionStatusInputSchema, appOpsFunctionalCategoryInputSchema, appOpsFunctionalCategorySchema, appOpsFunctionalCategoryListSchema,
 } from '@starter/contracts'
 import { actorGuard, readSession, validWrite } from '../auth/session.js'
@@ -104,7 +104,7 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
     if (c.req.method !== 'GET' && !validWrite(c, config, actor.token)) return fail(c, 'csrf_denied')
     const longIo = (c.req.method === 'POST' && /\/apps\/[^/]+\/versions$/.test(c.req.path)) || (c.req.method === 'PUT' && /\/versions\/[^/]+\/status$/.test(c.req.path))
     if (longIo) await next()
-    else await run(false, next)
+    else await run(c.req.method === 'PUT' && c.req.path.endsWith('/distribution'), next)
   })
 
   const categories=appOpsFunctionalCategories
@@ -164,6 +164,22 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
       ])
       return r.rowsAffected?c.body(null,204):fail(c,'not_found')
     }catch(e){if(categoryConflict(e))return fail(c,'conflict');throw e}
+  })
+
+  routes.get('/listing-candidates', async c => {
+    const parsed = appOpsVersionListQuerySchema.safeParse(c.req.query())
+    if (!parsed.success) return invalidInput(c, parsed.error.issues)
+    const { page, pageSize } = parsed.data
+    const a = appOpsApps, v = appOpsVersions
+    const eligible = and(eq(a.listed, false), eq(a.kind, 'THIRD_PARTY'), eq(v.status, 'APPROVED'))
+    const [[total], rows] = await db.batch([
+      db.select({ total: count() }).from(a).innerJoin(v, eq(v.appId,a.id)).where(eligible),
+      db.select({ appId:a.id, displayName:a.displayName, packageName:a.packageName,
+        versionId:v.id, versionName:v.versionName, versionCode:v.versionCode })
+        .from(a).innerJoin(v, eq(v.appId,a.id)).where(eligible)
+        .orderBy(a.displayName,a.id,desc(v.versionCode),v.id).limit(pageSize).offset((page-1)*pageSize),
+    ])
+    return c.json(appOpsListingCandidatesSchema.parse({rows,total:total?.total ?? 0}))
   })
 
   routes.get('/apps', async c => {
@@ -395,6 +411,7 @@ export function appOpsRoutes(db: Database, config: Config, run: ReturnType<typeo
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
     const app = await readApp(id.data)
     if (!app) return fail(c, 'not_found')
+    if (parsed.data.requireUnlisted && (app.listed || app.kind !== 'THIRD_PARTY' || !parsed.data.listed)) return fail(c, 'conflict')
     if (parsed.data.listed && parsed.data.currentVersionId === null) return fail(c, 'conflict')
     if (parsed.data.currentVersionId !== null) {
       const version = await readVersion(parsed.data.currentVersionId)

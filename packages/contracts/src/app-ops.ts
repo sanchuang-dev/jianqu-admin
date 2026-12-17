@@ -103,9 +103,18 @@ export const appOpsVersionStatusInputSchema = z.object({
   status: z.enum(['APPROVED', 'WITHDRAWN']),
 }).strict()
 
+export const appOpsListingCandidatesSchema = z.object({
+  rows: z.array(z.object({
+    appId: z.uuid(), displayName: z.string(), packageName: appOpsPackageNameSchema,
+    versionId: z.uuid(), versionName: z.string(), versionCode: z.number().int().positive(),
+  }).strict()),
+  total: z.number().int().nonnegative(),
+}).strict()
+
 export const appOpsDistributionInputSchema = z.object({
   listed: z.boolean(),
   currentVersionId: z.uuid().nullable(),
+  requireUnlisted: z.literal(true).optional(),
 }).strict()
 
 export type AppOpsApp = z.infer<typeof appOpsAppSchema>

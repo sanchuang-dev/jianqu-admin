@@ -120,6 +120,13 @@
       "when": 1795730000016,
       "tag": "0016_app_ops_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1795730000017,
+      "tag": "0017_app_ops_distributions",
+      "breakpoints": true
     }
   ]
 }

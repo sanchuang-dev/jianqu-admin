@@ -29,7 +29,7 @@ bcm-api.proto.3cgroup.cn {
   }
   @appOpsCatalog {
     method GET
-    path /api/device/v1/app-ops/catalog
+    path /api/device/v1/app-ops/catalog /api/device/v1/app-ops/distribution
   }
   @appOpsPoll {
     method POST

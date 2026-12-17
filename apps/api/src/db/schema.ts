@@ -290,3 +290,17 @@ export const appOpsManaged=sqliteTable('app_ops_managed',{
   deviceId:text('device_id').notNull().references(()=>devices.id),credentialId:text('credential_id').notNull().references(()=>devicePairingCodes.id),
   appId:text('app_id').notNull().references(()=>appOpsApps.id),versionCode:integer('version_code').notNull(),signerSha256:text('signer_sha256').notNull(),
 },t=>[primaryKey({columns:[t.deviceId,t.credentialId,t.appId]})])
+
+export const appOpsDistributions=sqliteTable('app_ops_distributions',{
+  id:text('id').primaryKey(),deviceId:text('device_id').notNull().references(()=>devices.id),
+  credentialId:text('credential_id').notNull().references(()=>devicePairingCodes.id),revision:integer('revision').notNull(),
+  environment:text('environment',{enum:['TEST','PROD']}).notNull(),
+  replaceId:text('replace_id').references(():AnySQLiteColumn=>appOpsDistributions.id),
+  createdAt:integer('created_at').notNull(),stoppedAt:integer('stopped_at'),
+},t=>[uniqueIndex('app_ops_distribution_current').on(t.deviceId).where(sql`${t.stoppedAt} is null`)])
+export const appOpsDistributionItems=sqliteTable('app_ops_distribution_items',{
+  distributionId:text('distribution_id').notNull().references(()=>appOpsDistributions.id),
+  appId:text('app_id').notNull().references(()=>appOpsApps.id),versionId:text('version_id').notNull().references(()=>appOpsVersions.id),
+  ordinal:integer('ordinal').notNull(),packageName:text('package_name').notNull(),
+  taskId:text('task_id').unique().references(()=>appOpsTasks.id),reason:text('reason'),
+},t=>[primaryKey({columns:[t.distributionId,t.appId]}),uniqueIndex('app_ops_distribution_order').on(t.distributionId,t.ordinal)])
