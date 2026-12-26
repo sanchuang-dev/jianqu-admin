@@ -11,6 +11,8 @@ import {
   type AppOpsAppCreate, type AppOpsAppEdit, type AppOpsAppListQuery, type AppOpsVersionListQuery, type AppOpsVersionStatus,
 } from '@starter/contracts'
 
+export { reportSos } from './sos.js'
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

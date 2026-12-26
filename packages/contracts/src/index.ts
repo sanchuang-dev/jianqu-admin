@@ -4,6 +4,7 @@ export type Health = z.infer<typeof healthSchema>
 export * from './errors.js'
 export * from './runtime.js'
 export * from './identity.js'
+export * from './sos.js'
 export * from './audit.js'
 export * from './devices.js'
 export * from './app-ops.js'
