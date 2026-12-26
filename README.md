@@ -48,6 +48,15 @@ The explicit command creates 24 sample records, enough for pagination. Re-runnin
 
 DEVICE-01C.1 introduces dedicated database binding and durable pairing/credential state. For isolated device environments, configure DEVICE_API_ENV (TEST or PROD), DEVICE_DB_ID (stable deployment UUID), and an absolute DATABASE_PATH for a new dedicated database. Ordinary development remains unbound; never reuse its DB for TEST. See [device contract](docs/DEVICE-API-V1.md) and [restore safeguards](docs/DATABASE-MAINTENANCE.md). Device wire API and pairing require an additional DEVICE_PAIRING_KEY (environment-specific random 32 bytes encoded as 64 hex characters). Keep it outside Git and logs. Without it the device endpoints are disabled. No live HTTPS deployment is included. Direct peer IP is used for enrollment limits; until ingress is explicitly configured and verified, proxied callers conservatively share the peer bucket. Never trust arbitrary forwarded IP headers. The local libSQL client rejects ordinary calls during interactive transactions; the connection gate coordinates those requests without weakening database transaction boundaries.
 
+## 小暖语音联调
+
+设备接口见[设备 API §10](docs/DEVICE-API-V1.md#10-小暖单轮语音对话)。语音默认关闭。启用时在既有设备部署上设置 `VOICE_CONFIG_FILE`，指向仓库及静态目录之外、仅服务账户可读的绝对路径 JSON 文件。启动校验配置，更新后重启 API。不要把密钥、真实网关、录音或私人对话加入仓库。
+
+- `provider` 选 `deepseek` 或 `minimax`，`model` 为该网关已开通的模型 ID。`chat` 仅含 `url` 和 `key`，指向完整 HTTPS Chat Completions 路径。协议要求支持 SSE、stream_options.include_usage、finish_reason=stop 和 [DONE]。MiniMax 额外请求 reasoning_split。仅朗读 content。部署前用授权账户验证所选网关兼容性、用量和费用。
+- 可选 `speech` 同样只含 `url` 和 `key`，指向受信的 D 声线兼容 HTTPS 服务，POST JSON 传 text 与 speed。每段最多 80 字，响应须有 Content-Length、X-Sample-Rate 44100 和 application/octet-stream 单声道 PCM16LE。未配置时仅支持 speak=false。两条链路独立使用 Bearer，禁止重定向，无失败重放或备用模型。
+- 可选 `fenPerMillion` 用 input、output 两个非负整数配置每百万 token 的人民币分价。当前日志只记录请求编号、模型、结果、耗时和已知用量，不作为收费账本。未配置价格时不估价。当前并发限制按单进程、单设备生效。
+- `local` 只供独立 TEST 库的回环模型联调。执行 `pnpm --filter @starter/api-client... build` 后，已装配的 Windows 试听工具通过 [voice-lab.mjs](scripts/voice-lab.mjs) 启动临时 API，使用随机身份和隔离模拟租约。它只连接本机 HTTPS 模型与合成器，退出后清理临时库。普通 `pnpm test` 使用模拟上游，统一经 scripts/test.mjs 运行。无需真实密钥或网络。
+
 ## Operation audit
 
 The API records account administration, record CRUD, profile and password changes with real operator identity, resource, result and request ID. Successful audited writes are atomic with their audit event. Super administrators can access System Management / Operation Audit (系统管理 / 操作日志), using the shared GET /api/system/audit client, server paging and filters, and read-only details. See [audit contract](docs/AUDIT.md).
