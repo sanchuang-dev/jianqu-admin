@@ -196,13 +196,15 @@ describe('Voice configuration and model boundaries', () => {
     try {
       for (const provider of ['deepseek', 'minimax'] as const) {
         const received: string[] = []
-        const usage = await generate({ ...config, provider, model: provider + '-test', fenPerMillion: undefined },
+        const usage = await generate({ ...config, provider, model: provider === 'deepseek' ? config.model : 'minimax-test', fenPerMillion: undefined },
           voiceTurnSchema.parse(turn), new AbortController().signal, async text => { received.push(text) })
         expect(received.join('')).toBe('刚才那只猫叫糯米。')
         expect(usage?.estimatedCostMicroFen).toBeNull()
       }
       const bodies = mock.mock.calls.map(([, init]) => JSON.parse(String(init.body)))
       expect(bodies[0].messages).toEqual(bodies[1].messages)
+      expect(bodies[0].thinking).toEqual({ type: 'disabled' })
+      expect(bodies[1]).not.toHaveProperty('thinking')
       expect(bodies[1].reasoning_split).toBe(true)
     } finally { vi.unstubAllGlobals() }
   })

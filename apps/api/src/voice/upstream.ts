@@ -64,6 +64,8 @@ export async function generate(config: VoiceConfig, input: Turn, signal: AbortSi
   ]
   const response = await post(config.chat, {
     model: config.model, messages, stream: true, stream_options: { include_usage: true }, max_tokens: 128,
+    ...(config.provider === 'deepseek' && config.model === 'deepseek-v4.1-flash-1214'
+      ? { thinking: { type: 'disabled' } } : {}),
     ...(config.provider === 'minimax' ? { reasoning_split: true } : {}),
   }, 'text/event-stream', signal)
   let stopped = false, text = ''
