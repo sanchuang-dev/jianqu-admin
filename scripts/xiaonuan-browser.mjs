@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { chromium, expect } from '@playwright/test'
-import { devices, sosEvents } from '../apps/api/dist/db/schema.js'
+import { devices, sosEvents, voiceUsage } from '../apps/api/dist/db/schema.js'
 
 // Only the disposable smoke database is passed here. No device notification.
 export async function seedXiaonuan(db) {
@@ -12,6 +12,11 @@ export async function seedXiaonuan(db) {
   await db.insert(sosEvents).values({
     receiptId: randomUUID(), deviceId, eventId: randomUUID(), source: 'screen', receivedAt: now,
   })
+  await db.insert(voiceUsage).values([
+    { requestId: randomUUID(), deviceId, startedAt: now, outcome: 'completed', ttsCalls: 2, ttsCompleted: 2, ttsChars: 18, pcmBytes: 176400 },
+    { requestId: randomUUID(), deviceId, startedAt: now, outcome: 'failed', ttsCalls: 1, ttsCompleted: 0, ttsChars: 5, pcmBytes: 0 },
+    { requestId: randomUUID(), deviceId, startedAt: now, outcome: 'cancelled', ttsCalls: 0, ttsCompleted: 0, ttsChars: 0, pcmBytes: 0 },
+  ])
 }
 
 export async function checkXiaonuan(origin, password) {
@@ -43,6 +48,22 @@ export async function checkXiaonuan(origin, password) {
     await operator.getByRole('button', { name: '详情' }).click()
     await expect(operator.getByRole('dialog').getByText('smoke-admin')).toBeVisible()
     await expect(operator.getByRole('dialog')).toBeInViewport()
+    await admin.goto(origin + '/xiaonuan/usage')
+    await expect(admin.getByText('50.0%', { exact: true })).toBeVisible()
+    await expect(admin.getByText('2.00 秒', { exact: true })).toBeVisible()
+    await expect(admin.getByText('2 / 3', { exact: true })).toBeVisible()
+    await expect(admin.getByText('23', { exact: true })).toBeVisible()
+    await admin.getByPlaceholder('设备编号或名称').filter({ visible: true }).fill('nonexistent')
+    await admin.getByRole('button', { name: /查\s*询/ }).filter({ visible: true }).click()
+    await expect(admin.getByText('没有符合筛选条件的记录', { exact: true })).toBeVisible()
+    await operator.goto(origin + '/xiaonuan/usage?search=XN-TEST')
+    await expect(operator.getByRole('row', { name: /小暖隔离样机 XN-TEST-01/ })).toBeVisible()
+    await operator.getByText('卡片', { exact: true }).click()
+    await expect(operator.getByText(/请求 23 字符，生成 2.00 秒/)).toBeVisible()
+    await expect(operator.getByText(/识别时长未采集/)).toBeVisible()
+    await operator.goto(origin + '/xiaonuan/usage?end=2000-01-01')
+    await expect(operator.getByText('没有符合筛选条件的记录', { exact: true })).toBeVisible()
+    console.log('PASS usage counts, failure denominator, duration, search and date on mobile')
     expect(errors).toEqual([])
     console.log('PASS SOS desktop and mobile, pending filter, admin handling, operator readback')
   } finally {

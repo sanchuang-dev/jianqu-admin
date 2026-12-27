@@ -4,6 +4,7 @@ import { deviceTokenSchema, voiceEventSchema, voiceTurnSchema, type VoiceEvent }
 import type { Config } from '../config.js'
 import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
+import { voiceUsage } from '../db/schema.js'
 import { admission } from '../devices/identity-service.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { runTurn, SynthesisError } from './turn.js'
@@ -48,21 +49,30 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
         disconnected.throwIfAborted()
         await output.writeln(JSON.stringify(voiceEventSchema.parse(event)))
       }
+      const usage = { ttsCalls: 0, ttsCompleted: 0, ttsChars: 0, pcmBytes: 0 }
+      let outcome: typeof voiceUsage.$inferInsert.outcome = 'failed'
       const log = { event: 'voice.turn', requestId, provider: voice.provider, model: voice.model }
       try {
         await send({ type: 'start', environment, deviceId, requestId, serverTime })
         signal.throwIfAborted()
-        const stats = await runTurn(voice, input.data, signal, elapsed, send)
+        const stats = await runTurn(voice, input.data, signal, elapsed, send, usage)
         signal.throwIfAborted()
         await send({ type: 'done', stats })
+        outcome = 'completed'
         process.stdout.write(JSON.stringify({ ...log, outcome: 'done', ...stats }) + '\n')
       } catch (error) {
+        outcome = disconnected.aborted ? 'cancelled' : 'failed'
         const code = deadline.aborted ? (lease <= remaining ? 'voice_lease_required' : 'voice_timeout')
           : error instanceof SynthesisError ? 'voice_synthesis_failed' : 'voice_generation_failed'
         process.stdout.write(JSON.stringify({ ...log, outcome: disconnected.aborted ? 'cancelled' : code, totalMs: elapsed() }) + '\n')
         if (!disconnected.aborted) await send({ type: 'error', code })
       } finally {
         active.delete(deviceId)
+        // One row per admitted turn. The terminal event and stream close never wait for accounting.
+        const row = { requestId, deviceId, startedAt: serverTime, outcome, ...usage }
+        void run(false, async () => db.insert(voiceUsage).values(row)).catch(() => {
+          process.stderr.write(JSON.stringify({ event: 'voice.usage_write_failed', requestId }) + '\n')
+        })
       }
     })
   })

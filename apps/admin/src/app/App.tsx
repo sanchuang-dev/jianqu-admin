@@ -16,6 +16,7 @@ import { FeedbackPreviewPage } from '../pages/FeedbackPreviewPage'
 import { errorMessage } from '../shared/api'
 import { RequestPageError, shouldPresentError } from '../shared/feedback'
 
+const VoiceUsagePage = lazy(() => import('../features/voice-usage/VoiceUsagePage').then(module => ({ default: module.VoiceUsagePage })))
 const SosPage = lazy(() => import('../features/sos/SosPage').then(module => ({ default: module.SosPage })))
 const DevicesPage = lazy(() => import('../features/devices/DevicesPage').then(module => ({ default: module.DevicesPage })))
 const AccountsPage = lazy(() => import('../features/accounts/AccountsPage').then(module => ({ default: module.AccountsPage })))
@@ -65,6 +66,7 @@ export function App() {
       <Route path="apps" element={<Suspense fallback={<Spin />}><AppAssetsPage session={value} /></Suspense>} />
       <Route path="device-ops" element={<Suspense fallback={<Spin />}><DeviceOpsPage key={value.user.id} session={value} /></Suspense>} />
       <Route path="devices" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><DevicesPage session={value} /></Suspense>} />
+      <Route path="xiaonuan/usage" element={<Suspense fallback={<Spin />}><VoiceUsagePage session={value} /></Suspense>} />
       <Route path="xiaonuan/sos" element={<Suspense fallback={<Spin />}><SosPage session={value} /></Suspense>} />
       <Route path="rental/plans" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><PlansPage session={value} /></Suspense>} />
       <Route path="rental/orders" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><OrdersPage session={value} /></Suspense>} />

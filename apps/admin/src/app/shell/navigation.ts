@@ -30,6 +30,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   ] },
   { key: 'xiaonuan', label: '小暖管理', icon: 'business', pages: [
     { key: '/xiaonuan/sos', label: 'SOS 求助' },
+    { key: '/xiaonuan/usage', label: '语音用量' },
   ] },
   { key: 'rental', label: '租赁与交易', icon: 'business', pages: [
     { key: '/rental/plans', label: '租赁套餐' },

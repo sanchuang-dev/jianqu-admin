@@ -141,6 +141,13 @@
       "when": 1795730000019,
       "tag": "0019_sos_handling",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1795730000020,
+      "tag": "0020_voice_usage",
+      "breakpoints": true
     }
   ]
 }

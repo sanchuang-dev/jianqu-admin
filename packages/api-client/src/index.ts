@@ -1,6 +1,7 @@
 import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
   sosListSchema, handledSosRecordSchema, type SosListQuery,
+  voiceUsageListSchema, type VoiceUsageQuery,
   deviceEnrollSchema, voiceTurnSchema, type VoiceTurn,
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
@@ -190,6 +191,7 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     updateProfile: (body: Profile, csrf: string) => request('/auth/profile', sessionSchema, { method: 'PUT', body, csrf }),
     changePassword: (body: PasswordChange, csrf: string) => request('/auth/password', null, { method: 'PUT', body, csrf }),
     logout: (csrf: string) => request('/auth/logout', null, { method: 'POST', csrf }),
+    listVoiceUsage: (query: VoiceUsageQuery, signal?: AbortSignal) => request('/voice/usage?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), voiceUsageListSchema, { signal }),
     listDevices: (query: DeviceListQuery, signal?: AbortSignal) => request('/devices?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), deviceListSchema, { signal }),
     getDevice: (id: string, signal?: AbortSignal) => request('/devices/' + encodeURIComponent(id), deviceSchema, { signal }),
     createDevice: (body: DeviceCreate, csrf: string) => request('/devices', deviceSchema, { method: 'POST', body, csrf }),

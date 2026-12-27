@@ -16,6 +16,7 @@ import { deviceRoutes } from './devices/routes.js'
 import { appOpsRoutes } from './app-ops/routes.js'
 import {taskAdminRoutes} from './app-ops/task-admin-routes.js'
 import {taskDeviceRoutes} from './app-ops/task-device-routes.js'
+import { voiceUsageRoutes } from './voice/usage-routes.js'
 import { voiceRoutes } from './voice/routes.js'
 import { rentalAdminRoutes } from './rental/routes.js'
 import { rentalDeviceRoutes } from './rental/device-routes.js'
@@ -80,6 +81,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
+  app.route('/voice', voiceUsageRoutes(db))
   app.route('/device/v1/voice', voiceRoutes(db, config, run))
   app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator,runtime))
   // Hono dispatches HEAD as GET; the request method still distinguishes the safe probe.

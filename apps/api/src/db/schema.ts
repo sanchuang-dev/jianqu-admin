@@ -322,3 +322,17 @@ export const sosHandling = sqliteTable('sos_handling', {
   actorUsername: text('actor_username').notNull(),
   handledAt: integer('handled_at').notNull(),
 })
+
+export const voiceUsage = sqliteTable('voice_usage', {
+  requestId: text('request_id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  startedAt: integer('started_at').notNull(),
+  outcome: text('outcome', { enum: ['completed', 'failed', 'cancelled'] }).notNull(),
+  ttsCalls: integer('tts_calls').notNull(),
+  ttsCompleted: integer('tts_completed').notNull(),
+  ttsChars: integer('tts_chars').notNull(),
+  pcmBytes: integer('pcm_bytes').notNull(),
+}, table => [
+  index('voice_usage_device_started').on(table.deviceId, table.startedAt),
+  index('voice_usage_started').on(table.startedAt),
+])
