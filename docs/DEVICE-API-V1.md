@@ -295,8 +295,48 @@ SUCCEEDED 安装/更新必须同包目标 versionCode 并有真实系统成功/�
 
 `POST /api/device/v1/voice/turn`，继承 §2 环境、TLS、同源绑定、设备 bearer、禁止跳转、no-store 和 15 秒总时限。设备先完成现有 enroll，每次调用依据 admission 的同一在线快照校验设备和 ACTIVE 租约。离线许可证不用于联网 API。未租或到期返回 voice_lease_required，网络及模型错误不改变 HOME 准入。配置缺失返回 voice_unavailable。单设备同一时刻仅允许一轮，过载返回 429，不自动重放。
 
-请求为 JSON，对应 [voiceTurnSchema](../packages/contracts/src/voice.ts)。text 为本轮端侧 STT 文本，history 最多 4 对已完成的 user / assistant，按时间正序，端侧会话结束或换人清空。speak 选择是否同步合成，speed 默认 1。禁止设备传系统指令字段、上游、模型、密钥或其他设备 ID。服务端不留存原文、录音、答案或音频。
+请求为 JSON，对应 [voiceTurnSchema](../packages/contracts/src/voice.ts)。text 为本轮识别文本（可由端侧识别或 §11 返回），history 最多 4 对已完成的 user / assistant，按时间正序，端侧会话结束或换人清空。speak 选择是否同步合成，speed 默认 1。禁止设备传系统指令字段、上游、模型、密钥或其他设备 ID。服务端不留存原文、录音、答案或音频。
 
 本接口例外使用 Accept: application/x-ndjson。开流前失败沿用 JSON 错误。200 为 UTF-8、每行一个 [voiceEventSchema](../packages/contracts/src/voice.ts)，依次为 start、交错的 text / audio、唯一 done 或 error。先核对 start 的环境、设备及 X-Request-Id。text.delta 按序拼接，audio.pcm 为 Base64 编码的单声道 44100 Hz 有符号小端 16 位 PCM，按行解码连续入队，不逐包重启播放器。done 才提交本轮历史。error、缺尾、异常或主动打断均停止播放并丢弃本轮，取消 HTTP 即取消上游。失败不得伪造角色拒答。
 
 done.stats 的 firstTextMs、firstAudioMs、totalMs 从服务端接收本轮计时，未合成时首音频为 null。usage 缺失为 null。estimatedCostMicroFen 按配置的每百万输入、输出 token 整数分价估算，单位百万分之一人民币分，不含缓存优惠及合成，缺失价格为 null，不是结算账单。
+
+## 11. 小暖独立语音识别
+
+`POST /api/device/v1/voice/transcribe` 继承 §2 的环境、TLS 和设备凭证要求。服务端按已绑定设备和有效租约准入，从设备登记的终端类型解析识别服务。独立于 §10 文本对话。设备不得传入服务地址、密钥或终端类型。
+
+- 请求头为 `Content-Type: application/octet-stream` 和 `X-Sample-Rate: 16000`。请求体是单声道 16 kHz PCM16LE 原始采样，非空、偶数字节，最多 512,000 字节（16 秒）。不含 WAV 头，不压缩。仅此路由放宽原有语音 JSON 请求体限制。
+- 成功返回 HTTP 200 和 [transcriptionResultSchema](../packages/contracts/src/voice.ts) 定义的 JSON 对象，`text` 为去除首尾空白后的 1 至 300 字符。共享客户端提供 `transcribeVoice(transport, identity, pcm, signal?)`，只返回识别文本。接口不会自动发起对话。需要回复时由客户端将本轮识别结果交给 §10。
+- 保留设备和环境通用错误。无有效租约返回 403，格式不符返回 400，超限返回 413，同一设备已有识别在途返回 429。未选择或找不到服务时返回 503。独立识别调用失败为 502，超时为 504。上游等待最多 8 秒，受本轮剩余租期限制。断开请求会取消上游，不重试。
+- 仅对通过准入并开始识别的调用记录输入字节数与结果。录音及识别结果不入库。未迁移的桥接层可继续独立识别并调用 §10，此类识别时长在 BCM 不可见。求助上报不依赖本接口。
+
+## 12. 实体小暖在线配置
+
+`GET /api/device/v1/xiaonuan/config` 供已配对且登记为 `esp32` 的设备校时和判断当前语音配置。沿用 §2 的环境绑定与 TLS 要求。TEST 请求使用 `X-Jianqu-Environment: TEST` 和设备 `Authorization: Bearer …`，无请求体和查询参数。共享客户端入口为 `getXiaonuanConfig(transport, identity, signal?)`。设备必须先核对返回的设备 ID 和环境，再使用时间与配置。
+
+HTTP 200 返回 [xiaonuanConfigSchema](../packages/contracts/src/devices.ts) 定义的 JSON，响应禁止缓存。以下为合成示例。
+
+```json
+{
+  "deviceId": "30000000-0000-4000-8000-000000000001",
+  "environment": "TEST",
+  "serverTime": 1798329600000,
+  "revision": 0,
+  "voice": { "enabled": false, "path": "/api/device/v1/xiaonuan/ws" }
+}
+```
+
+- `serverTime` 使用 Unix 毫秒。未租、租约到期、语音服务关闭或缺失时仍可校时，`voice.enabled` 为 false。
+- `revision` 为 BCM 语音配置的非负安全整数版本，尚未保存时为 0。租期和设备分类可独立变化，每次都应读取 `enabled`。仅当租约有效且按实体终端策略解析出的识别、对话、合成均有可用配置时，该字段为 true。读取配置不会请求外部模型或产生语音用量。
+- `voice.path` 为固定同源相对路径。配置接口只给出连接提示，不能用作租赁授权、WebSocket 已上线或上游服务健康的证明。设备求助不依赖该接口。
+- 缺失或非法环境头返回 400，环境不符返回 409，无效设备凭证返回 401。已撤销、设备被停用、未分类或 Android 设备返回 403。设备身份服务未开放时返回 404。
+
+### #80 隔离验证
+
+2026-12-27 在 Windows 共享工作树以 Node 26.13.1 和临时 SQLite 执行。契约与共享客户端构建、API 类型检查、变更文件 Oxlint 通过。以下定向测试 5 文件共 15 项通过，覆盖设备身份与环境、租约和服务切换、响应绑定、识别回归及隔离求助。仅修改 TEST 网关模板，未部署或实测网关、实板及真实联系人通知。
+
+```powershell
+scripts\pnpm-local.cmd --filter @starter/api-client... build
+scripts\pnpm-local.cmd --filter @starter/api typecheck
+node scripts/test.mjs apps/api/test/xiaonuan-config.test.ts packages/api-client/test/voice.test.ts apps/api/test/voice-transcription.test.ts apps/api/test/voice-switch.test.ts apps/api/test/device-wire.test.ts --maxWorkers=1
+```

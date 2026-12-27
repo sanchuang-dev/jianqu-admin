@@ -30,10 +30,10 @@ export async function voiceFixture(root: string, voice: Config['voice']) {
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Missing HTTP port')
     const base = 'http://127.0.0.1:' + address.port
-    const post = async (path: string, headers: Record<string, string>, body?: object, method = 'POST') => {
+    const post = async (path: string, headers: Record<string, string>, body?: object, method: 'POST' | 'PUT' = 'POST') => {
       const res = await fetch(base + path, {
         method, redirect: 'error', headers: { ...headers, 'content-type': 'application/json' },
-        body: body ? JSON.stringify(body) : undefined,
+        ...(body ? { body: JSON.stringify(body) } : {}),
       })
       if (!res.ok) throw new Error('Fixture request failed: ' + path + ' ' + res.status)
       return res

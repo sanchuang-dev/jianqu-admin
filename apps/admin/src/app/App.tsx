@@ -16,7 +16,11 @@ import { FeedbackPreviewPage } from '../pages/FeedbackPreviewPage'
 import { errorMessage } from '../shared/api'
 import { RequestPageError, shouldPresentError } from '../shared/feedback'
 
+const VoiceSettingsPage = lazy(() => import('../features/voice-settings/VoiceSettingsPage').then(module => ({ default: module.VoiceSettingsPage })))
+const VoiceUsagePage = lazy(() => import('../features/voice-usage/VoiceUsagePage').then(module => ({ default: module.VoiceUsagePage })))
+const SosPage = lazy(() => import('../features/sos/SosPage').then(module => ({ default: module.SosPage })))
 const DevicesPage = lazy(() => import('../features/devices/DevicesPage').then(module => ({ default: module.DevicesPage })))
+const ComputePage = lazy(() => import('../features/compute/ComputePage').then(module => ({ default: module.ComputePage })))
 const AccountsPage = lazy(() => import('../features/accounts/AccountsPage').then(module => ({ default: module.AccountsPage })))
 const ProfilePage = lazy(() => import('../features/accounts/ProfilePage').then(module => ({ default: module.ProfilePage })))
 const RuntimePage = lazy(() => import('../features/system/RuntimePage').then(module => ({ default: module.RuntimePage })))
@@ -64,6 +68,9 @@ export function App() {
       <Route path="apps" element={<Suspense fallback={<Spin />}><AppAssetsPage session={value} /></Suspense>} />
       <Route path="device-ops" element={<Suspense fallback={<Spin />}><DeviceOpsPage key={value.user.id} session={value} /></Suspense>} />
       <Route path="devices" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><DevicesPage session={value} /></Suspense>} />
+      <Route path="xiaonuan/settings" element={value.user.role === 'admin' ? <Suspense fallback={<Spin />}><VoiceSettingsPage session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
+      <Route path="xiaonuan/usage" element={<Suspense fallback={<Spin />}><VoiceUsagePage session={value} /></Suspense>} />
+      <Route path="xiaonuan/sos" element={<Suspense fallback={<Spin />}><SosPage session={value} /></Suspense>} />
       <Route path="rental/plans" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><PlansPage session={value} /></Suspense>} />
       <Route path="rental/orders" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><OrdersPage session={value} /></Suspense>} />
       <Route path="rental/payment-channel" element={value.user.role === 'admin' ? <Suspense fallback={<div className="page-loading"><Spin /></div>}><PaymentChannelPage session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
@@ -74,6 +81,7 @@ export function App() {
       <Route path="components/feedback" element={<FeedbackPreviewPage />} />
       <Route path="profile" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><ProfilePage key={value.user.id} session={value} /></Suspense>} />
       <Route path="system/accounts" element={value.user.role === 'admin' ? <Suspense fallback={<div className="page-loading"><Spin /></div>}><AccountsPage session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
+      <Route path="compute" element={value.user.role === 'admin' ? <Suspense fallback={<Spin />}><ComputePage key={value.user.id} session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
       <Route path="system/runtime" element={value.user.role === 'admin' ? <Suspense fallback={<div className="page-loading"><Spin /></div>}><RuntimePage key={value.user.id} session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
       <Route path="system/audit" element={value.user.role === 'admin' ? <Suspense fallback={<div className="page-loading"><Spin /></div>}><AuditPage key={value.user.id} session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
       <Route path="system/components" element={<Navigate to="/components/data-panel" replace />} />

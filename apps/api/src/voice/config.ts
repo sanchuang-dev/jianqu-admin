@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
+import { voiceChatServiceSchema, voiceServiceSchema } from '@starter/contracts'
 
 const endpoint = z.strictObject({
   url: z.url().refine(value => {
@@ -10,12 +11,19 @@ const endpoint = z.strictObject({
   key: z.string().regex(/^[!-~]{1,2048}$/),
 })
 const price = z.int().min(0).max(1_000_000)
-const schema = z.strictObject({
-  provider: z.enum(['deepseek', 'minimax', 'local']),
-  model: z.string().regex(/^[a-zA-Z0-9_.:/-]{1,128}$/),
-  chat: endpoint,
-  speech: endpoint.optional(),
+const chatOption = z.strictObject({
+  ...voiceChatServiceSchema.shape,
+  chat: endpoint.refine(({ url }) => new URL(url).pathname.endsWith('/chat/completions')),
   fenPerMillion: z.strictObject({ input: price, output: price }).optional(),
+})
+const speechOption = z.strictObject({ ...voiceServiceSchema.shape, speech: endpoint })
+const transcriptionOption = z.strictObject({ ...voiceServiceSchema.shape, transcription: endpoint })
+const uniqueIds = (options: { id: string }[]) => new Set(['default', ...options.map(o => o.id)]).size === options.length + 1
+const schema = chatOption.omit({ id: true, label: true }).extend({
+  speech: endpoint.optional(),
+  chatOptions: z.array(chatOption).max(32).refine(uniqueIds).optional(),
+  speechOptions: z.array(speechOption).max(32).refine(uniqueIds).optional(),
+  transcriptionOptions: z.array(transcriptionOption).max(32).refine(uniqueIds).optional(),
 })
 export type VoiceConfig = z.infer<typeof schema>
 
@@ -24,10 +32,12 @@ export function loadVoiceConfig(file: string, environment?: 'TEST' | 'PROD'): Vo
   // Never include file contents, credentials or Zod issues in startup errors.
   try {
     const config = schema.parse(JSON.parse(readFileSync(file, 'utf8')))
-    if (!new URL(config.chat.url).pathname.endsWith('/chat/completions')) throw new Error()
-    if (config.provider === 'local') {
-      const local = [config.chat, config.speech].every(endpoint => !endpoint || new URL(endpoint.url).hostname === '127.0.0.1')
-      if (environment !== 'TEST' || !local) throw new Error()
+    const localChats = [config, ...(config.chatOptions ?? [])].filter(o => o.provider === 'local')
+    if (localChats.length) {
+      // Any speech endpoint can be paired with a local chat service.
+      const endpoints = [...localChats.map(o => o.chat), config.speech,
+        ...(config.speechOptions ?? []).map(o => o.speech), ...(config.transcriptionOptions ?? []).map(o => o.transcription)]
+      if (environment !== 'TEST' || endpoints.some(e => e && new URL(e.url).hostname !== '127.0.0.1')) throw new Error()
     }
     return config
   } catch {

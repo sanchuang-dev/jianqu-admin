@@ -12,7 +12,7 @@ const taskId='9b2740c2-c8b9-4f30-8af7-3ac882b332db'
 const session:Session={user:{id:deviceId,username:'fixture',role:'operator',nickname:null,avatarUrl:null},csrfToken:'a'.repeat(64)}
 afterEach(()=>vi.restoreAllMocks())
 function setup(role:'admin'|'operator',enabled:boolean){
- vi.spyOn(api,'getDevice').mockResolvedValue({deviceId,assetCode:'ISOLATED',displayName:'验收设备',status:'enabled',paired:true,revision:1,createdAt:1,updatedAt:1,pairedAt:1,lastPairedAt:1,lastRevokedAt:null,pairingCodeExpiresAt:null,pairingAvailable:true})
+ vi.spyOn(api,'getDevice').mockResolvedValue({deviceId,assetCode:'ISOLATED',displayName:'验收设备',terminalType:null,status:'enabled',paired:true,revision:1,createdAt:1,updatedAt:1,pairedAt:1,lastPairedAt:1,lastRevokedAt:null,pairingCodeExpiresAt:null,pairingAvailable:true})
  vi.spyOn(api,'getDeviceAppOps').mockResolvedValue({deviceId,appOpsEnabled:enabled,appOpsRevision:1,lastContactAt:null,capabilities:null,observations:null})
  const task={taskId,deviceId,appId,environment:'TEST',packageName:'com.example.appops',action:'INSTALL',versionId:appId,target:null,expectedInstalledVersionCode:null,expectedSignerSha256:null,status:'UNKNOWN',stopRequested:false,lastEventSeq:2,createdAt:1,updatedAt:1,claimedAt:1,lastObserved:null,failureReason:'STATE_UNKNOWN'} as const
  vi.spyOn(api,'listAppOpsTasks').mockResolvedValue({rows:[task],total:1})

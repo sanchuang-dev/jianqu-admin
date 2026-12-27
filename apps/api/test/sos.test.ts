@@ -1,10 +1,13 @@
 import { afterEach, expect, it } from 'vitest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { createClient } from '@libsql/client'
+import { migrate } from 'drizzle-orm/libsql/migrator'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
-import { deviceEnrollSchema, devicePairingSchema, sessionSchema, sosReceiptSchema } from '@starter/contracts'
+import { deviceEnrollSchema, devicePairingSchema, sessionSchema, sosReceiptSchema, handledSosRecordSchema, sosListSchema } from '@starter/contracts'
 import { createApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
 import { bootstrapAdmin } from '../src/auth/bootstrap.js'
@@ -25,7 +28,7 @@ async function setup() {
     if (!server.listening) await once(server, 'listening')
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Missing port')
-    const post = (path: string, headers: Record<string, string>, body?: object, method: 'POST' | 'PUT' = 'POST') =>
+    const post = (path: string, headers: Record<string, string>, body?: object, method: 'POST' | 'PUT' | 'GET' = 'POST') =>
       fetch('http://127.0.0.1:' + address.port + path, {
         method, headers: { ...headers, 'Content-Type': 'application/json' },
         ...body ? { body: JSON.stringify(body) } : {}, redirect: 'error',
@@ -59,7 +62,19 @@ async function setup() {
       revoke: () => instance.post(path + '/revoke', admin),
       disable: () => instance.post(path + '/status', admin, { status: 'disabled' }, 'PUT') }
   }
-  return { enroll, restart: async () => { await instance.close(); instance = await start() },
+  async function staff(role: 'operator' | 'admin') {
+    const user = { username: 'sos-' + role, password: 'test-only-' + randomUUID() }
+    const created = await instance.post('/accounts', admin, { ...user, role, avatarUrl: null, nickname: null })
+    expect(created.status).toBe(201)
+    const response = await instance.post('/auth/login', { origin }, user)
+    return { origin, cookie: response.headers.get('set-cookie')!.split(';')[0]!,
+      'x-csrf-token': sessionSchema.parse(await response.json()).csrfToken }
+  }
+  return { enroll, admin, staff,
+    list: (headers: Record<string, string>, query = '') => instance.post('/sos' + query, headers, undefined, 'GET'),
+    mark: (headers: Record<string, string>, id: string) => instance.post('/sos/' + id + '/handle', headers),
+    sql: (query: string) => instance.db.execute(query),
+    restart: async () => { await instance.close(); instance = await start() },
     count: async () => (await instance.db.execute('SELECT count(*) AS n FROM sos_events')).rows[0]?.n,
     makeReadOnly: () => instance.db.execute('PRAGMA query_only = ON') }
 }
@@ -116,4 +131,91 @@ it('never returns a receipt when SQLite rejects writes', async () => {
   expect(response.status).toBe(500)
   expect(await response.text()).not.toContain('receiptId')
   expect(await lab.count()).toBe(0)
+})
+
+it('restricts staff writes, filters by receipt and retains the first handler and original device receipt', async () => {
+  const lab = await setup()
+  const second = await lab.staff('admin')
+  const operator = await lab.staff('operator')
+  const device = await lab.enroll()
+  const input = { eventId: randomUUID(), source: 'screen' }
+  const receipt = sosReceiptSchema.parse(await (await device.send(input)).json())
+  const id = receipt.receiptId
+  await device.send({ eventId: randomUUID(), source: 'button' })
+  expect((await lab.list({})).status).toBe(401)
+  expect((await lab.mark({}, id)).status).toBe(401)
+  expect((await lab.mark(operator, id)).status).toBe(403)
+  expect((await lab.mark({ ...lab.admin, origin: 'https://bad.invalid' }, id)).status).toBe(403)
+  expect((await lab.mark({ ...lab.admin, 'x-csrf-token': '' }, id)).status).toBe(403)
+  expect((await lab.mark(lab.admin, randomUUID())).status).toBe(404)
+  expect((await lab.list(operator, '?source=fake')).status).toBe(400)
+  expect((await lab.list(operator, '?from=3&to=2')).status).toBe(400)
+  const list = async (query: string) => {
+    const response = await lab.list(operator, query)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    return sosListSchema.parse(await response.json())
+  }
+  const page = await list('?status=pending&pageSize=1&page=2&search=' + device.deviceId)
+  expect(page.total).toBe(2)
+  expect(page.rows).toHaveLength(1)
+  const at = receipt.receivedAt
+  expect((await list('?source=screen&status=pending&from=' + at + '&to=' + at)).rows)
+    .toMatchObject([{ receiptId: id, handledBy: null, handledAt: null, displayName: '求助隔离测试' }])
+  expect((await list('?search=%25')).total).toBe(0)
+  const results = await Promise.all([lab.admin, second, lab.admin].map(async headers => {
+    const response = await lab.mark(headers, id)
+    expect(response.status).toBe(200)
+    return handledSosRecordSchema.parse(await response.json())
+  }))
+  const first = results[0]!
+  expect(['sos-test', 'sos-admin']).toContain(first.handledBy)
+  expect(results).toEqual([first, first, first])
+  await lab.restart()
+  expect((await list('?search=' + id + '&status=handled')).rows).toEqual([first])
+  expect((await list('?status=pending')).total).toBe(1)
+  expect(await (await device.send(input)).json()).toEqual(receipt)
+  const audits = await lab.sql("select actor_username, resource_id, outcome from audit_events where action='sos.handle'")
+  expect(audits.rows.filter(row => row.outcome === 'success'))
+    .toEqual([{ actor_username: first.handledBy, resource_id: id, outcome: 'success' }])
+  expect(audits.rows.some(row => row.outcome === 'denied' && row.actor_username === 'sos-operator')).toBe(true)
+})
+
+it('rolls back handling if the success audit cannot commit', async () => {
+  const lab = await setup()
+  const device = await lab.enroll()
+  const receipt = sosReceiptSchema.parse(await (await device.send({ source: 'voice', eventId: randomUUID() })).json())
+  await lab.sql(`create trigger refuse_audit before insert on audit_events
+    when new.action='sos.handle' and new.outcome='success' begin select raise(abort, 'rollback'); end`)
+  expect((await lab.mark(lab.admin, receipt.receiptId)).status).toBe(500)
+  expect((await lab.sql('select * from sos_handling')).rows).toHaveLength(0)
+  expect((await lab.sql("select * from audit_events where action='sos.handle' and outcome='failed'")).rows).toHaveLength(1)
+})
+
+it('preserves unhandled receipts and audit history across the 0018 upgrade', async () => {
+  const root = process.env.STARTER_TEST_DIR
+  if (!root) throw new Error('Use the isolated test runner')
+  const dir = mkdtempSync(join(root, 'sos-upgrade-'))
+  const original = fileURLToPath(new URL('../db/migrations/', import.meta.url))
+  const old = join(dir, 'migrations')
+  mkdirSync(join(old, 'meta'), { recursive: true })
+  const journal = JSON.parse(readFileSync(join(original, 'meta/_journal.json'), 'utf8'))
+  journal.entries = journal.entries.slice(0, 19)
+  for (const entry of journal.entries) copyFileSync(join(original, entry.tag + '.sql'), join(old, entry.tag + '.sql'))
+  writeFileSync(join(old, 'meta/_journal.json'), JSON.stringify(journal))
+  const config = loadConfig({ NODE_ENV: 'test', DATABASE_PATH: join(dir, 'test.sqlite') })
+  const client = createClient({ url: config.databaseUrl, concurrency: 1 })
+  const receiptId = randomUUID(), deviceId = randomUUID(), auditId = randomUUID()
+  try {
+    await migrate(databaseFor(client), { migrationsFolder: old })
+    await client.execute({ sql: "insert into devices(id, asset_code, display_name, created_at, updated_at) values (?, 'LEGACY', '旧设备', 1, 1)", args: [deviceId] })
+    await client.execute({ sql: "insert into sos_events(receipt_id,device_id,event_id,source,received_at) values (?,?,?,'screen',1)", args: [receiptId, deviceId, randomUUID()] })
+    await client.execute({ sql: "insert into audit_events(id,occurred_at,action,resource_type,resource_id,outcome,request_id) values (?,1,'device.create','device',?,'success',?)", args: [auditId, deviceId, randomUUID()] })
+  } finally { client.close() }
+  const db = await openDatabase(config)
+  try {
+    expect((await db.execute('select receipt_id,handled_at from sos_events left join sos_handling using(receipt_id)')).rows)
+      .toEqual([{ receipt_id: receiptId, handled_at: null }])
+    expect((await db.execute('select id,resource_id from audit_events')).rows).toEqual([{ id: auditId, resource_id: deviceId }])
+  } finally { db.close() }
 })

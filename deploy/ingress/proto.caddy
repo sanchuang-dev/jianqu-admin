@@ -59,6 +59,14 @@ bcm-api.proto.3cgroup.cn {
     uri strip_prefix /api
     reverse_proxy 127.0.0.1:18082
   }
+  @voiceTranscribe {
+    method POST
+    path /api/device/v1/voice/transcribe
+  }
+  handle @voiceTranscribe {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
   @voiceTurn {
     method POST
     path /api/device/v1/voice/turn
@@ -75,7 +83,7 @@ bcm-api.proto.3cgroup.cn {
   }
   @admission {
     method GET
-    path /api/device/v1/admission /api/device/v1/lease-license
+    path /api/device/v1/admission /api/device/v1/lease-license /api/device/v1/xiaonuan/config
   }
   @rentalPlans {
     method GET

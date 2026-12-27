@@ -1,30 +1,123 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { stream } from 'hono/streaming'
-import { deviceTokenSchema, voiceEventSchema, voiceTurnSchema, type VoiceEvent } from '@starter/contracts'
+import { deviceTokenSchema, xiaonuanConfigSchema, xiaonuanVoicePath, maxTranscriptionBytes, transcriptionResultSchema, voiceEventSchema, voiceTurnSchema, type VoiceEvent } from '@starter/contracts'
 import type { Config } from '../config.js'
 import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
+import { voiceUsage } from '../db/schema.js'
 import { admission } from '../devices/identity-service.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import { deviceSelection } from './selection.js'
+import { transcribe } from './transcribe.js'
+import { resolveVoice, transcriptionById } from './catalog.js'
 import { runTurn, SynthesisError } from './turn.js'
+
+function deviceToken(c: Context<Env>) {
+  return deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization') ?? '')?.[1])
+}
+
+export function xiaonuanRoutes(db: Database, config: Config) {
+  const routes = new Hono<Env>()
+  routes.get('/config', async c => {
+    if (!config.deviceBinding) return fail(c, 'not_found')
+    const token = deviceToken(c)
+    if (!token.success) return fail(c, 'device_credential_invalid')
+    const access = await admission(db, config.deviceBinding, token.data)
+    if (!access.ok) return fail(c, access.code)
+    const { deviceId, environment, serverTime, accessState } = access.value
+    const { terminalType, selected } = await deviceSelection(db, deviceId)
+    if (terminalType !== 'esp32') return fail(c, 'forbidden')
+
+    // Configuration is a hint for the next connection, never a lease or a health check.
+    const voice = config.voice && resolveVoice(config.voice, selected)
+    const enabled = accessState === 'ACTIVE' && !!voice?.speech && !!transcriptionById(config.voice, selected?.transcriptionId)
+    return c.json(xiaonuanConfigSchema.parse({
+      deviceId, environment, serverTime, revision: selected?.revision ?? 0,
+      voice: { enabled, path: xiaonuanVoicePath },
+    }))
+  })
+  return routes
+}
 
 export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>) {
   const routes = new Hono<Env>()
+  const { deviceBinding: binding } = config
   const active = new Set<string>()
-  const { deviceBinding: binding, voice } = config
+  const recognizing = new Set<string>()
+
+  function recordUsage(row: typeof voiceUsage.$inferInsert) {
+    void run(false, async () => db.insert(voiceUsage).values(row)).catch(() => {
+      process.stderr.write(JSON.stringify({ event: 'voice.usage_write_failed', requestId: row.requestId }) + '\n')
+    })
+  }
+
+  async function accessFor(bound: NonNullable<Config['deviceBinding']>, token: string) {
+    return run(false, async () => {
+      const access = await admission(db, bound, token)
+      if (!access.ok) return access
+      const { deviceId, accessState, leaseExpiresAt } = access.value
+      if (accessState !== 'ACTIVE' || !leaseExpiresAt) return { ok: false, code: 'voice_lease_required' } as const
+      const selected = config.voice && (await deviceSelection(db, deviceId)).selected
+      return { ok: true, value: { ...access.value, leaseExpiresAt, selected } } as const
+    })
+  }
+
+  routes.post('/transcribe', async c => {
+    c.header('Cache-Control', 'no-store')
+    if (!binding) return fail(c, 'not_found')
+    const token = deviceToken(c)
+    if (!token.success) return fail(c, 'device_credential_invalid')
+    if (c.req.header('Content-Type')?.toLowerCase() !== 'application/octet-stream'
+        || c.req.header('X-Sample-Rate') !== '16000' || c.req.header('Content-Encoding')) return fail(c, 'invalid_input')
+    const pcm = new Uint8Array(await c.req.arrayBuffer())
+    if (pcm.byteLength > maxTranscriptionBytes) return fail(c, 'body_too_large')
+    if (!pcm.byteLength || pcm.byteLength % 2) return fail(c, 'invalid_input')
+    const access = await accessFor(binding, token.data)
+    if (!access.ok) return fail(c, access.code)
+    const { deviceId, selected, serverTime, leaseExpiresAt } = access.value
+    const upstream = transcriptionById(config.voice, selected?.transcriptionId)
+    if (!upstream) return fail(c, 'voice_unavailable')
+    if (recognizing.has(deviceId)) {
+      c.header('Retry-After', '1')
+      return fail(c, 'rate_limited')
+    }
+    const lease = leaseExpiresAt - Math.max(serverTime, Date.now())
+    if (lease <= 0) return fail(c, 'voice_lease_required')
+    const disconnected = c.req.raw.signal
+    const deadline = AbortSignal.timeout(Math.min(8000, lease))
+    const signal = AbortSignal.any([disconnected, deadline])
+    const requestId = c.get('requestId')
+    let outcome: typeof voiceUsage.$inferInsert.outcome = 'failed'
+    recognizing.add(deviceId)
+    try {
+      const text = await transcribe(upstream, pcm, signal)
+      signal.throwIfAborted()
+      outcome = 'completed'
+      return c.json(transcriptionResultSchema.parse({ text }))
+    } catch {
+      if (disconnected.aborted) outcome = 'cancelled'
+      if (deadline.aborted) return fail(c, lease <= 8000 ? 'voice_lease_required' : 'voice_timeout')
+      return fail(c, 'voice_transcription_failed')
+    } finally {
+      recognizing.delete(deviceId)
+      recordUsage({ requestId, deviceId, startedAt: serverTime, outcome, sttBytes: pcm.byteLength,
+        ttsCalls: 0, ttsCompleted: 0, ttsChars: 0, pcmBytes: 0 })
+    }
+  })
 
   routes.post('/turn', async c => {
     const start = performance.now()
     const elapsed = () => Math.round(performance.now() - start)
     if (!binding) return fail(c, 'not_found')
-    const token = deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization') ?? '')?.[1])
+    const token = deviceToken(c)
     if (!token.success) return fail(c, 'device_credential_invalid')
     const input = voiceTurnSchema.safeParse(await jsonInput(c))
     if (!input.success) return invalidInput(c, input.error.issues)
-    const access = await run(false, () => admission(db, binding, token.data))
+    const access = await accessFor(binding, token.data)
     if (!access.ok) return fail(c, access.code)
-    const { deviceId, environment, serverTime, leaseExpiresAt, accessState } = access.value
-    if (accessState !== 'ACTIVE' || !leaseExpiresAt) return fail(c, 'voice_lease_required')
+    const { deviceId, environment, serverTime, leaseExpiresAt, selected } = access.value
+    // Hold one resolved pair for the whole stream, including every synthesis segment.
+    const voice = config.voice && resolveVoice(config.voice, selected)
     if (!voice || (input.data.speak && !voice.speech)) return fail(c, 'voice_unavailable')
     if (active.has(deviceId)) {
       c.header('Retry-After', '1')
@@ -48,21 +141,27 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
         disconnected.throwIfAborted()
         await output.writeln(JSON.stringify(voiceEventSchema.parse(event)))
       }
+      const usage = { ttsCalls: 0, ttsCompleted: 0, ttsChars: 0, pcmBytes: 0 }
+      let outcome: typeof voiceUsage.$inferInsert.outcome = 'failed'
       const log = { event: 'voice.turn', requestId, provider: voice.provider, model: voice.model }
       try {
         await send({ type: 'start', environment, deviceId, requestId, serverTime })
         signal.throwIfAborted()
-        const stats = await runTurn(voice, input.data, signal, elapsed, send)
+        const stats = await runTurn(voice, input.data, signal, elapsed, send, usage)
         signal.throwIfAborted()
         await send({ type: 'done', stats })
+        outcome = 'completed'
         process.stdout.write(JSON.stringify({ ...log, outcome: 'done', ...stats }) + '\n')
       } catch (error) {
+        outcome = disconnected.aborted ? 'cancelled' : 'failed'
         const code = deadline.aborted ? (lease <= remaining ? 'voice_lease_required' : 'voice_timeout')
           : error instanceof SynthesisError ? 'voice_synthesis_failed' : 'voice_generation_failed'
         process.stdout.write(JSON.stringify({ ...log, outcome: disconnected.aborted ? 'cancelled' : code, totalMs: elapsed() }) + '\n')
         if (!disconnected.aborted) await send({ type: 'error', code })
       } finally {
         active.delete(deviceId)
+        // One row per admitted turn. The terminal event and stream close never wait for accounting.
+        recordUsage({ requestId, deviceId, startedAt: serverTime, outcome, ...usage })
       }
     })
   })

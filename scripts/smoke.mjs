@@ -18,6 +18,7 @@ const env = { ...process.env, NODE_ENV: 'development', HOST: '127.0.0.1', PORT: 
 const nativeBrowser = process.argv.includes('--native-browser')
 const diagnosisBrowser = process.argv.includes('--diagnosis-browser')
 const runtimeBrowser = process.argv.includes('--runtime-browser')
+const xiaonuanBrowser = process.argv.includes('--xiaonuan-browser')
 const appOpsBrowser = process.argv.includes('--app-ops-browser')
 // Never inherit permission or actual merchant configuration into a smoke test.
 env.RENTAL_WECHAT_MANAGED = '0'
@@ -29,7 +30,7 @@ delete env.DEVICE_LICENSE_PRIVATE_KEY_FILE
 // Smoke must not inherit a real model provider, even for a TEST-bound device.
 delete env.VOICE_CONFIG_FILE
 // Only the explicit isolated diagnosis/runtime fixtures exercise the provider; smoke never inherits merchant credentials.
-if (nativeBrowser || diagnosisBrowser || runtimeBrowser || appOpsBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
+if (xiaonuanBrowser || nativeBrowser || diagnosisBrowser || runtimeBrowser || appOpsBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
 if (diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser')) {
   const candidateKeyFile = join(directory, 'payment-candidate.key')
   writeFileSync(candidateKeyFile, randomBytes(32), { mode: 0o600 })
@@ -87,7 +88,12 @@ function request(path, method = 'GET', body, headers = {}) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(5000),
   })
 }
+let voiceServer
 try {
+  if (xiaonuanBrowser) {
+    const { startVoiceFixture } = await import('./xiaonuan-browser.mjs')
+    voiceServer = await startVoiceFixture(directory, env)
+  }
   for (const port of Object.values(ports)) await assertFree(port)
   const bootstrap = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import { readFileSync } from 'node:fs'
@@ -101,6 +107,10 @@ try {
     try {
       const password = readFileSync(0, 'utf8')
       const db = databaseFor(client)
+      if (${xiaonuanBrowser}) {
+        const { seedXiaonuan } = await import('./scripts/xiaonuan-browser.mjs')
+        await seedXiaonuan(db)
+      }
       await bootstrapAdmin(db, { username: 'smoke-admin', password })
       await db.insert(users).values({ id: randomUUID(), username: 'smoke-operator', role: 'operator', passwordHash: await hashPassword(password) })
     }
@@ -121,7 +131,10 @@ try {
     assert.deepEqual(await (await fetchReady(base + '/api/healthz', record)).json(), expected)
     console.log('PASS ' + record.name + ' HTML and same-origin API proxy')
   }
-  if(appOpsBrowser){
+  if (xiaonuanBrowser) {
+    const { checkXiaonuan } = await import('./xiaonuan-browser.mjs')
+    await checkXiaonuan(origin, password)
+  } else if(appOpsBrowser){
     const {chromium,expect}=await import('@playwright/test')
     const {checkAppOpsBrowser,checkAppOpsOperator}=await import('./app-ops-browser.mjs')
     const browser=await chromium.launch({channel:process.env.STARTER_BROWSER_CHANNEL||undefined,headless:true})
@@ -194,6 +207,7 @@ try {
   for (const record of processes) console.error(record.name + ':\n' + record.output)
   throw error
 } finally {
+  voiceServer?.close()
   try { await Promise.all(processes.map(stop)) }
   finally { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
 }

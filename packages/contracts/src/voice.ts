@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { deviceEnvironmentSchema } from './devices.js'
 
 const question = z.string().trim().min(1).max(300)
+export const maxTranscriptionBytes = 16_000 * 2 * 16
+export const transcriptionResultSchema = z.strictObject({ text: question })
 const previous = z.strictObject({ user: question, assistant: z.string().trim().min(1).max(600) })
 export const voiceTurnSchema = z.strictObject({
   text: question,

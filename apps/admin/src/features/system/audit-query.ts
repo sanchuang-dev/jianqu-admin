@@ -1,4 +1,4 @@
-import dayjs from 'dayjs'
+import { dateBoundary } from '../../shared/panel-dates'
 import { auditListQuerySchema, type AuditListQuery } from '@starter/contracts'
 import type { DateRangeValue, PanelQuery } from '../../shared/components/DataPanel'
 
@@ -6,13 +6,6 @@ export type AuditFilters = Pick<AuditListQuery, 'action' | 'outcome' | 'actorUse
 export type AuditQuery = PanelQuery<AuditFilters, never>
 export const initialAuditFilters: AuditFilters = {}
 export const initialAuditQuery: AuditQuery = { filters: initialAuditFilters, page: 1, pageSize: 20 }
-
-function dateBoundary(value: string | undefined, end: boolean) {
-  if (!value) return undefined
-  const day = dayjs(value)
-  if (!day.isValid() || day.format('YYYY-MM-DD') !== value) return NaN
-  return (end ? day.endOf('day') : day.startOf('day')).valueOf()
-}
 
 export function toAuditRequest(query: AuditQuery) {
   const { dates, actorUsername, resourceId, requestId, ...filters } = query.filters

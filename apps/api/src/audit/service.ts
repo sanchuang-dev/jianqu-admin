@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Context, MiddlewareHandler } from 'hono'
-import { auditEventSchema, isServerErrorCode, type AuditAction, type AuditDetails, type Identity, type ServerErrorCode } from '@starter/contracts'
+import { auditEventSchema, isServerErrorCode, type AuditAction, type AuditEvent, type AuditDetails, type Identity, type ServerErrorCode } from '@starter/contracts'
 import type { connectionGate } from '../db/connection-gate.js'
 import type { Database } from '../db/client.js'
 import { auditEvents } from '../db/schema.js'
 import type { Env } from '../http.js'
-import { readSession, type VerifiedSession } from '../auth/session.js'
+import { actorGuard, readSession, type VerifiedSession } from '../auth/session.js'
 
-type Subject = { action: AuditAction; resourceType: 'account' | 'record' | 'device' | 'rental_plan' | 'rental_order' | 'lease' | 'payment_channel' | 'app'; resourceId: string | null }
+type Subject = Pick<AuditEvent, 'action' | 'resourceType' | 'resourceId'>
 function safeId(value: string | undefined | null) {
   const result = z.uuid().safeParse(value)
   return result.success ? result.data : null
@@ -25,9 +25,18 @@ function event(c: Context<Env>, subject: Subject, actor: Identity, outcome: 'suc
 /** Immediately follow a single-row mutation inside db.batch. changes() refers
  * to that statement, excluding triggers. A failed insert rolls back the write. */
 export function auditSuccess(db: Database, c: Context<Env>, actor: VerifiedSession, subject: Subject, details: AuditDetails = {}) {
+  return successWhen(db, c, actor, subject, details, sql`changes() = 1`)
+}
+
+/** For an external check with no preceding business mutation. Re-check the session after network I/O. */
+export function auditCheck(db: Database, c: Context<Env>, actor: VerifiedSession, subject: Subject, details: AuditDetails) {
+  return successWhen(db, c, actor, subject, details, actorGuard(actor))
+}
+
+function successWhen(db: Database, c: Context<Env>, actor: VerifiedSession, subject: Subject, details: AuditDetails, condition: SQL) {
   const e = event(c, subject, actor.user, 'success', null, details)
   return db.run(sql`insert into audit_events (id,occurred_at,actor_id,actor_username,actor_role,action,resource_type,resource_id,outcome,error_code,request_id,details)
-    select ${e.id},${e.occurredAt},${e.actorId},${e.actorUsername},${e.actorRole},${e.action},${e.resourceType},${e.resourceId},${e.outcome},${e.errorCode},${e.requestId},${JSON.stringify(e.details)} where changes() = 1`)
+    select ${e.id},${e.occurredAt},${e.actorId},${e.actorUsername},${e.actorRole},${e.action},${e.resourceType},${e.resourceId},${e.outcome},${e.errorCode},${e.requestId},${JSON.stringify(e.details)} where ${condition}`)
 }
 
 /** Observe failures of opted-in write routes. Never persist raw request data

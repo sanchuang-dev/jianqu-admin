@@ -28,6 +28,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { key: '/device-ops', label: '设备运维' },
     { key: '/records', label: '记录管理' },
   ] },
+  { key: 'xiaonuan', label: '小暖管理', icon: 'business', pages: [
+    { key: '/xiaonuan/sos', label: 'SOS 求助' },
+    { key: '/xiaonuan/usage', label: '语音用量' },
+    { key: '/xiaonuan/settings', label: '语音服务', roles: ['admin'] },
+  ] },
   { key: 'rental', label: '租赁与交易', icon: 'business', pages: [
     { key: '/rental/plans', label: '租赁套餐' },
     { key: '/rental/orders', label: '租赁订单' },
@@ -41,6 +46,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   ] },
   { key: 'system', label: '系统管理', icon: 'system', pages: [
     { key: '/system/accounts', label: '账户管理', roles: ['admin'] },
+    { key: '/compute', label: '计算资源', roles: ['admin'] },
     { key: '/system/runtime', label: '运行环境', roles: ['admin'] },
     { key: '/system/audit', label: '操作日志', roles: ['admin'] },
   ] },

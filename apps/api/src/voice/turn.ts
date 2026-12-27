@@ -3,6 +3,7 @@ import type { VoiceConfig } from './config.js'
 import { generate, synthesize, type Turn } from './upstream.js'
 
 type Progress = Extract<VoiceEvent, { type: 'text' | 'audio' }>
+type SynthesisUsage = { ttsCalls: number; ttsCompleted: number; ttsChars: number; pcmBytes: number }
 type Stats = Extract<VoiceEvent, { type: 'done' }>['stats']
 
 // Keep pauses inside a sentence. Wait for the next word before splitting off a
@@ -30,6 +31,7 @@ export class SynthesisError extends Error {}
 export async function runTurn(
   config: VoiceConfig, input: Turn, signal: AbortSignal,
   elapsed: () => number, emit: (event: Progress) => Promise<void>,
+  synthesis: SynthesisUsage,
 ): Promise<Stats> {
   let firstTextMs: number | null = null, firstAudioMs: number | null = null
   const stop = new AbortController()
@@ -38,7 +40,12 @@ export async function runTurn(
   const chunks = sentences(text => {
     speech = speech.then(async () => {
       if (combined.aborted) return
+      synthesis.ttsCalls++
+      synthesis.ttsChars += Array.from(text).length
       const pcm = await synthesize(config.speech!, text, input.speed, combined)
+      // Count the validated provider result even if playback is interrupted later.
+      synthesis.ttsCompleted++
+      synthesis.pcmBytes += pcm.length
       // Bound the size of each NDJSON line and preserve complete 16-bit samples.
       const step = 24 * 1024
       for (let offset = 0; offset < pcm.length; offset += step) {

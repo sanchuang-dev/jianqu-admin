@@ -3,8 +3,14 @@ import { z } from 'zod'
 export const deviceStatusSchema = z.enum(['enabled', 'disabled'])
 export const deviceAssetCodeSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).transform(value => value.toUpperCase())
 const displayName = z.string().trim().min(1).max(160)
-export const deviceCreateSchema = z.object({ assetCode: deviceAssetCodeSchema, displayName }).strict()
-export const deviceEditSchema = z.object({ displayName }).strict()
+export const terminalTypeSchema = z.enum(['esp32', 'android'])
+export type TerminalType = z.infer<typeof terminalTypeSchema>
+export const terminalTypeLabels = { esp32: '实体小暖', android: '闺蜜机' } as const satisfies Record<TerminalType, string>
+const terminalType = terminalTypeSchema.nullable()
+export const deviceCreateSchema = z.strictObject({ assetCode: deviceAssetCodeSchema, displayName, terminalType: terminalType.optional() })
+export const deviceEditSchema = z.strictObject({
+  displayName, terminalType: terminalType.optional(), revision: z.int().positive().optional(),
+}).refine(v => v.terminalType === undefined || v.revision !== undefined, { path: ['revision'] })
 export const deviceStatusInputSchema = z.object({ status: deviceStatusSchema }).strict()
 const epoch = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 export const deviceEnvironmentSchema = z.enum(['TEST','PROD'])
@@ -12,11 +18,17 @@ const pairingCode = z.string().max(64).transform(s=>s.replace(/[\s-]/g,'').toUpp
 export const deviceTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const deviceEnrollInputSchema = z.object({pairingCode,installationId:z.uuidv4()}).strict()
 export const deviceEnrollSchema = z.object({deviceId:z.uuid(),deviceToken:deviceTokenSchema,environment:deviceEnvironmentSchema,serverTime:epoch}).strict()
+export const xiaonuanVoicePath = '/api/device/v1/xiaonuan/ws'
+export const xiaonuanConfigSchema = deviceEnrollSchema.omit({ deviceToken: true }).extend({
+  revision: epoch,
+  voice: z.strictObject({ enabled: z.boolean(), path: z.literal(xiaonuanVoicePath) }),
+})
+export type XiaonuanConfig = z.infer<typeof xiaonuanConfigSchema>
 export const deviceAdmissionSchema = z.object({deviceId:z.uuid(),environment:deviceEnvironmentSchema,accessState:z.enum(['NOT_RENTED','ACTIVE','EXPIRED']),serverTime:epoch,leaseExpiresAt:epoch.nullable(),revision:epoch}).strict().refine(v=>v.accessState==='NOT_RENTED'?v.leaseExpiresAt===null:v.leaseExpiresAt!==null&&(v.accessState==='ACTIVE'?v.leaseExpiresAt>v.serverTime:v.leaseExpiresAt<=v.serverTime))
 export const devicePairingSchema = z.object({pairingCode:z.string().regex(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}(?:-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}){2}$/),expiresAt:epoch}).strict()
 export const deviceSchema = z.object({
   deviceId: z.uuid(), assetCode: z.string().regex(/^[A-Z0-9][A-Z0-9._-]{0,63}$/), displayName,
-  status: deviceStatusSchema, revision: epoch.positive(),
+  terminalType, status: deviceStatusSchema, revision: epoch.positive(),
   paired:z.boolean(), pairedAt:epoch.nullable(), lastPairedAt:epoch.nullable(), lastRevokedAt:epoch.nullable(), pairingCodeExpiresAt:epoch.nullable(), pairingAvailable:z.boolean(),
   createdAt: z.number().int().nonnegative(), updatedAt: z.number().int().nonnegative(),
 }).strict()

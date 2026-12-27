@@ -1,15 +1,16 @@
 import { useRef, useState } from 'react'
-import { App, Button, Descriptions, Form, Input, Modal, Space, Spin, Tag, Typography } from 'antd'
+import { App, Button, Descriptions, Form, Input, Modal, Radio, Space, Spin, Tag, Typography } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
-import { deviceCreateSchema, deviceEditSchema, type Device, type DeviceCreate, type DeviceEdit, type DeviceStatus, type Session } from '@starter/contracts'
+import { deviceCreateSchema, deviceEditSchema, terminalTypeLabels, type Device, type DeviceCreate, type DeviceEdit, type DeviceStatus, type Session, type TerminalType } from '@starter/contracts'
 import { DataPanel, type PanelColumn, type PanelFilter } from '../../shared/components/DataPanel'
 import { PageHeader } from '../../components/PageHeader'
 import { api, ApiError, errorMessage, isSessionExpired } from '../../shared/api'
 import { RequestAlert, RequestPageError, fieldErrorsFor, hasOnlyFieldErrors, requestFailureTitle, shouldPresentError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
 import { deviceSearchParams, initialDeviceFilters, initialDeviceQuery, readDeviceQuery, toDeviceRequest, type DeviceFilters } from './device-query'
 
-const fields = ['assetCode', 'displayName'] as const
+const fields = ['assetCode', 'displayName', 'terminalType'] as const
+const terminalName = (type: TerminalType | null) => type === null ? '未分类' : terminalTypeLabels[type]
 const date = (value: number) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 const labels = { enabled: '启用', disabled: '停用' } as const
 const filters: PanelFilter<DeviceFilters>[] = [
@@ -22,6 +23,7 @@ function Status({ value }: { value: DeviceStatus }) {
 const columns: PanelColumn<Device, never>[] = [
   { key: 'assetCode', title: '运营编号', dataIndex: 'assetCode', width: 160, hideable: false, ellipsis: true },
   { key: 'displayName', title: '设备名称', dataIndex: 'displayName', width: 220, ellipsis: true },
+  { key: 'terminalType', title: '终端类型', dataIndex: 'terminalType', width: 110, render: terminalName },
   { key: 'status', title: '设备状态', dataIndex: 'status', width: 100, render: (value: DeviceStatus) => <Status value={value} /> },
   { key: 'paired', title: '配对状态', dataIndex: 'paired', width: 110, render: (value:boolean) => <Tag>{value?'已配对':'未配对'}</Tag> },
   { key: 'createdAt', title: '登记时间', dataIndex: 'createdAt', width: 180, render: date },
@@ -71,7 +73,12 @@ export function DevicesPage({ session }: { session: Session }) {
       feedback.success(command.kind === 'create' ? '设备已登记' : '设备已保存')
       await client.invalidateQueries({ queryKey: key })
     },
-    onError: error => form.setFields(fieldErrorsFor(error, fields)),
+    onError: (error, command) => {
+      form.setFields(fieldErrorsFor(error, fields))
+      if (command.kind === 'edit' && error instanceof ApiError && error.code === 'conflict') {
+        void client.invalidateQueries({ queryKey: key })
+      }
+    },
   })
   const status = useMutation({
     mutationFn: ({ row, next }: { row: Device; next: DeviceStatus }) => api.setDeviceStatus(row.deviceId, next, session.csrfToken),
@@ -90,7 +97,9 @@ export function DevicesPage({ session }: { session: Session }) {
     form.resetFields()
     setEditor(row)
     setEditorOpen(true)
-    form.setFieldsValue(row === 'new' ? { assetCode: '', displayName: '' } : { assetCode: row.assetCode, displayName: row.displayName })
+    form.setFieldsValue(row === 'new'
+      ? { assetCode: '', displayName: '', terminalType: null }
+      : { assetCode: row.assetCode, displayName: row.displayName, terminalType: row.terminalType })
   }
   function pairingAction(row:Device, revoke:boolean){
     if(!admin||confirmOpen.current)return
@@ -138,7 +147,7 @@ export function DevicesPage({ session }: { session: Session }) {
         errorTitle={requestFailureTitle(list.error)} onRefresh={() => void list.refetch()}
         toolbarExtra={<Button type="primary" disabled={editorBusy || status.isPending} onClick={() => open('new')}>登记设备</Button>}
         pageSizeOptions={[10, 20, 50, 100]}
-        renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{row.displayName}</Typography.Text><Status value={row.status} /></Space><Typography.Text type="secondary">{row.assetCode}</Typography.Text><Typography.Text type="secondary">更新：{date(row.updatedAt)}</Typography.Text></Space>}
+        renderCard={row => <Space orientation="vertical" size={4}><Space><Typography.Text strong>{row.displayName}</Typography.Text><Status value={row.status} /></Space><Typography.Text type="secondary">{row.assetCode} · {terminalName(row.terminalType)}</Typography.Text><Typography.Text type="secondary">更新：{date(row.updatedAt)}</Typography.Text></Space>}
         rowActions={row => [
           { key: 'detail', label: '详情', onClick: () => setDetailId(row.deviceId) },
           { key: 'edit', label: '编辑', disabled: editorBusy || status.isPending, onClick: () => open(row) },
@@ -152,16 +161,30 @@ export function DevicesPage({ session }: { session: Session }) {
       {!hasOnlyFieldErrors(save.error, fields) && <RequestAlert error={save.error} />}
       <Form form={form} layout="vertical" disabled={pending} onFinish={values => void submission.run(async () => {
         if (!editor) return
-        const result = editor === 'new' ? deviceCreateSchema.safeParse(values) : deviceEditSchema.safeParse({ displayName: values.displayName })
+        const classification = admin && (editor === 'new' || editor.terminalType !== values.terminalType)
+          ? { terminalType: values.terminalType ?? null } : {}
+        const body = { displayName: values.displayName, ...classification }
+        const result = editor === 'new'
+          ? deviceCreateSchema.safeParse({ ...body, assetCode: values.assetCode })
+          : deviceEditSchema.safeParse({ ...body, revision: editor.revision })
         if (!result.success) {
           form.setFields(result.error.issues.map(issue => ({ name: String(issue.path[0]) as keyof DeviceCreate, errors: ['输入格式无效'] })))
           return
         }
-        const command: SaveCommand = editor === 'new' ? { kind: 'create', body: deviceCreateSchema.parse(values) } : { kind: 'edit', id: editor.deviceId, body: deviceEditSchema.parse({ displayName: values.displayName }) }
-        await save.mutateAsync(command).catch(() => undefined)
+        if ('assetCode' in result.data) {
+          await save.mutateAsync({ kind: 'create', body: result.data }).catch(() => undefined)
+        } else if (editor !== 'new') {
+          await save.mutateAsync({ kind: 'edit', id: editor.deviceId, body: result.data }).catch(() => undefined)
+        }
       })}>
         <Form.Item name="assetCode" label="运营编号" extra="字母或数字开头，可含点、下划线、连字符；登记后不可修改。" rules={[{ required: true, whitespace: true, message: '请输入运营编号' }]}><Input disabled={editor !== 'new'} maxLength={64} autoComplete="off" /></Form.Item>
         <Form.Item name="displayName" label="设备名称" rules={[{ required: true, whitespace: true, message: '请输入设备名称' }]}><Input maxLength={160} /></Form.Item>
+        {admin && <Form.Item name="terminalType" label="终端类型" extra="未分类设备沿用默认语音服务。">
+          <Radio.Group>
+            <Radio value={null}>未分类</Radio>
+            {Object.entries(terminalTypeLabels).map(([value, label]) => <Radio key={value} value={value}>{label}</Radio>)}
+          </Radio.Group>
+        </Form.Item>}
       </Form>
     </Modal>
     <Modal title="设备详情" open={detailId !== null} onCancel={() => setDetailId(null)} footer={<Space>
@@ -174,6 +197,7 @@ export function DevicesPage({ session }: { session: Session }) {
       {detail.isFetching ? <Spin /> : detail.isError ? <RequestAlert error={detail.error} onRetry={() => void detail.refetch()} /> : detail.data && <Descriptions column={1} size="small" items={[
         { key: 'code', label: '运营编号', children: detail.data.assetCode },
         { key: 'name', label: '设备名称', children: detail.data.displayName },
+        { key: 'terminalType', label: '终端类型', children: terminalName(detail.data.terminalType) },
         { key: 'id', label: '设备 ID', children: <Typography.Text copyable style={{ overflowWrap: 'anywhere' }}>{detail.data.deviceId}</Typography.Text> },
         { key: 'status', label: '设备状态', children: <Status value={detail.data.status} /> },
         { key: 'created', label: '登记时间', children: date(detail.data.createdAt) },
