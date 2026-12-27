@@ -27,7 +27,20 @@ tip() { gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$target" --jq .object.sha
 test "$(tip)" = "$sha"
 stage="$(remote "umask 077; mktemp -d '$base/incoming/.incoming.XXXXXXXX'")"
 [[ "$stage" =~ ^$base/incoming/\.incoming\.[a-zA-Z0-9]+$ ]]
-sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT" "$artifact/jianqu-admin-$sha.tar.gz" "$artifact/node" "$artifact/SHA256SUMS" deploy/activate.sh deploy/ingress/apply.sh "$vhost" "$SSH_USER@$SSH_HOST:$stage/"
+# Bound only the pre-activation upload. Do not interrupt migrations or service switching.
+upload=(sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT")
+if [[ "$target" == test ]]; then
+  upload=(timeout --kill-after=15s 10m "${upload[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+fi
+echo BCM_UPLOAD_STARTED=yes
+if ! "${upload[@]}" "$artifact/jianqu-admin-$sha.tar.gz" "$artifact/node" "$artifact/SHA256SUMS" deploy/activate.sh deploy/ingress/apply.sh "$vhost" "$SSH_USER@$SSH_HOST:$stage/"; then
+  if [[ "$target" == test ]]; then
+    remote "cd '$stage' && rm -f -- 'jianqu-admin-$sha.tar.gz' node SHA256SUMS activate.sh apply.sh proto.caddy && rmdir '$stage'" ||
+      echo '::warning::Incomplete TEST upload requires cleanup'
+  fi
+  exit 1
+fi
+echo BCM_UPLOAD_COMPLETE=yes
 test "$(tip)" = "$sha" || { echo 'Newer branch tip; refusing stale deployment'; exit 1; }
 remote "bash '$stage/apply.sh' '$target' '$stage/$(basename "$vhost")'"
 remote "bash '$stage/activate.sh' '$target' '$sha' '$stage'"
