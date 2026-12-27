@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 /** Stable public error codes. HTTP status and safe copy have one source. */
 export const serverErrors = {
+  compute_unavailable: { status: 503, message: 'Compute unavailable', label: '计算节点未启用或没有可用端口' },
   invalid_input: { status: 400, message: 'Invalid input', label: '输入内容无效' },
   apk_tools_unavailable: { status: 503, message: 'APK validation tools unavailable', label: 'APK 校验服务暂不可用' },
   apk_invalid: { status: 400, message: 'APK validation failed', label: 'APK 文件无效或与档案不匹配' },

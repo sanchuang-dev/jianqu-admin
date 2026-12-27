@@ -3,6 +3,7 @@ import { terminalTypeSchema } from './devices.js'
 import { roleSchema } from './identity.js'
 
 export const auditActionSchema = z.enum([
+  'compute.create', 'compute.action', 'compute.approve', 'compute.pause', 'compute.resume', 'compute.revoke',
   'voice.settings_save', 'voice.probe',
   'sos.handle',
   'account.create', 'account.edit', 'account.status', 'account.password_reset',
@@ -15,6 +16,8 @@ export const auditActionSchema = z.enum([
   'device.app_ops','app.task.create','app.task.stop','app.task.resolve','app.distribution.publish','app.distribution.stop',
 ])
 export const auditActionLabels = {
+  'compute.create': '登记计算节点', 'compute.action': '变更计算节点', 'compute.approve': '审批计算节点',
+  'compute.pause': '暂停计算节点', 'compute.resume': '恢复计算节点', 'compute.revoke': '撤销计算节点',
   'voice.settings_save': '保存语音服务选择', 'voice.probe': '检测语音服务连通性',
   'sos.handle': '标记求助已处理',
   'account.create': '创建账户', 'account.edit': '编辑账户', 'account.status': '账户启停',
@@ -34,7 +37,7 @@ export const auditActionLabels = {
 } as const
 export const auditOutcomeSchema = z.enum(['success', 'denied', 'failed'])
 export const auditOutcomeLabels = { success: '成功', denied: '拒绝', failed: '失败' } as const
-export const auditResourceSchema = z.enum(['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos', 'voice_settings'])
+export const auditResourceSchema = z.enum(['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos', 'voice_settings', 'compute_node'])
 export const auditDetailsSchema = z.object({
   role: roleSchema.optional(),
   enabled: z.boolean().optional(),

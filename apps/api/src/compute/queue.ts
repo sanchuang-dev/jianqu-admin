@@ -17,10 +17,12 @@ async function deliver(msg: JsMsg, ledger: Ledger, node: NodeChannel) {
   const parsed = computeDelivery.safeParse(payload)
   if (!parsed.success) { msg.term(); return }
   const { jobId, dispatchSeq } = parsed.data
-  const job = await ledger.claim(jobId, dispatchSeq, durable, ttl)
+  const owner = node.owner()
+  if (!owner) { msg.nak(1000); return }
+  const job = await ledger.claim(jobId, dispatchSeq, owner, ttl)
   if (!job) {
     const stored = await ledger.get(jobId)
-    if (stored?.state === 'running' && stored.dispatchSeq === dispatchSeq) msg.nak(1500)
+    if ((stored?.state === 'running' || stored?.state === 'queued') && stored.dispatchSeq === dispatchSeq) msg.nak(1500)
     else {
       const ack = await msg.ackAck()
       console.log(JSON.stringify({ event: 'compute.duplicate', jobId, redelivered: msg.redelivered, ack }))
@@ -29,10 +31,12 @@ async function deliver(msg: JsMsg, ledger: Ledger, node: NodeChannel) {
   }
   const { attempt } = job
   console.log(JSON.stringify({ event: 'compute.claim', jobId, attempt, streamSeq: msg.seq }))
+  if (node.owner() !== owner) { msg.nak(1000); return }
   let result = await node.attempt(jobId, attempt, 'submit')
   let renewAt = Date.now() + 10_000
   while (result.state === 'running') {
     await delay(150)
+    if (node.owner() !== owner) { msg.nak(1000); return }
     if ((await ledger.get(jobId))?.state === 'cancelled') {
       const stopped = await node.attempt(jobId, attempt, 'cancel')
       if (stopped.state === 'running') { msg.working(); continue }
@@ -41,12 +45,12 @@ async function deliver(msg: JsMsg, ledger: Ledger, node: NodeChannel) {
     }
     result = await node.attempt(jobId, attempt, 'get')
     if (Date.now() >= renewAt) {
-      if (!await ledger.renew(jobId, attempt, durable, ttl)) { msg.nak(1000); return }
+      if (!await ledger.renew(jobId, attempt, owner, ttl)) { msg.nak(1000); return }
       msg.working()
       renewAt = Date.now() + 10_000
     }
   }
-  const accepted = await ledger.finish(jobId, attempt, durable,
+  const accepted = await ledger.finish(jobId, attempt, owner,
     result.state === 'succeeded' ? { bytes: result.bytes, sha256: result.sha256 } : null)
   if (!accepted) { msg.nak(1000); return }
   const ack = await msg.ackAck()

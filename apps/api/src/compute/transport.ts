@@ -5,9 +5,11 @@ import { bodyLimit } from 'hono/body-limit'
 import { stream } from 'hono/streaming'
 import type { Ledger } from './ledger.js'
 
+type Call = (route: string, method: 'GET' | 'POST', options?: { media?: string, body?: string | ArrayBuffer, signal?: AbortSignal }) => Promise<Response>
+
 export function mappedNode(port: number, token: string) {
   const base = 'http://127.0.0.1:' + port + '/internal/v1/'
-  const call = (route: string, method: 'GET' | 'POST', options?: { media?: string, body?: BodyInit, signal?: AbortSignal }) => {
+  const call: Call = (route, method, options) => {
     const timeout = AbortSignal.timeout(5000)
     return fetch(base + route, {
       method, redirect: 'error', ...(method === 'POST' && { body: options?.body }),
@@ -15,6 +17,10 @@ export function mappedNode(port: number, token: string) {
       headers: { Authorization: 'Bearer ' + token, ...(options?.media && { 'Content-Type': options.media }) },
     })
   }
+  return nodeChannel(call)
+}
+
+export function nodeChannel(call: Call, owner: () => string | undefined = () => 'windows-v2') {
   const attempt = async (jobId: string, version: number, action: 'submit' | 'get' | 'cancel') => {
     const path = 'jobs/' + jobId + '/' + version
     const res = action === 'submit'
@@ -26,7 +32,7 @@ export function mappedNode(port: number, token: string) {
     }
     return computeAttempt.parse(await res.json())
   }
-  return { call, attempt }
+  return { call, attempt, owner }
 }
 export type NodeChannel = ReturnType<typeof mappedNode>
 

@@ -20,3 +20,18 @@ export const computeOutbox = sqliteTable('compute_outbox', {
   dispatchSeq: integer('dispatch_seq').notNull(),
   createdAt: integer('created_at').notNull(),
 })
+
+export const computeNodes = sqliteTable('compute_nodes', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  state: text('state', { enum: ['pending', 'approval', 'active', 'paused', 'revoked'] }).notNull(),
+  port: integer('port').notNull().unique(),
+  revision: integer('revision').notNull().default(1),
+  generation: integer('generation').notNull().default(0),
+  codeHash: text('code_hash').unique(),
+  expiresAt: integer('expires_at').notNull(),
+  claimHash: text('claim_hash'),
+  certificate: text('certificate'),
+  fingerprint: text('fingerprint').unique(),
+  lastSeenAt: integer('last_seen_at'),
+})

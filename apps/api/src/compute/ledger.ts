@@ -30,8 +30,11 @@ function leaseEnd(now: number, ttlMs: number) {
 // No request may supply the database path, the caller scope or a lease timestamp.
 export async function openLedger(path: string, now = Date.now) {
   const client = await openDatabase(loadConfig({ NODE_ENV: 'test', DATABASE_PATH: path }))
+  return ledgerFor(client, connectionGate(), now)
+}
+
+export function ledgerFor(client: Awaited<ReturnType<typeof openDatabase>>, run: ReturnType<typeof connectionGate>, now = Date.now, authorized: (id: string) => boolean = () => true) {
   const db = databaseFor(client)
-  const run = connectionGate()
 
   return {
     close() { client.close() },
@@ -73,6 +76,7 @@ export async function openLedger(path: string, now = Date.now) {
 
     claim(jobId: string, dispatchSeq: number, nodeId: string, ttlMs: number): Promise<Job | null> {
       return run(true, () => db.transaction(async tx => {
+        if (!authorized(nodeId)) return null
         const [row] = await tx.update(jobs).set({
           state: 'running', nodeId, attempt: sql`${jobs.attempt} + 1`, leaseUntil: leaseEnd(now(), ttlMs),
         }).where(and(eq(jobs.jobId, jobId), eq(jobs.state, 'queued'),
@@ -86,6 +90,7 @@ export async function openLedger(path: string, now = Date.now) {
 
     renew(jobId: string, attempt: number, nodeId: string, ttlMs: number) {
       return run(true, async () => {
+        if (!authorized(nodeId)) return false
         const at = now()
         const result = await db.update(jobs).set({ leaseUntil: leaseEnd(at, ttlMs) })
           .where(owned(jobId, attempt, nodeId, at)).returning({ id: jobs.jobId })
@@ -95,6 +100,7 @@ export async function openLedger(path: string, now = Date.now) {
 
     finish(jobId: string, attempt: number, nodeId: string, result: JobResult | null) {
       return run(true, async () => {
+        if (!authorized(nodeId)) return false
         const changed = await db.update(jobs).set({
           state: result ? 'succeeded' : 'failed', resultBytes: result?.bytes ?? null,
           resultSha256: result?.sha256 ?? null, leaseUntil: null,

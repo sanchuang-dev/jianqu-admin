@@ -86,7 +86,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos', 'voice_settings'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos', 'voice_settings', 'compute_node'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -347,4 +347,4 @@ export const voiceSettings = sqliteTable('voice_settings', {
   transcriptionId: text('transcription_id'),
   overrides: text('overrides').notNull().default('{}'),
 })
-export { computeJobs, computeOutbox } from './compute-schema.js'
+export { computeJobs, computeOutbox, computeNodes } from './compute-schema.js'

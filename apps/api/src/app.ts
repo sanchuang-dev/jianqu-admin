@@ -31,13 +31,20 @@ import { runtimeRoutes } from './wechat-pay/runtime-routes.js'
 import { nativeAdminRoutes } from './rental/native-admin.js'
 import { nativeCoordinator } from './rental/native-coordinator.js'
 import { acceptNativeNotification } from './rental/native-payment.js'
+import { computeAdminRoutes } from './compute/admin.js'
+import type { NodePool } from './compute/pool.js'
+
 const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
-export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch) {
+export function gateFor(database: Client) {
+  const run = gates.get(database) ?? connectionGate()
+  gates.set(database, run)
+  return run
+}
+export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch, compute?: Pick<NodePool, 'ports' | 'ready' | 'drop'>) {
   const db = databaseFor(database)
   const app = new Hono<Env>()
   const runtime = channelRuntime(db, config, nativeFetch)
-  const run = gates.get(database) ?? connectionGate()
-  gates.set(database, run)
+  const run = gateFor(database)
   const coordinator = runtime.mode !== 'disabled' ? nativeCoordinator(db, runtime, run) : null
   app.use('*', async (c, next) => {
     c.set('requestId', randomUUID())
@@ -66,7 +73,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     // Native routes gate each database phase themselves, never the external I/O.
     if (c.req.path.startsWith('/app-ops/') || c.req.path.startsWith('/device/v1/app-ops/') || /^\/devices\/[^/]+\/app-ops(?:\/distribution)?$/.test(c.req.path) || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
-    const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/sos' || c.req.path === '/device/v1/enroll' ||
+    const exclusive = c.req.method === 'POST' && (c.req.path.startsWith('/compute/') || c.req.path === '/device/v1/sos' || c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
       c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/'))
     await run(exclusive,next)
@@ -123,6 +130,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/',taskAdmin)
   app.route('/device/v1/app-ops',taskDeviceRoutes(db,config,run))
   app.route('/app-ops', appOpsRoutes(db, config, run))
+  app.route('/compute', computeAdminRoutes(db, config, config.environment === 'test' ? compute : undefined))
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
   app.route('/rental/payment-channel/runtime', runtimeRoutes(db, config, run, runtime))
