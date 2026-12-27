@@ -134,6 +134,13 @@
       "when": 1795730000018,
       "tag": "0018_sos_events",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1795730000019,
+      "tag": "0019_sos_handling",
+      "breakpoints": true
     }
   ]
 }

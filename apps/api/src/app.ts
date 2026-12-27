@@ -7,6 +7,7 @@ import { healthSchema } from '@starter/contracts'
 import { databaseFor } from './db/client.js'
 import { connectionGate } from './db/connection-gate.js'
 import { authRoutes } from './auth/routes.js'
+import { sosAdminRoutes } from './sos/admin-routes.js'
 import { sosRoutes } from './sos/routes.js'
 import { recordRoutes } from './records/routes.js'
 import { systemRoutes } from './system/routes.js'
@@ -74,6 +75,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   })
   app.route('/auth', authRoutes(db, config))
   app.route('/device/v1', sosRoutes(db, config))
+  app.route('/sos', sosAdminRoutes(db, config))
   app.route('/records', recordRoutes(db, config))
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))

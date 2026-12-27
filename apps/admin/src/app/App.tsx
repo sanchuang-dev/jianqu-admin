@@ -16,6 +16,7 @@ import { FeedbackPreviewPage } from '../pages/FeedbackPreviewPage'
 import { errorMessage } from '../shared/api'
 import { RequestPageError, shouldPresentError } from '../shared/feedback'
 
+const SosPage = lazy(() => import('../features/sos/SosPage').then(module => ({ default: module.SosPage })))
 const DevicesPage = lazy(() => import('../features/devices/DevicesPage').then(module => ({ default: module.DevicesPage })))
 const AccountsPage = lazy(() => import('../features/accounts/AccountsPage').then(module => ({ default: module.AccountsPage })))
 const ProfilePage = lazy(() => import('../features/accounts/ProfilePage').then(module => ({ default: module.ProfilePage })))
@@ -64,6 +65,7 @@ export function App() {
       <Route path="apps" element={<Suspense fallback={<Spin />}><AppAssetsPage session={value} /></Suspense>} />
       <Route path="device-ops" element={<Suspense fallback={<Spin />}><DeviceOpsPage key={value.user.id} session={value} /></Suspense>} />
       <Route path="devices" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><DevicesPage session={value} /></Suspense>} />
+      <Route path="xiaonuan/sos" element={<Suspense fallback={<Spin />}><SosPage session={value} /></Suspense>} />
       <Route path="rental/plans" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><PlansPage session={value} /></Suspense>} />
       <Route path="rental/orders" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><OrdersPage session={value} /></Suspense>} />
       <Route path="rental/payment-channel" element={value.user.role === 'admin' ? <Suspense fallback={<div className="page-loading"><Spin /></div>}><PaymentChannelPage session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />

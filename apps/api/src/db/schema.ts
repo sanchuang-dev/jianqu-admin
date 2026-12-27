@@ -85,7 +85,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -311,4 +311,14 @@ export const sosEvents = sqliteTable('sos_events', {
   eventId: text('event_id').notNull(),
   source: text('source', { enum: ['screen', 'button', 'voice'] }).notNull(),
   receivedAt: integer('received_at').notNull(),
-}, table => [uniqueIndex('sos_device_event').on(table.deviceId, table.eventId)])
+}, table => [
+  uniqueIndex('sos_device_event').on(table.deviceId, table.eventId),
+  index('sos_received').on(table.receivedAt, table.receiptId),
+])
+
+export const sosHandling = sqliteTable('sos_handling', {
+  receiptId: text('receipt_id').primaryKey().references(() => sosEvents.receiptId),
+  actorId: text('actor_id').notNull(),
+  actorUsername: text('actor_username').notNull(),
+  handledAt: integer('handled_at').notNull(),
+})

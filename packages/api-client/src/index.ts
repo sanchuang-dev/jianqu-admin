@@ -1,5 +1,6 @@
 import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
+  sosListSchema, handledSosRecordSchema, type SosListQuery,
   deviceEnrollSchema, voiceTurnSchema, type VoiceTurn,
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
@@ -232,6 +233,8 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     getRentalOrder: (id: string, signal?: AbortSignal) => request('/rental/orders/' + encodeURIComponent(id), rentalOrderSchema, { signal }),
     reconcileNativeOrder: (id: string, close: boolean, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/reconcile', rentalOrderSchema, { method: 'POST', csrf, body: { close } }),
     closeRentalOrder: (id: string, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/close', rentalOrderSchema, { method: 'POST', csrf }),
+    listSosEvents: (query: SosListQuery, signal?: AbortSignal) => request('/sos?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), sosListSchema, { signal }),
+    handleSosEvent: (receiptId: string, csrf: string) => request('/sos/' + encodeURIComponent(receiptId) + '/handle', handledSosRecordSchema, { method: 'POST', csrf }),
     listRentalLeases: (query: RentalLeaseListQuery, signal?: AbortSignal) => request('/rental/leases?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalLeaseListSchema, { signal }),
     listRecords: (page: number, pageSize: number, signal?: AbortSignal) => request('/records?page=' + page + '&pageSize=' + pageSize, recordListSchema, { signal }),
     saveRecord: (body: RecordInput, csrf: string, id?: string) => request(id ? '/records/' + encodeURIComponent(id) : '/records', recordSchema, { method: id ? 'PUT' : 'POST', body, csrf }),

@@ -28,6 +28,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { key: '/device-ops', label: '设备运维' },
     { key: '/records', label: '记录管理' },
   ] },
+  { key: 'xiaonuan', label: '小暖管理', icon: 'business', pages: [
+    { key: '/xiaonuan/sos', label: 'SOS 求助' },
+  ] },
   { key: 'rental', label: '租赁与交易', icon: 'business', pages: [
     { key: '/rental/plans', label: '租赁套餐' },
     { key: '/rental/orders', label: '租赁订单' },
