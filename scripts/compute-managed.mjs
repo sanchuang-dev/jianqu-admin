@@ -4,7 +4,7 @@ import { request } from 'node:https'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { execFile, spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { createServer, createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -121,6 +121,7 @@ async function probe(mode) {
       COMPUTE_LISTEN: host + ':' + ports.rpc, COMPUTE_FFMPEG: process.env.COMPUTE_FFMPEG, COMPUTE_WORK: work },
   })
   process.stdout.write(stdout)
+  return stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)).find(row => row.check === 'async')
 }
 
 try {
@@ -156,7 +157,7 @@ try {
   assert.ok(!identity.includes(credential) && !identity.includes('PRIVATE KEY'))
   assert.equal(await control('sync', { nodeId }, claimSecret), 403)
   await verifyTLS(ports.remote, certificate, tools.tls, ca, credential)
-  await probe('all')
+  const completed = await probe('all')
   await ui.screenshots()
   console.log('PASS desktop, mobile, services and jobs')
   await tools.stopFrps()
@@ -188,6 +189,12 @@ try {
   await probe('restored')
   assert.ok((await lab.inspect()).credential === credential)
   console.log('PASS Windows service restart without a pairing code')
+  const worker = lab.worker()
+  const expected = { state: 'succeeded', bytes: completed.bytes, sha256: completed.sha256 }
+  assert.deepEqual(await worker.attempt(completed.jobId, 1, 'get'), expected)
+  assert.deepEqual(await worker.attempt(completed.jobId, 1, 'submit', 24000), expected)
+  assert.ok(!(await readdir(await readFile(workFile, 'utf8'))).some(file => file.startsWith(completed.jobId)))
+  console.log('PASS bbolt same attempt after SCM restart, no new output')
   await revokeDuringStream(ports.rpc, lab.token, ui)
   assert.equal(await control('sync', { nodeId }, credential), 403)
   assert.equal(await control('grant', { nodeId }, credential), 403)

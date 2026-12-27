@@ -14,7 +14,7 @@ const actions = new Set(['Start', 'Stop', 'Cleanup', 'ForgetCode', 'Pause', 'Con
 const variables = /^(SystemRoot|WINDIR|COMSPEC|TEMP|TMP|Path|PATHEXT|USERPROFILE|LOCALAPPDATA|APPDATA|ProgramData|SystemDrive|PSModulePath)$/i
 const write = (file, text) => writeFile(file, text, { mode: 0o600, flag: 'wx' })
 
-async function certificates(cwd, openssl, env) {
+export async function certificates(cwd, openssl, env) {
   const config = join(cwd, 'trial.cnf')
   await write(config, [
     '[req]', 'prompt = no', 'distinguished_name = dn', '[dn]', 'CN = BCM TEST',
@@ -37,9 +37,9 @@ async function certificates(cwd, openssl, env) {
   return { cert, key }
 }
 
-function listening(port) {
+function listening(port, address) {
   return new Promise(resolve => {
-    const socket = createConnection({ host, port })
+    const socket = createConnection({ host: address, port })
     const finish = ok => { socket.destroy(); resolve(ok) }
     socket.once('connect', () => finish(true))
     socket.once('error', () => finish(false))
@@ -47,8 +47,8 @@ function listening(port) {
   })
 }
 
-async function launch(name, bin, args, port, cwd, env) {
-  if (await listening(port)) throw Error(name + ' trial port already in use')
+export async function launch(name, bin, args, port, cwd, env, address = host) {
+  if (await listening(port, address)) throw Error(name + ' trial port already in use')
   const child = spawn(bin, args, { cwd, env, windowsHide: true, stdio: 'ignore' })
   let closed = false
   let failure
@@ -66,7 +66,7 @@ async function launch(name, bin, args, port, cwd, env) {
   try {
     for (const end = Date.now() + 15_000; Date.now() < end; await delay(100)) {
       if (closed || failure) throw Error(name + ' startup failed (' + (failure ?? child.exitCode) + ')')
-      if (await listening(port) && !closed) return stop
+      if (await listening(port, address) && !closed) return stop
     }
     throw Error(name + ' startup timed out')
   } catch (error) {
