@@ -15,6 +15,7 @@ import { deviceRoutes } from './devices/routes.js'
 import { appOpsRoutes } from './app-ops/routes.js'
 import {taskAdminRoutes} from './app-ops/task-admin-routes.js'
 import {taskDeviceRoutes} from './app-ops/task-device-routes.js'
+import { voiceRoutes } from './voice/routes.js'
 import { rentalAdminRoutes } from './rental/routes.js'
 import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
@@ -49,6 +50,8 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     return jsonBodyLimit(c, next)
   })
   app.use('*',async(c,next)=>{
+    // A voice turn releases the shared DB connection before streaming from the upstreams.
+    if (c.req.path === '/device/v1/voice/turn') return next()
     // Native routes gate each database phase themselves, never the external I/O.
     if (c.req.path.startsWith('/app-ops/') || c.req.path.startsWith('/device/v1/app-ops/') || /^\/devices\/[^/]+\/app-ops(?:\/distribution)?$/.test(c.req.path) || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
@@ -75,6 +78,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
+  app.route('/device/v1/voice', voiceRoutes(db, config, run))
   app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator,runtime))
   // Hono dispatches HEAD as GET; the request method still distinguishes the safe probe.
   app.get('/payments/wechat/notify', c => {

@@ -1,4 +1,6 @@
+import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
+  deviceEnrollSchema, voiceTurnSchema, type VoiceTurn,
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
@@ -62,7 +64,7 @@ function parseBody(body: unknown): unknown {
 
 /** Transport owns cancellation of the underlying network task; this deadline
  * also bounds transports that fail to settle. Neither retries nor UI side effects. */
-async function send(transport: Transport, input: Omit<TransportRequest, 'signal'>, signal: AbortSignal | undefined, timeoutMs: number) {
+async function send<T>(transport: (request: TransportRequest) => Promise<T>, input: Omit<TransportRequest, 'signal'>, signal: AbortSignal | undefined, timeoutMs: number) {
   if (signal?.aborted) throw canceled()
   const controller = new AbortController()
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -89,6 +91,54 @@ async function send(transport: Transport, input: Omit<TransportRequest, 'signal'
   }
 }
 
+function rejectResponse(response: TransportResponse): never {
+  const { status, requestId } = response
+  let body: unknown
+  try { body = parseBody(response.body) } catch { body = null }
+  const parsed = errorSchema.safeParse(body)
+  const error = parsed.success ? parsed.data.error : undefined
+  if (error && isServerErrorCode(error.code) && serverErrors[error.code].status === status) {
+    throw new ApiError(status, error.code, error.requestId || requestId, error.code === 'invalid_input' ? error.fields : undefined)
+  }
+  throw new ApiError(status, 'request_failed', requestId ?? error?.requestId)
+}
+
+// Keep device credentials out of the staff cookie/CSRF transport. The adapter
+// owns the trusted, environment-bound origin and must not follow redirects.
+export type DeviceStreamTransport = (request: TransportRequest & {
+  redirect: 'error'; credentials: 'omit'
+}) => Promise<Response>
+
+export async function streamVoiceTurn(
+  transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>, turn: VoiceTurn,
+  onProgress: (event: VoiceProgress) => void, signal?: AbortSignal,
+) {
+  if (!deviceEnrollSchema.safeParse(identity).success) throw new ApiError(0, 'device_credential_invalid')
+  const input = voiceTurnSchema.safeParse(turn)
+  if (!input.success) throw new ApiError(0, 'invalid_input')
+  return send(async request => {
+    const response = await transport({ ...request, redirect: 'error', credentials: 'omit' })
+    const requestId = response.headers.get('x-request-id') ?? undefined
+    if (response.status !== 200) {
+      rejectResponse({ status: response.status, requestId, body: await response.text() })
+    }
+    try {
+      const terminal = await readVoiceStream(response, identity, input.data.speak, onProgress, request.signal)
+      if (terminal.type === 'error') throw new ApiError(serverErrors[terminal.code].status, terminal.code, requestId)
+      return terminal.stats
+    } catch (error) {
+      if (error instanceof ApiError || isCanceled(error)) throw error
+      throw new ApiError(200, 'invalid_response', requestId)
+    }
+  }, {
+    url: '/api/device/v1/voice/turn', method: 'POST', body: JSON.stringify(input.data),
+    headers: {
+      'X-Jianqu-Environment': identity.environment, Authorization: 'Bearer ' + identity.deviceToken,
+      Accept: 'application/x-ndjson', 'Content-Type': 'application/json',
+    },
+  }, signal, 15000)
+}
+
 export function createApiClient(transport: Transport, timeoutMs = 15000) {
   function request<T>(path: string, schema: Parser<T>, options?: Options): Promise<T>
   function request(path: string, schema: null, options?: Options): Promise<void>
@@ -105,14 +155,7 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
 
     const { status, requestId } = response
     if (status < 200 || status >= 300) {
-      let body: unknown
-      try { body = parseBody(response.body) } catch { body = null }
-      const parsed = errorSchema.safeParse(body)
-      const error = parsed.success ? parsed.data.error : undefined
-      if (error && isServerErrorCode(error.code) && serverErrors[error.code].status === status) {
-        throw new ApiError(status, error.code, error.requestId || requestId, error.code === 'invalid_input' ? error.fields : undefined)
-      }
-      throw new ApiError(status, 'request_failed', requestId ?? error?.requestId)
+      rejectResponse(response)
     }
     if (schema === null) {
       if (status !== 204) throw new ApiError(status, 'invalid_response', requestId)

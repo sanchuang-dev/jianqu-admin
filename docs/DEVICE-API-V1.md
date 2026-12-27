@@ -291,3 +291,12 @@ SUCCEEDED 安装/更新必须同包目标 versionCode 并有真实系统成功/�
 - POST /device/v1/app-ops/poll?distributionId=UUID：原 Poll 请求/响应形状不变，客户端先读取清单、点查对应包名并上报 observations，优先清单项，仍最多 100 项。无 query 的旧客户端只走旧单项领取，不能物化新清单项。指定清单已替代/停止/失效返回 409，客户端重新同步；仅允许观察当前清单所列包名及既有许可范围，不能枚举全量安装清单。未报告某个包时不猜状态；明确 UNKNOWN 则拒绝该项（STATE_UNKNOWN）。当前有任意非终态任务时只恢复/领取现有任务（不同凭证的旧任务阻塞新副作用），不得生成另一项。无当前任务时在同一立即事务中按清单顺序选择首个有本次观察的待执行项，核验当前资产及授权：ABSENT 生成 INSTALL，INSTALLED 生成 UPDATE（已符合版本由现有 NO_CHANGE 核验，更高版本/非受管来源按既有 preflight 拒绝）；不合格资产标记未物化拒绝，不无限重试。记录项与任务关联后按原规则领取，直到真实终态才允许下一项。签名、观察真实性、实际安装来源及 permit 仍由原执行链路独立验证。撤回/下架使尚未物化的相关项永久停止，不因后续重新上架复活。
 - 发布时不预创建 22 个 QUEUED 任务。客户端最终回执后重新同步/领取下一项，旧协议保留给实际旧客户端；本切片先交付 BCM 后端，Android 消费/连续领取、Admin UI、入口白名单与真实设备验收须随后接通，不以 API 测试代替整卡验收。
 
+## 10. 小暖单轮语音对话
+
+`POST /api/device/v1/voice/turn`，继承 §2 环境、TLS、同源绑定、设备 bearer、禁止跳转、no-store 和 15 秒总时限。设备先完成现有 enroll，每次调用依据 admission 的同一在线快照校验设备和 ACTIVE 租约。离线许可证不用于联网 API。未租或到期返回 voice_lease_required，网络及模型错误不改变 HOME 准入。配置缺失返回 voice_unavailable。单设备同一时刻仅允许一轮，过载返回 429，不自动重放。
+
+请求为 JSON，对应 [voiceTurnSchema](../packages/contracts/src/voice.ts)。text 为本轮端侧 STT 文本，history 最多 4 对已完成的 user / assistant，按时间正序，端侧会话结束或换人清空。speak 选择是否同步合成，speed 默认 1。禁止设备传系统指令字段、上游、模型、密钥或其他设备 ID。服务端不留存原文、录音、答案或音频。
+
+本接口例外使用 Accept: application/x-ndjson。开流前失败沿用 JSON 错误。200 为 UTF-8、每行一个 [voiceEventSchema](../packages/contracts/src/voice.ts)，依次为 start、交错的 text / audio、唯一 done 或 error。先核对 start 的环境、设备及 X-Request-Id。text.delta 按序拼接，audio.pcm 为 Base64 编码的单声道 44100 Hz 有符号小端 16 位 PCM，按行解码连续入队，不逐包重启播放器。done 才提交本轮历史。error、缺尾、异常或主动打断均停止播放并丢弃本轮，取消 HTTP 即取消上游。失败不得伪造角色拒答。
+
+done.stats 的 firstTextMs、firstAudioMs、totalMs 从服务端接收本轮计时，未合成时首音频为 null。usage 缺失为 null。estimatedCostMicroFen 按配置的每百万输入、输出 token 整数分价估算，单位百万分之一人民币分，不含缓存优惠及合成，缺失价格为 null，不是结算账单。
