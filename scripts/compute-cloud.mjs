@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { request } from 'node:https'
 import { createServer, isIPv4 } from 'node:net'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -138,6 +139,24 @@ async function samples(id) {
   })
 }
 
+async function checkProtoIngress() {
+  // Caddy must route a credential-free request to the rejection handler.
+  const host = 'bcm-api.proto.3cgroup.cn'
+  const status = await new Promise((resolve, reject) => {
+    const probe = request({
+      hostname: local, servername: host, method: 'POST', path: '/compute-node/v1/trial',
+      headers: { Host: host, 'Content-Type': 'application/json' }, agent: false, signal: deadline(),
+    }, response => {
+      response.resume()
+      resolve(response.statusCode)
+    })
+    probe.on('error', reject)
+    probe.end('{}')
+  })
+  assert.equal(status, 403, 'Proto edge must reject an unauthenticated trial request')
+  report('PASS', 'ingress', { statusCode: status })
+}
+
 async function pairAndRun() {
   csrf = (await admin('/auth/login', { username: 'smoke-admin', password: lab.password })).csrfToken
   const { node, code } = await admin('/compute/nodes', { name: 'Windows' })
@@ -150,6 +169,10 @@ async function pairAndRun() {
   if (trial) {
     trial.publish(ca, code)
     await provision(active, '')
+    // The file matcher may open the file as the Caddy user. Override the
+    // unit's 0077 umask for this empty marker only, never the handoff files.
+    await chmod(active, 0o644)
+    await checkProtoIngress()
   } else {
     await provision(join(handoff, 'join.json'), JSON.stringify({ control, ca, code }))
   }
