@@ -24,3 +24,4 @@ export * from './payment-channel.js'
 export * from './payment-diagnosis.js'
 
 export * from './payment-runtime.js'
+export * from './compute.js'
