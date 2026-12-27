@@ -1,4 +1,5 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
+import { uniqueIndex, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const computeJobs = sqliteTable('compute_jobs', {
   jobId: text('job_id').primaryKey(),
@@ -25,7 +26,7 @@ export const computeNodes = sqliteTable('compute_nodes', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   state: text('state', { enum: ['pending', 'approval', 'active', 'paused', 'revoked'] }).notNull(),
-  port: integer('port').notNull().unique(),
+  port: integer('port').notNull(),
   revision: integer('revision').notNull().default(1),
   generation: integer('generation').notNull().default(0),
   codeHash: text('code_hash').unique(),
@@ -34,4 +35,4 @@ export const computeNodes = sqliteTable('compute_nodes', {
   certificate: text('certificate'),
   fingerprint: text('fingerprint').unique(),
   lastSeenAt: integer('last_seen_at'),
-})
+}, table => [uniqueIndex('compute_live_port').on(table.port).where(sql`${table.state} <> 'revoked'`)])

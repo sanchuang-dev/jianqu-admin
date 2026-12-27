@@ -1,5 +1,5 @@
-import { randomBytes, randomUUID } from 'node:crypto'
-import { desc, eq, sql } from 'drizzle-orm'
+import { randomBytes, randomUUID, X509Certificate } from 'node:crypto'
+import { desc, eq, ne, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { computeActionSchema, computeCreatedSchema, computeCreateSchema, computeKey,
   computeNodeSchema, computeOverviewSchema } from '@starter/contracts'
@@ -11,12 +11,22 @@ import { computeNodes as nodes, computeJobs as jobs } from '../db/compute-schema
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { digest, type NodePool, type Registered } from './pool.js'
 
-function project(row: Registered, pool: Pick<NodePool, 'ready'>) {
+export type AdminPool = Pick<NodePool, 'ports' | 'ready' | 'drop'> & {
+  diagnostics?: () => { queueReady: boolean, certificateUntil: number }
+}
+
+export async function availablePort(db: Database, ports: readonly number[]) {
+  const used = new Set((await db.select({ port: nodes.port }).from(nodes).where(ne(nodes.state, 'revoked'))).map(n => n.port))
+  return ports.find(p => !used.has(p))
+}
+
+function project(row: Registered, pool: AdminPool) {
   const { id, name, state, revision, generation, port, fingerprint, lastSeenAt } = row
   const services = state === 'active' || state === 'paused'
     ? ['image.thumbnail.v1', 'sample.frames.v1', 'video.transcode.v1'] : []
   return { id, name, state, revision, generation, port, fingerprint, lastSeenAt,
-    ready: state === 'active' && pool.ready(id), services }
+    ready: state === 'active' && pool.ready(id), services,
+    ...(pool.diagnostics && row.certificate && { certificateUntil: Date.parse(new X509Certificate(row.certificate).validTo) }) }
 }
 
 const transitions = {
@@ -26,7 +36,7 @@ const transitions = {
   revoke: { from: ['pending', 'approval', 'active', 'paused'], to: 'revoked' },
 } as const
 
-export function computeAdminRoutes(db: Database, config: Config, pool?: Pick<NodePool, 'ports' | 'ready' | 'drop'>) {
+export function computeAdminRoutes(db: Database, config: Config, pool?: AdminPool) {
   const routes = new Hono<Env>()
   routes.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next() })
   routes.get('/', async c => {
@@ -39,7 +49,7 @@ export function computeAdminRoutes(db: Database, config: Config, pool?: Pick<Nod
       db.select({ jobId: jobs.jobId, state: jobs.state, attempt: jobs.attempt, createdAt: jobs.createdAt,
         bytes: jobs.resultBytes }).from(jobs).orderBy(desc(jobs.createdAt)).limit(50),
     ])
-    return c.json(computeOverviewSchema.parse({ enabled: true, nodes: rows.map(row => project(row, pool)), jobs: recent }))
+    return c.json(computeOverviewSchema.parse({ enabled: true, ...(pool.diagnostics && { runtime: pool.diagnostics() }), nodes: rows.map(row => project(row, pool)), jobs: recent }))
   })
 
   routes.post('/nodes', auditFailures(db, 'compute.create', 'compute_node', 'none'), async c => {
@@ -50,9 +60,7 @@ export function computeAdminRoutes(db: Database, config: Config, pool?: Pick<Nod
     if (!pool) return fail(c, 'compute_unavailable')
     const input = computeCreateSchema.safeParse(await jsonInput(c))
     if (!input.success) return invalidInput(c, input.error.issues)
-    // Quarantine previously assigned ports even after revocation.
-    const used = new Set((await db.select({ port: nodes.port }).from(nodes)).map(n => n.port))
-    const port = pool.ports.find(p => !used.has(p))
+    const port = await availablePort(db, pool.ports)
     if (!port) return fail(c, 'compute_unavailable')
     const code = randomBytes(24).toString('hex')
     const id = randomUUID()

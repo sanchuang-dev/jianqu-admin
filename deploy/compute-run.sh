@@ -17,6 +17,7 @@ test "$(realpath "/proc/$(systemctl show -p MainPID --value bcm-api.service)/exe
 test -f "$release/verification/compute-cloud.mjs"
 test -x /usr/bin/openssl
 test ! -e "/run/$unit"
+test ! -e "$base/compute/active"
 (cd "$stage"; sha256sum -c SHA256SUMS)
 for port in 18083 18084; do
   test -z "$(ss -Hln -t "sport = :$port")"

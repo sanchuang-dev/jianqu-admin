@@ -1,17 +1,35 @@
 #!/usr/bin/env bash
-# Actions runner only. The installed release and the TEST site's lifetime belong to compute-run.sh.
+# Actions runner only. Both TEST workflows use the same promotion, transport and ingress checks.
 set +x
 set -euo pipefail
 umask 077
-[[ $# == 1 && ($1 == prepare || $1 == verify) ]]
+[[ ($# == 1 || ($# == 2 && $2 == resident)) && ($1 == prepare || $1 == verify) ]]
 [[ "$GITHUB_REPOSITORY" == sanchuang-dev/jianqu-admin && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
 [[ "$GITHUB_REF" == refs/heads/test && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(uname -sm)" == 'Linux x86_64' ]]
 sha="$GITHUB_SHA"
 test "$(git rev-parse HEAD)" = "$sha"
-# Do not interpolate dispatch data into the workflow shell, env listing or run title.
-pair_digest="$(jq -er '.inputs.pair_digest | strings | select(length == 64 and test("^[0-9a-f]+$"))' "$GITHUB_EVENT_PATH")"
-[[ "$pair_digest" =~ ^[0-9a-f]{64}$ ]]
+script=compute-run.sh
+operation=trial
+if [[ "${2:-}" == resident ]]; then
+  script=compute-host.sh
+  input() { jq -er --arg key "$1" '.inputs[$key] // "" | if . == "" then "-" else . end' "$GITHUB_EVENT_PATH"; }
+  operation="$(input operation)"
+  code="$(input code_hash)"; machine="$(input node_name)"; pin="$(input fingerprint)"
+  [[ "$GITHUB_ACTOR" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$ ]]
+  case "$operation" in
+    provision|approve)
+      [[ "$machine" =~ ^PC-[A-Z0-9][A-Z0-9_-]{0,28}$ && "$code" =~ ^[a-f0-9]{64}$ ]]
+      if [[ "$operation" == approve ]]; then [[ "$pin" =~ ^[a-f0-9]{64}$ ]]; else test "$pin" = -; fi ;;
+    status|check|stress|reconnect|observe|disable) [[ "$code" == - && "$machine" == - && "$pin" == - ]] ;;
+    *) exit 1 ;;
+  esac
+  args="$operation $code $machine $pin $GITHUB_ACTOR"
+else
+  pair_digest="$(jq -er '.inputs.pair_digest | strings | select(length == 64 and test("^[0-9a-f]+$"))' "$GITHUB_EVENT_PATH")"
+  [[ "$pair_digest" =~ ^[0-9a-f]{64}$ ]]
+  args="$pair_digest"
+fi
 
 admin=https://bcm-admin.proto.3cgroup.cn
 device=https://bcm-api.proto.3cgroup.cn
@@ -52,7 +70,13 @@ if [[ "$1" == prepare ]]; then
         and .merged_at != null and .merge_commit_sha == $sha)' >/dev/null
   check_site
   mkdir -m 700 "$bundle"
+  cp "deploy/$script" "$bundle/"
+  if [[ "$operation" == provision ]]; then cp deploy/compute-install.sh "$bundle/"; fi
   cd "$bundle"
+  if [[ "$operation" != provision && "$operation" != trial ]]; then
+    sha256sum "$script" > SHA256SUMS
+    exit 0
+  fi
   extract_binary() {
     local url="$1" digest="$2" member="$3" output="$4"
     curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10 --max-time 90 "$url" -o archive.tar.gz
@@ -66,14 +90,14 @@ if [[ "$1" == prepare ]]; then
     2cd1ea94ad059d457d52a74a5346fa7807ed196187405e834f5547df20ee4394 frp_0.72.1_linux_amd64/frps frps
   extract_binary https://github.com/nats-io/nats-server/releases/download/v2.15.4/nats-server-v2.15.4-linux-amd64.tar.gz \
     f18e89a0646174fef4eae3ba9f6e8bec96f277657f089f1c2e6b51d3f37b9d85 nats-server-v2.15.4-linux-amd64/nats-server nats-server
-  sha256sum frps nats-server > SHA256SUMS
+  sha256sum frps nats-server *.sh > SHA256SUMS
   exit 0
 fi
 
 for v in SSH_HOST SSH_USER SSH_PORT SSHPASS; do [[ -n "${!v:-}" ]] || { echo "Missing $v" >&2; exit 1; }; done
 [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$SSH_PORT" =~ ^[0-9]+$ ]]
 (cd "$bundle" && sha256sum -c SHA256SUMS)
-script_sha="$(sha256sum deploy/compute-run.sh | cut -d' ' -f1)"
+manifest_sha="$(sha256sum "$bundle/SHA256SUMS" | cut -d' ' -f1)"
 known="$bundle/known_hosts"
 fingerprint='SHA256:wRPdG4mucUA07fKN1V/Fes+r38VK0zYWXZ4BYm/6Niw'
 ssh-keyscan -T 12 -p "$SSH_PORT" -t ed25519 "$SSH_HOST" 2>/dev/null > "$known"
@@ -92,7 +116,7 @@ cleanup() {
     remote "set -eu; test -e '$stage' || exit 0
       test \"\$(realpath '$stage')\" = '$stage'
       cd '$stage'; exec 7<.; flock -n 7
-      rm -f -- frps nats-server SHA256SUMS compute-run.sh
+      rm -f -- frps nats-server SHA256SUMS compute-run.sh compute-install.sh compute-host.sh
       rmdir '$stage'" || { echo 'Proto upload cleanup requires verification' >&2; status=1; }
   fi
   rm -f -- "$known"
@@ -107,14 +131,16 @@ stage="$(remote "set -eu; umask 077
   test \"\$(realpath /srv/bcm/current)\" = '/srv/bcm/releases/$sha'
   mktemp -d /srv/bcm/incoming/.compute.XXXXXXXX")"
 [[ "$stage" =~ ^/srv/bcm/incoming/\.compute\.[a-zA-Z0-9]{8}$ ]]
-sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT" "$bundle/frps" "$bundle/nats-server" \
-  "$bundle/SHA256SUMS" deploy/compute-run.sh "$SSH_USER@$SSH_HOST:$stage/"
+files=("$bundle/SHA256SUMS" "$bundle/$script")
+if [[ "$operation" == trial || "$operation" == provision ]]; then files+=("$bundle/frps" "$bundle/nats-server"); fi
+if [[ "$operation" == provision ]]; then files+=("$bundle/compute-install.sh"); fi
+timeout 150 sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT" "${files[@]}" "$SSH_USER@$SSH_HOST:$stage/"
 current_test
 result=0
 remote "set -eu; cd '$stage'; exec 7<.; flock -n 7
-  echo '$script_sha  compute-run.sh' | sha256sum --status -c -
+  echo '$manifest_sha  SHA256SUMS' | sha256sum --status -c -
   sha256sum --status -c SHA256SUMS
-  exec bash '$stage/compute-run.sh' '$sha' '$stage' '$pair_digest'" || result=$?
+  exec bash '$stage/$script' '$sha' '$stage' $args" || result=$?
 check_site || result=1
 [[ "$result" == 0 ]] || exit "$result"
-echo "BCM_COMPUTE_PROTO_RESTORED_SHA=$sha"
+echo "BCM_COMPUTE_PROTO_VERIFIED_SHA=$sha OP=$operation"

@@ -2,9 +2,14 @@ import { serve } from '@hono/node-server'
 import { createApp } from './app.js'
 import { loadConfig } from './config.js'
 import { openDatabase } from './db/client.js'
+import { startResident } from './compute/resident.js'
 const config = loadConfig()
 const database = await openDatabase(config)
-const app = createApp(database, config)
+const resident = config.computeHome ? await startResident(database, config.computeHome).catch(() => {
+  console.error('compute.start_failed')
+  return undefined
+}) : undefined
+const app = createApp(database, config, fetch, resident?.admin)
 let closing = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let activeSweep: Promise<void> = Promise.resolve()
@@ -25,7 +30,8 @@ function shutdown() {
   closing = true
   if (timer) clearTimeout(timer)
   app.stopNativeReconciliation()
-  server.close(() => { void activeSweep.finally(() => database.close()) })
+  const stopped = Promise.allSettled([activeSweep, resident?.stop()])
+  server.close(() => { void stopped.then(() => database.close()) })
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
