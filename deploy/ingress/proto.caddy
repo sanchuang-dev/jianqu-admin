@@ -71,6 +71,10 @@ bcm-api.proto.3cgroup.cn {
     method GET
     path /api/device/v1/rental-plans
   }
+  @sos {
+    method POST
+    path /api/device/v1/sos
+  }
   @rentalCreate {
     method POST
     path /api/device/v1/rental-orders
@@ -88,6 +92,10 @@ bcm-api.proto.3cgroup.cn {
     path_regexp rentalSimulate ^/api/device/v1/payment-intents/[0-9a-fA-F-]{36}/simulate$
   }
   handle @rentalPlans {
+    uri strip_prefix /api
+    reverse_proxy 127.0.0.1:18082
+  }
+  handle @sos {
     uri strip_prefix /api
     reverse_proxy 127.0.0.1:18082
   }

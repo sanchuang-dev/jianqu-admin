@@ -304,3 +304,11 @@ export const appOpsDistributionItems=sqliteTable('app_ops_distribution_items',{
   ordinal:integer('ordinal').notNull(),packageName:text('package_name').notNull(),
   taskId:text('task_id').unique().references(()=>appOpsTasks.id),reason:text('reason'),
 },t=>[primaryKey({columns:[t.distributionId,t.appId]}),uniqueIndex('app_ops_distribution_order').on(t.distributionId,t.ordinal)])
+
+export const sosEvents = sqliteTable('sos_events', {
+  receiptId: text('receipt_id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  eventId: text('event_id').notNull(),
+  source: text('source', { enum: ['screen', 'button', 'voice'] }).notNull(),
+  receivedAt: integer('received_at').notNull(),
+}, table => [uniqueIndex('sos_device_event').on(table.deviceId, table.eventId)])

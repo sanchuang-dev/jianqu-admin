@@ -7,6 +7,7 @@ import { healthSchema } from '@starter/contracts'
 import { databaseFor } from './db/client.js'
 import { connectionGate } from './db/connection-gate.js'
 import { authRoutes } from './auth/routes.js'
+import { sosRoutes } from './sos/routes.js'
 import { recordRoutes } from './records/routes.js'
 import { systemRoutes } from './system/routes.js'
 import { deviceIdentityRoutes, deviceEnvironmentGuard } from './devices/identity-routes.js'
@@ -51,7 +52,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     // Native routes gate each database phase themselves, never the external I/O.
     if (c.req.path.startsWith('/app-ops/') || c.req.path.startsWith('/device/v1/app-ops/') || /^\/devices\/[^/]+\/app-ops(?:\/distribution)?$/.test(c.req.path) || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
-    const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
+    const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/sos' || c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
       c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/'))
     await run(exclusive,next)
@@ -69,6 +70,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     } catch { return fail(c, 'database_unavailable') }
   })
   app.route('/auth', authRoutes(db, config))
+  app.route('/device/v1', sosRoutes(db, config))
   app.route('/records', recordRoutes(db, config))
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))

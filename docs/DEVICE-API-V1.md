@@ -46,6 +46,14 @@
 
 本节两条准入路由均遵循 §2；APP-OPS 新增路由见 §9。
 
+### POST /api/device/v1/sos
+
+设备求助仅登记到当前环境数据库。沿用设备 Bearer、X-Jianqu-Environment、JSON 和 no-store 约定。凭据有效且设备启用即可，租期、语音服务及用户登录状态均不参与判定。当前无派单、外呼或联系人通知。
+
+请求对象仅含 eventId（端侧生成的 UUIDv4）和 source（screen、button 或 voice）。首次发送前持久化，两者在重试期间保持不变。服务端由凭据取得 deviceId，事务提交后首次返回 201。相同设备重放同一事件得到 200 和原回执，来源发生变化返回 409。不同设备的事件相互隔离。
+
+响应含 eventId、source、deviceId、environment、receiptId（UUID）、receivedAt（首次入库的 Unix 毫秒）和 status（received）。仅在状态码、设备、事件、环境和来源全部匹配后结束重试。未收到可验证的回执时保留原事件。401、403 或环境不符应先检查设备绑定。禁止用本接口做线上探活。
+
 ### POST /api/device/v1/enroll
 
 无需既有认证，仅 TLS + 环境断言 + 一次性码 + 限流。请求：
