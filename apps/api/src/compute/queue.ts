@@ -2,12 +2,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { connect } from '@nats-io/transport-node'
 import { AckPolicy, DiscardPolicy, RetentionPolicy, StorageType, jetstream, jetstreamManager, type JsMsg } from '@nats-io/jetstream'
 import { computeDelivery } from '@starter/contracts'
+import { reclaimReceipts } from './receipts.js'
 import type { Ledger } from './ledger.js'
 import type { NodeChannel, WorkerChannel } from './transport.js'
 
-const name = 'COMPUTE_LAB'
-const durable = 'windows-v2'
-const subject = 'compute.jobs.sample'
+type QueueOptions = { namespace?: 'resident', reclaim?: boolean }
+const lab = { name: 'COMPUTE_LAB', durable: 'windows-v2', subject: 'compute.jobs.sample' }
+const resident = { name: 'COMPUTE_RESIDENT', durable: 'resident-v2', subject: 'compute.resident.sample' }
 const ttl = 30_000
 
 // Leave a transport margin below the server's 30s lease. A lost response
@@ -75,11 +76,15 @@ async function deliver(msg: JsMsg, ledger: Ledger, node: NodeChannel, jobId: str
   }
 }
 
-async function work(port: number, token: string, ledger: Ledger, node: NodeChannel, parent: AbortSignal, report: (up: boolean) => void) {
+async function work(port: number, token: string, ledger: Ledger, node: NodeChannel, options: QueueOptions,
+  parent: AbortSignal, report: (up: boolean) => void) {
+  const { name, durable, subject } = options.namespace === 'resident' ? resident : lab
   const nc = await connect({ servers: '127.0.0.1:' + port, token, timeout: 2000, reconnect: false })
   const session = new AbortController()
   const signal = AbortSignal.any([parent, session.signal])
   const pending = new Map<string, Promise<void>>()
+  let sweep: Promise<void> | undefined
+  let nextSweep = 0
   try {
     const jsm = await jetstreamManager(nc)
     await jsm.streams.add({ name, subjects: [subject], storage: StorageType.File, retention: RetentionPolicy.Workqueue,
@@ -89,11 +94,26 @@ async function work(port: number, token: string, ledger: Ledger, node: NodeChann
     const js = jetstream(nc)
     const consumer = await js.consumers.get(name, durable)
     function track(id: string, task: Promise<void>) {
-      pending.set(id, task.finally(() => pending.delete(id)))
+      pending.set(id, task.finally(() => {
+        pending.delete(id)
+        nextSweep = Math.min(nextSweep, Date.now() + 750)
+      }))
     }
     let nextRecovery = 0
     report(true)
     while (!signal.aborted && !nc.isClosed()) {
+      // A lost response or controller restart is repaired from the node journal.
+      // Never delay a JetStream ACK or a lease renewal waiting for file cleanup.
+      if (options.reclaim && !sweep && Date.now() >= nextSweep) {
+        const workers = node.workers!()
+        if (workers.length) {
+          nextSweep = Date.now() + 15_000
+          sweep = Promise.all(workers.map(worker => reclaimReceipts(ledger, worker, signal).catch(() => {
+            if (!signal.aborted) console.warn('compute.receipt_unavailable')
+            nextSweep = Math.min(nextSweep, Date.now() + 2000)
+          }))).then(() => { sweep = undefined })
+        }
+      }
       if (Date.now() >= nextRecovery) {
         await ledger.recover()
         if (node.locate) {
@@ -136,18 +156,20 @@ async function work(port: number, token: string, ledger: Ledger, node: NodeChann
     session.abort()
     await nc.close()
     await Promise.allSettled(pending.values())
+    await sweep
   }
 }
 
 // A queue outage must not prevent direct calls from reaching the node.
-export function startQueue(port: number, token: string, ledger: Ledger, node: NodeChannel) {
+export function startQueue(port: number, token: string, ledger: Ledger, node: NodeChannel, options: QueueOptions = {}) {
+  if (options.reclaim && (!node.workers || options.namespace !== 'resident')) throw Error('Expected resident workers')
   const controller = new AbortController()
   let ready = false
   const run = async () => {
     let backoff = 500
     while (!controller.signal.aborted) {
       try {
-        await work(port, token, ledger, node, controller.signal, up => {
+        await work(port, token, ledger, node, options, controller.signal, up => {
           ready = up
           if (up) backoff = 500
         })

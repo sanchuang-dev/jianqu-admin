@@ -47,6 +47,7 @@ export type Assignment = {
 export type NodeChannel = WorkerChannel & {
   reserve?: () => Assignment | undefined
   locate?: (owner: string) => WorkerChannel | undefined
+  workers?: () => WorkerChannel[]
 }
 
 async function* frames(body: ReadableStream<Uint8Array>) {

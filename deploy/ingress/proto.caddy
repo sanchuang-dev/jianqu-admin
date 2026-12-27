@@ -53,6 +53,50 @@ bcm-api.proto.3cgroup.cn {
       reverse_proxy 127.0.0.1:18084
     }
   }
+  @residentControl {
+    method POST
+    path /compute-node/v1/enroll /compute-node/v1/claim /compute-node/v1/sync /compute-node/v1/grant
+    file {
+      root /srv/bcm/compute
+      try_files /active
+    }
+  }
+  handle @residentControl {
+    reverse_proxy 127.0.0.1:18130 {
+      header_up X-Trial-Peer {http.request.remote.host}
+    }
+  }
+  @residentSocket {
+    method GET
+    path /~!frp
+    header Upgrade websocket
+    file {
+      root /srv/bcm/compute
+      try_files /active
+    }
+  }
+  handle @residentSocket {
+    route {
+      forward_auth 127.0.0.1:18130 {
+        uri /allow-frp
+        header_up X-Trial-Peer {http.request.remote.host}
+        header_up -Upgrade
+        header_up -Connection
+      }
+      reverse_proxy 127.0.0.1:18131
+    }
+  }
+  @residentCA {
+    method GET
+    path /compute-node/v1/ca
+    file {
+      root /srv/bcm/compute
+      try_files /active
+    }
+  }
+  handle @residentCA {
+    reverse_proxy 127.0.0.1:18130
+  }
   @wechatNotify {
     method POST HEAD
     path /api/payments/wechat/notify

@@ -31,8 +31,7 @@ import { runtimeRoutes } from './wechat-pay/runtime-routes.js'
 import { nativeAdminRoutes } from './rental/native-admin.js'
 import { nativeCoordinator } from './rental/native-coordinator.js'
 import { acceptNativeNotification } from './rental/native-payment.js'
-import { computeAdminRoutes } from './compute/admin.js'
-import type { NodePool } from './compute/pool.js'
+import { computeAdminRoutes, type AdminPool } from './compute/admin.js'
 
 const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
 export function gateFor(database: Client) {
@@ -40,7 +39,7 @@ export function gateFor(database: Client) {
   gates.set(database, run)
   return run
 }
-export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch, compute?: Pick<NodePool, 'ports' | 'ready' | 'drop'>) {
+export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch, compute?: AdminPool) {
   const db = databaseFor(database)
   const app = new Hono<Env>()
   const runtime = channelRuntime(db, config, nativeFetch)
@@ -130,7 +129,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/',taskAdmin)
   app.route('/device/v1/app-ops',taskDeviceRoutes(db,config,run))
   app.route('/app-ops', appOpsRoutes(db, config, run))
-  app.route('/compute', computeAdminRoutes(db, config, config.environment === 'test' ? compute : undefined))
+  app.route('/compute', computeAdminRoutes(db, config, config.environment === 'test' || config.computeHome ? compute : undefined))
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
   app.route('/rental/payment-channel/runtime', runtimeRoutes(db, config, run, runtime))
