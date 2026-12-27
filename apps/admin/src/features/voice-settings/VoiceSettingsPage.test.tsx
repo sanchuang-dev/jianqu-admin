@@ -76,8 +76,47 @@ describe('voice service settings', () => {
     expect(screen.getByText('尚未保存')).toBeTruthy()
     read.mockResolvedValue({ ...settings, revision: 4, speechId: 'speech-b' })
     fireEvent.click(screen.getByRole('button', { name: '重新加载' }))
+    fireEvent.click(await screen.findByRole('button', { name: '放弃并重新加载' }))
     await waitFor(() => expect(screen.queryByText('尚未保存')).toBeNull())
     expect(screen.getByRole<HTMLInputElement>('radio', { name: /合成乙/ }).checked).toBe(true)
     expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps unrelated overrides and preserves unsaved choices across terminals', async () => {
+    const { save } = setup({ ...settings, overrides: { android: { chatId: null } } })
+    await screen.findByText('合成乙')
+    fireEvent.click(screen.getByRole('radio', { name: '实体小暖' }))
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /继承默认合成/ }).checked).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: '合成乙' }))
+    fireEvent.click(screen.getByRole('radio', { name: '闺蜜机' }))
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /关闭对话/ }).checked).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: '实体小暖' }))
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: '合成乙' }).checked).toBe(true)
+    expect(save).not.toHaveBeenCalled()
+    const submit = screen.getByRole<HTMLButtonElement>('button', { name: '保存配置' })
+    await waitFor(() => expect(submit.disabled).toBe(false))
+    fireEvent.click(submit)
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByText('尚未保存')).toBeNull())
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      revision: 3, chatId: 'chat-a', speechId: 'speech-a',
+      overrides: { esp32: { speechId: 'speech-b' }, android: { chatId: null } },
+    }, csrfToken)
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /合成乙.*当前配置/ }).checked).toBe(true)
+  })
+
+  it('blocks invalid selections on hidden terminals and clears the last override explicitly', async () => {
+    const { save } = setup({ ...settings, overrides: { esp32: { speechId: 'missing' } } })
+    await screen.findByText('实体小暖 · 语音合成')
+    fireEvent.click(screen.getByRole('radio', { name: /关闭对话/ }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存配置' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: '实体小暖' }))
+    fireEvent.click(screen.getByRole('radio', { name: /继承默认合成/ }))
+    await waitFor(() => expect(screen.queryByText('实体小暖 · 语音合成')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await screen.findByText('语音服务配置已保存')
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      revision: 3, chatId: null, speechId: 'speech-a', overrides: {},
+    }, csrfToken)
   })
 })

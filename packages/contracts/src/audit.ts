@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { terminalTypeSchema } from './devices.js'
 import { roleSchema } from './identity.js'
 
 export const auditActionSchema = z.enum([
@@ -37,6 +38,7 @@ export const auditResourceSchema = z.enum(['account', 'record', 'device', 'renta
 export const auditDetailsSchema = z.object({
   role: roleSchema.optional(),
   enabled: z.boolean().optional(),
+  terminalType: terminalTypeSchema.nullable().optional(),
   listed: z.boolean().optional(),
   revision: z.int().positive().optional(),
   kind: z.enum(['chat', 'speech']).optional(),

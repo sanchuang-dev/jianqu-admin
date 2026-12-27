@@ -57,7 +57,7 @@ it('retains defaults, atomically switches one service, rejects stale writes and 
     expect(race.map(r => r.status).sort()).toEqual([200, 409])
     expect(await current(f)).toMatchObject({ ...change, revision: 1 })
     expect((await request(f, 'PUT', { ...defaults, chatId: null })).status).toBe(409)
-    expect((await request(f, 'PUT', { ...change, revision: 1, speechId: 'speech-c' })).status).toBe(200)
+    expect((await request(f, 'PUT', { ...change, revision: 1, speechId: 'speech-c', overrides: { esp32: { speechId: null } } })).status).toBe(200)
     expect(await current(f)).toMatchObject({ revision: 2, chatId: 'chat-b', speechId: 'speech-c' })
     await f.db.execute(`create trigger refuse_settings_audit before insert on audit_events
       when new.action='voice.settings_save' and new.outcome='success' begin select raise(abort,'rollback'); end`)
@@ -68,7 +68,7 @@ it('retains defaults, atomically switches one service, rejects stale writes and 
   } finally { await f.close() }
   const db = createClient({ url: pathToFileURL(file).href })
   try {
-    expect(await readSelection(databaseFor(db))).toEqual({ revision: 2, chatId: 'chat-b', speechId: 'speech-c' })
+    expect(await readSelection(databaseFor(db))).toEqual({ revision: 2, chatId: 'chat-b', speechId: 'speech-c', overrides: { esp32: { speechId: null } } })
   } finally { db.close() }
 })
 

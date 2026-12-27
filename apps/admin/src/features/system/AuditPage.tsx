@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Descriptions, Modal, Space, Tag, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
-import { auditActionLabels, auditOutcomeLabels, roleLabels, errorLabel, type AuditEvent, type Session } from '@starter/contracts'
+import { auditActionLabels, auditOutcomeLabels, roleLabels, terminalTypeLabels, errorLabel, type AuditEvent, type Session } from '@starter/contracts'
 import { PageHeader } from '../../components/PageHeader'
 import { PageInfoAlert } from '../../components/PageInfoHelp'
 import { DataPanel, type PanelColumn, type PanelFilter } from '../../shared/components/DataPanel'
@@ -31,6 +31,7 @@ function summary(row: AuditEvent) {
   }
   if (row.action === 'voice.settings_save' && revision !== undefined) return '服务配置版本 ' + revision
   return [
+    row.details.terminalType === undefined ? null : '终端类型：' + (row.details.terminalType === null ? '未分类' : terminalTypeLabels[row.details.terminalType]),
     row.details.role === undefined ? null : '角色：' + roleLabels[row.details.role],
     row.details.enabled === undefined ? null : '状态：' + (row.details.enabled ? '启用' : '停用'),
   ].filter(Boolean).join('；') || '—'

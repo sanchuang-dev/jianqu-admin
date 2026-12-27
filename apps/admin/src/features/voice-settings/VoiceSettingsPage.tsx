@@ -1,21 +1,59 @@
-import { Alert, Button, Card, Col, Empty, Form, Radio, Row, Space, Spin, Tag, Typography } from 'antd'
+import { useState } from 'react'
+import { Alert, App, Button, Card, Col, Empty, Form, Radio, Row, Space, Spin, Tag, Typography } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import type { Session, VoiceSettings, VoiceSettingsInput } from '@starter/contracts'
+import { terminalTypeLabels, type Session, type TerminalType, type VoiceSettings, type VoiceSettingsInput } from '@starter/contracts'
 import { PageHeader } from '../../components/PageHeader'
 import { api, ApiError } from '../../shared/api'
 import { RequestAlert, RequestPageError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
 
-type Kind = 'chat' | 'speech'
-type Selection = Record<Kind, string>
-const names = { chat: '对话', speech: '合成' }
+const services = {
+  chat: { name: '对话', title: '对话模型', field: 'chatId', catalog: 'chats' },
+  speech: { name: '合成', title: '语音合成', field: 'speechId', catalog: 'speeches' },
+} as const
+type Kind = keyof typeof services
+type Scope = 'default' | TerminalType
+type Draft = Record<Scope, Record<Kind, string>>
+const labels = { default: '默认', ...terminalTypeLabels }
+const scopes = Object.keys(labels) as Scope[]
+const kinds = Object.keys(services) as Kind[]
+// IDs cannot contain '@'. An empty value explicitly disables a service.
+const inherit = '@default'
+
+function selection(settings: VoiceSettings): Draft {
+  return Object.fromEntries(scopes.map(scope => {
+    const ids = scope === 'default' ? settings : settings.overrides?.[scope]
+    return [scope, Object.fromEntries(kinds.map(kind => {
+      const value = ids?.[services[kind].field]
+      return [kind, value === undefined ? inherit : value ?? '']
+    }))]
+  })) as Draft
+}
+
+function saveInput(settings: VoiceSettings, draft: Draft): VoiceSettingsInput {
+  const overrides: NonNullable<VoiceSettingsInput['overrides']> = {}
+  for (const scope of scopes) {
+    if (scope === 'default') continue
+    const choices: Partial<Pick<VoiceSettingsInput, 'chatId' | 'speechId'>> = {}
+    for (const kind of kinds) {
+      const id = draft[scope][kind]
+      if (id !== inherit) choices[services[kind].field] = id || null
+    }
+    if (Object.keys(choices).length) overrides[scope] = choices
+  }
+  // Omitting overrides preserves the old policy. An empty object clears it.
+  return {
+    revision: settings.revision, chatId: draft.default.chat || null, speechId: draft.default.speech || null,
+    ...(settings.overrides || Object.keys(overrides).length ? { overrides } : {}),
+  }
+}
 
 function ConnectionTest({ kind, id, csrf }: { kind: Kind; id: string; csrf: string }) {
   const guard = useSubmitGuard()
   const probe = useMutation({ mutationFn: () => api.probeVoiceService({ kind, id }, csrf) })
   return <Space wrap>
     <Button loading={guard.pending} onClick={() => void guard.run(() => probe.mutateAsync().catch(() => undefined))}>
-      检测{names[kind]}连接
+      检测{services[kind].name}连接
     </Button>
     {probe.data && <Typography.Text role="status" type={probe.data.reachable ? 'success' : 'danger'}>
       {probe.data.reachable ? 'HTTPS 连接成功' : 'HTTPS 连接失败'} · {probe.data.elapsedMs} ms
@@ -24,18 +62,24 @@ function ConnectionTest({ kind, id, csrf }: { kind: Kind; id: string; csrf: stri
   </Space>
 }
 
-function ServiceOptions({ kind, settings, csrf }: { kind: Kind; settings: VoiceSettings; csrf: string }) {
-  const title = kind === 'chat' ? '对话模型' : '语音合成'
-  const active = kind === 'chat' ? settings.chatId : settings.speechId
-  const options: Array<VoiceSettings['chats' | 'speeches'][number]> = kind === 'chat' ? settings.chats : settings.speeches
-  const selected = Form.useWatch(kind) as string | undefined
-  const missing = active !== null && !options.some(item => item.id === active)
+function ServiceOptions({ kind, scope, settings, active, draft, csrf }: {
+  kind: Kind; scope: Scope; settings: VoiceSettings; active: string; draft: Draft; csrf: string
+}) {
+  const { title, name, catalog } = services[kind]
+  const options: Array<VoiceSettings['chats' | 'speeches'][number]> = settings[catalog]
+  const selected = draft[scope][kind]
+  const defaultId = draft.default[kind]
+  const inherited = defaultId ? options.find(item => item.id === defaultId)?.label ?? '默认选项已失效' : '已关闭'
+  const effective = selected === inherit ? defaultId : selected
   return <Card title={title} style={{ height: '100%' }}>
-    {missing && <Alert type="warning" showIcon title="原选项已失效，请选择其他服务或关闭。" />}
-    {!options.length && !missing ? <Typography.Text type="secondary">服务端未配置{title}。</Typography.Text> :
-      <Form.Item name={kind}>
+    {!options.length && (!active || active === inherit) ? <Typography.Text type="secondary">服务端未配置{title}。</Typography.Text> :
+      <Form.Item name={[scope, kind]}>
         <Radio.Group aria-label={title}>
           <Space orientation="vertical" size="middle">
+            {scope !== 'default' && <Radio value={inherit}>
+              继承默认{name} {active === inherit && <Tag color="success">当前配置</Tag>}
+              <div><Typography.Text type="secondary" style={{ overflowWrap: 'anywhere' }}>{inherited}</Typography.Text></div>
+            </Radio>}
             {options.map(option => <Radio key={option.id} value={option.id}>
               <Typography.Text strong style={{ overflowWrap: 'anywhere' }}>{option.label}</Typography.Text>
               {active === option.id && <Tag color="success">当前配置</Tag>}
@@ -43,45 +87,67 @@ function ServiceOptions({ kind, settings, csrf }: { kind: Kind; settings: VoiceS
                 {option.provider} · {option.model}
               </Typography.Text></div>}
             </Radio>)}
-            <Radio value="">关闭{names[kind]} {active === null && <Tag>当前配置</Tag>}</Radio>
+            <Radio value="">关闭{name} {active === '' && <Tag>当前配置</Tag>}</Radio>
           </Space>
         </Radio.Group>
       </Form.Item>}
-    {selected && options.some(item => item.id === selected) &&
-      <ConnectionTest key={selected} kind={kind} id={selected} csrf={csrf} />}
+    {effective && options.some(item => item.id === effective) &&
+      <ConnectionTest key={effective} kind={kind} id={effective} csrf={csrf} />}
   </Card>
 }
 
-function Editor({ settings, session, busy, save }: {
-  settings: VoiceSettings; session: Session; busy: boolean; save: (values: Selection) => void
+const description = '未分类设备使用默认配置。每种终端可单独选择服务，保存后从下一轮对话生效。'
+
+function Editor({ settings, session, scope, setScope, busy, save, reload, error }: {
+  settings: VoiceSettings; session: Session; scope: Scope; setScope: (scope: Scope) => void
+  busy: boolean; save: (values: VoiceSettingsInput) => void; reload: () => void; error: unknown
 }) {
-  const [form] = Form.useForm<Selection>()
-  const chat = Form.useWatch('chat', form)
-  const speech = Form.useWatch('speech', form)
-  const initial = { chat: settings.chatId ?? '', speech: settings.speechId ?? '' }
-  const changed = (chat ?? initial.chat) !== initial.chat || (speech ?? initial.speech) !== initial.speech
-  const valid = (!chat || settings.chats.some(item => item.id === chat)) &&
-    (!speech || settings.speeches.some(item => item.id === speech))
-  return <Form form={form} initialValues={initial} layout="vertical" disabled={busy}
-    onFinish={values => { if (!busy && changed && valid) save(values) }}>
-    <div className="page-stack">
-      <Row gutter={[16, 16]}>
-        {(['chat', 'speech'] as const).map(kind => <Col xs={24} lg={12} key={kind}>
-          <ServiceOptions kind={kind} settings={settings} csrf={session.csrfToken} />
-        </Col>)}
-      </Row>
-      <Typography.Text type="secondary">检测仅验证 HTTPS 连接，不校验密钥或模型。关闭对话后设备无法发起新对话，关闭合成后仅支持文本请求。</Typography.Text>
-      <Space wrap>
-        <Button type="primary" htmlType="submit" disabled={busy || !changed || !valid}>保存配置</Button>
-        <Button onClick={() => form.resetFields()} disabled={busy || !changed}>撤销选择</Button>
-        {changed && <Typography.Text type="warning">尚未保存</Typography.Text>}
-      </Space>
-    </div>
-  </Form>
+  const { modal } = App.useApp()
+  const [form] = Form.useForm<Draft>()
+  const initial = selection(settings)
+  const draft: Draft = Form.useWatch([], { form, preserve: true }) ?? initial
+  const changed = scopes.filter(target => kinds.some(kind => draft[target][kind] !== initial[target][kind]))
+  const missing = scopes.flatMap(target => kinds.flatMap(kind => {
+    const id = draft[target][kind]
+    const { title, catalog } = services[kind]
+    return id && id !== inherit && !settings[catalog].some(option => option.id === id) ? [labels[target] + ' · ' + title] : []
+  }))
+  const canSave = !busy && changed.length > 0 && !missing.length
+  const refresh = () => {
+    if (!changed.length) return reload()
+    modal.confirm({
+      title: '放弃未保存的选择？', content: '重新加载会丢弃所有终端的修改。',
+      okText: '放弃并重新加载', cancelText: '取消', onOk: reload,
+    })
+  }
+  return <div className="page">
+    <PageHeader title="语音服务" description={description} extra={<Button onClick={refresh} disabled={busy}>重新加载</Button>} />
+    <Form form={form} initialValues={initial} layout="vertical" disabled={busy}
+      onFinish={() => { if (canSave) save(saveInput(settings, draft)) }}>
+      <div className="page-stack">
+        <RequestAlert error={error} />
+        <Radio.Group optionType="button" aria-label="适用终端" value={scope} onChange={event => setScope(event.target.value)}
+          options={scopes.map(value => ({ value, label: labels[value] }))} />
+        {missing.length > 0 && <Alert type="warning" showIcon title="原选项已失效，请重新选择或关闭。" description={missing.join('、')} />}
+        <Row gutter={[16, 16]}>
+          {kinds.map(kind => <Col xs={24} lg={12} key={scope + kind}>
+            <ServiceOptions kind={kind} scope={scope} settings={settings} active={initial[scope][kind]} draft={draft} csrf={session.csrfToken} />
+          </Col>)}
+        </Row>
+        <Typography.Text type="secondary">检测仅验证 HTTPS 连接，不校验密钥或模型。关闭对话后设备无法发起新对话，关闭合成后仅支持文本请求。</Typography.Text>
+        <Space wrap>
+          <Button type="primary" htmlType="submit" disabled={!canSave}>保存配置</Button>
+          <Button onClick={() => form.resetFields()} disabled={busy || !changed.length}>撤销全部选择</Button>
+          {changed.length > 0 && <Typography.Text type="warning">尚未保存 <span>{changed.map(target => labels[target]).join('、')}</span></Typography.Text>}
+        </Space>
+      </div>
+    </Form>
+  </div>
 }
 
 export function VoiceSettingsPage({ session }: { session: Session }) {
   const navigate = useNavigate()
+  const [scope, setScope] = useState<Scope>('default')
   const client = useQueryClient()
   const guard = useSubmitGuard()
   const feedback = useOperationFeedback()
@@ -103,20 +169,17 @@ export function VoiceSettingsPage({ session }: { session: Session }) {
   if (!allowed || (query.error instanceof ApiError && query.error.code === 'forbidden')) {
     return <RequestPageError error={query.error ?? new ApiError(403, 'forbidden')} onBack={() => navigate('/')} />
   }
-  if (query.isError) return <RequestPageError error={query.error} onRetry={reload} />
   const current = query.data
+  if (!current && query.isError) return <RequestPageError error={query.error} onRetry={reload} />
   const busy = query.isFetching || guard.pending
-  return <div className="page">
-    <PageHeader title="语音服务" description="实体小暖与闺蜜机共用此配置。保存后从下一轮对话生效。"
-      extra={<Button onClick={reload} disabled={busy} loading={query.isFetching}>重新加载</Button>} />
-    <div className="page-stack">
-      <RequestAlert error={save.error} />
-      {!current ? <Spin /> : !current.chats.length && !current.speeches.length && !current.chatId && !current.speechId
-        ? <Empty description="暂无可选语音服务。请在服务端配置 VOICE_CONFIG_FILE，重启 API 后重新加载。" />
-        : <Editor key={query.dataUpdatedAt} settings={current} session={session} busy={busy}
-            save={values => void guard.run(() => save.mutateAsync({
-              revision: current.revision, chatId: values.chat || null, speechId: values.speech || null,
-            }).catch(() => undefined))} />}
+  if (!current || (!current.chats.length && !current.speeches.length && !current.chatId && !current.speechId && !Object.keys(current.overrides ?? {}).length)) {
+    return <div className="page">
+      <PageHeader title="语音服务" description={description} extra={<Button onClick={reload} disabled={busy}>重新加载</Button>} />
+      <RequestAlert error={query.error} />
+      {current ? <Empty description="暂无可选语音服务。请在服务端配置 VOICE_CONFIG_FILE，重启 API 后重新加载。" /> : <Spin />}
     </div>
-  </div>
+  }
+  return <Editor key={query.dataUpdatedAt} settings={current} session={session} scope={scope} setScope={setScope}
+    busy={busy} reload={reload} error={save.error ?? query.error}
+    save={input => void guard.run(() => save.mutateAsync(input).catch(() => undefined))} />
 }

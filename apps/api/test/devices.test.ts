@@ -133,6 +133,46 @@ describe('device registry on real SQLite and HTTP', () => {
     expect(deviceSchema.parse(await enabled.json())).toMatchObject({ status: 'enabled', revision: 4 })
   }, 30000)
 
+  it('restricts terminal assignment to administrators and rejects stale edits without losing the classification', async () => {
+    const { request, auth, operator, restart } = await setup()
+    const data = { assetCode: 'ANDROID-ESP32', displayName: 'private-device' }
+    const created = await request('/devices', 'POST', data, operator)
+    const legacy = deviceSchema.parse(await created.json())
+    expect(legacy.terminalType).toBeNull()
+    const entry = { ...data, assetCode: 'NEW-01', terminalType: 'esp32' }
+    expect((await request('/devices', 'POST', entry, operator)).status).toBe(403)
+    const registered = deviceSchema.parse(await (await request('/devices', 'POST', entry, auth)).json())
+    expect(registered.terminalType).toBe('esp32')
+    const path = '/devices/' + registered.deviceId
+    const update = { displayName: data.displayName, terminalType: 'android', revision: registered.revision }
+    expect((await request(path, 'PUT', update, operator)).status).toBe(403)
+    expect((await request(path, 'PUT', { ...update, terminalType: null }, operator)).status).toBe(403)
+    expect((await request(path, 'PUT', { ...update, terminalType: 'unknown' }, auth)).status).toBe(400)
+    expect((await request(path, 'PUT', { ...update, revision: undefined }, auth)).status).toBe(400)
+    const writes = await Promise.all([update, { ...update, terminalType: null }].map(body => request(path, 'PUT', body, auth)))
+    expect(writes.map(response => response.status).sort()).toEqual([200, 409])
+    const current = deviceSchema.parse(await writes.find(response => response.ok)!.json())
+    expect(current.revision).toBe(2)
+    const renamed = await request(path, 'PUT', { displayName: 'operator rename' }, operator)
+    expect(deviceSchema.parse(await renamed.json())).toMatchObject({ terminalType: current.terminalType, revision: 3 })
+    expect((await request(path, 'PUT', { ...update, revision: 2 }, auth)).status).toBe(409)
+    const target = current.terminalType === null ? 'android' : null
+    const changed = await request(path, 'PUT', { ...update, revision: 3, terminalType: target }, auth)
+    expect(deviceSchema.parse(await changed.json())).toMatchObject({ terminalType: target, revision: 4 })
+    await restart()
+    expect(deviceSchema.parse(await (await request(path, 'GET', undefined, operator)).json()).terminalType).toBe(target)
+    const list = await request('/devices?search=NEW-01', 'GET', undefined, operator)
+    expect(deviceListSchema.parse(await list.json())).toMatchObject({ total: 1, rows: [{ terminalType: target }] })
+    const audit = await request('/system/audit?resourceId=' + registered.deviceId, 'GET', undefined, auth)
+    const log = auditListSchema.parse(await audit.json()).rows
+    expect(log.filter(e => e.outcome === 'success').map(e => e.details)).toEqual(expect.arrayContaining([
+      { enabled: true, terminalType: 'esp32' }, { terminalType: 'android' }, { terminalType: null }, {},
+    ]))
+    expect(log.filter(e => e.outcome === 'success')).toHaveLength(4)
+    expect(log.filter(e => e.outcome === 'denied')).toHaveLength(2)
+    expect(JSON.stringify(log)).not.toContain(data.displayName)
+  }, 30000)
+
   it('rolls back registry mutations if success audit fails', async () => {
     const { request, auth } = await setup()
     const created = await request('/devices', 'POST', { assetCode: 'ROLLBACK', displayName: 'original' }, auth)

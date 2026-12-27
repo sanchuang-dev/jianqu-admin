@@ -1,10 +1,25 @@
-import type { VoiceSettingsInput } from '@starter/contracts'
+import { eq } from 'drizzle-orm'
+import { voiceOverridesSchema, type VoiceSettingsInput } from '@starter/contracts'
 import type { Database } from '../db/client.js'
-import { voiceSettings } from '../db/schema.js'
+import { devices, voiceSettings } from '../db/schema.js'
 
-/** No saved row uses the original file configuration. A saved null disables that service. */
-export async function readSelection(db: Database): Promise<VoiceSettingsInput | null> {
-  const { revision, chatId, speechId } = voiceSettings
-  const [row] = await db.select({ revision, chatId, speechId }).from(voiceSettings).limit(1)
-  return row ?? null
+function selection(row: typeof voiceSettings.$inferSelect): VoiceSettingsInput {
+  const { revision, chatId, speechId } = row
+  const overrides = voiceOverridesSchema.parse(JSON.parse(row.overrides))
+  return { revision, chatId, speechId, ...(Object.keys(overrides).length ? { overrides } : {}) }
+}
+
+export async function readSelection(db: Database) {
+  const [row] = await db.select().from(voiceSettings).limit(1)
+  return row ? selection(row) : null
+}
+
+// Join the registered device and the policy in one snapshot. An omitted field inherits.
+// An explicit null disables the service and must never fall back to the shared provider.
+export async function deviceSelection(db: Database, deviceId: string) {
+  const [row] = await db.select({ settings: voiceSettings, type: devices.terminalType })
+    .from(voiceSettings).innerJoin(devices, eq(devices.id, deviceId)).limit(1)
+  if (!row) return null
+  const { overrides, ...defaults } = selection(row.settings)
+  return { ...defaults, ...(row.type && overrides?.[row.type]) }
 }

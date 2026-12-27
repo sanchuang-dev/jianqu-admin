@@ -10,6 +10,7 @@ import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { serviceCatalog, serviceUrl } from './catalog.js'
+import { voiceSettings } from '../db/schema.js'
 import { readSelection } from './selection.js'
 
 // Validate the certificate and host only. Never send a path, a credential, or an HTTP request.
@@ -56,25 +57,29 @@ export function voiceSettingsRoutes(db: Database, config: Config, run: ReturnTyp
     if (!voice) return fail(c, 'voice_unavailable')
     const input = voiceSettingsInputSchema.safeParse(await jsonInput(c))
     if (!input.success) return invalidInput(c, input.error.issues)
-    const { revision, chatId, speechId } = input.data
+    const { revision, chatId, speechId, overrides } = input.data
     if (revision === Number.MAX_SAFE_INTEGER) return fail(c, 'conflict')
-    if ((chatId && !serviceUrl(voice, 'chat', chatId)) || (speechId && !serviceUrl(voice, 'speech', speechId))) {
+    const choices = [input.data, ...Object.values(overrides ?? {})]
+    if (choices.some(choice => (choice.chatId && !serviceUrl(voice, 'chat', choice.chatId))
+      || (choice.speechId && !serviceUrl(voice, 'speech', choice.speechId)))) {
       return fail(c, 'invalid_input')
     }
     return run(false, async () => {
       const allowed = actorGuard(actor)
       const write = revision === 0
-        ? sql`insert into voice_settings (singleton, revision, chat_id, speech_id)
-            select 1, 1, ${chatId}, ${speechId} where ${allowed} on conflict(singleton) do nothing`
-        : sql`update voice_settings set revision = revision + 1, chat_id = ${chatId}, speech_id = ${speechId}
+        ? sql`insert into voice_settings (singleton, revision, chat_id, speech_id, overrides)
+            select 1, 1, ${chatId}, ${speechId}, ${JSON.stringify(overrides ?? {})} where ${allowed} on conflict(singleton) do nothing`
+        : sql`update voice_settings set revision = revision + 1, chat_id = ${chatId}, speech_id = ${speechId},
+            overrides = ${overrides ? JSON.stringify(overrides) : sql`overrides`}
             where singleton = 1 and revision = ${revision} and ${allowed}`
-      const [result] = await db.batch([
+      const [result, , [saved]] = await db.batch([
         db.run(write),
         auditSuccess(db, c, actor, { action: 'voice.settings_save', resourceType: 'voice_settings', resourceId: null },
           { revision: revision + 1 }),
+        db.select().from(voiceSettings).limit(1),
       ])
       if (!result.rowsAffected) return fail(c, await readSession(c, db) ? 'conflict' : 'unauthenticated')
-      return c.json(voiceSettingsSchema.parse({ ...catalog, chatId, speechId, revision: revision + 1 }))
+      return c.json(voiceSettingsSchema.parse({ ...catalog, chatId, speechId, revision: revision + 1, overrides: JSON.parse(saved!.overrides) }))
     })
   })
 

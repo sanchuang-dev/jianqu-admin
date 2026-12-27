@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { terminalTypeSchema } from './devices.js'
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 // This is the complete public projection. Endpoint and credential stay in API configuration.
@@ -7,8 +8,10 @@ export const voiceChatServiceSchema = voiceServiceSchema.extend({
   provider: z.enum(['deepseek', 'minimax', 'local']),
   model: z.string().regex(/^[a-zA-Z0-9_.:/-]{1,128}$/),
 })
-export const voiceSettingsInputSchema = z.strictObject({
-  revision: z.int().nonnegative(), chatId: id.nullable(), speechId: id.nullable(),
+const selection = z.strictObject({ chatId: id.nullable(), speechId: id.nullable() })
+export const voiceOverridesSchema = z.partialRecord(terminalTypeSchema, selection.partial())
+export const voiceSettingsInputSchema = selection.extend({
+  revision: z.int().nonnegative(), overrides: voiceOverridesSchema.optional(),
 })
 export const voiceSettingsSchema = voiceSettingsInputSchema.extend({
   chats: z.array(voiceChatServiceSchema).max(33),

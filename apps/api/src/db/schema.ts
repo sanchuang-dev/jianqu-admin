@@ -35,6 +35,7 @@ export const devices = sqliteTable('devices', {
   appOpsEnabled: integer('app_ops_enabled',{mode:'boolean'}).notNull().default(false),
   appOpsRevision: integer('app_ops_revision').notNull().default(1),
   assetCode: text('asset_code').notNull().unique(),
+  terminalType: text('terminal_type', { enum: ['esp32', 'android'] }),
   displayName: text('display_name').notNull(),
   status: text('status', { enum: ['enabled', 'disabled'] }).notNull().default('enabled'),
   revision: integer('revision').notNull().default(1),
@@ -342,4 +343,5 @@ export const voiceSettings = sqliteTable('voice_settings', {
   revision: integer('revision').notNull(),
   chatId: text('chat_id'),
   speechId: text('speech_id'),
+  overrides: text('overrides').notNull().default('{}'),
 })
