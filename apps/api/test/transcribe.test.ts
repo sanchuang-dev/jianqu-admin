@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { expect, it, vi } from 'vitest'
-import { maxTranscriptionBytes, transcribe } from '../src/voice/transcribe.js'
+import { maxTranscriptionBytes } from '@starter/contracts'
+import { transcribe } from '../src/voice/transcribe.js'
 
 type Endpoint = { url: string; key: string }
 const json = { 'content-type': 'application/json; charset=utf-8' }

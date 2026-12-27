@@ -306,6 +306,6 @@ done.stats 的 firstTextMs、firstAudioMs、totalMs 从服务端接收本轮计�
 `POST /api/device/v1/voice/transcribe` 继承 §2 的环境、TLS 和设备凭证要求。服务端按已绑定设备和有效租约准入，从设备登记的终端类型解析识别服务。独立于 §10 文本对话。设备不得传入服务地址、密钥或终端类型。
 
 - 请求头为 `Content-Type: application/octet-stream` 和 `X-Sample-Rate: 16000`。请求体是单声道 16 kHz PCM16LE 原始采样，非空、偶数字节，最多 512,000 字节（16 秒）。不含 WAV 头，不压缩。仅此路由放宽原有语音 JSON 请求体限制。
-- 成功返回 HTTP 200 和 [transcriptionResultSchema](../packages/contracts/src/voice.ts) 定义的 JSON 对象，`text` 为去除首尾空白后的 1 至 300 字符。接口不会自动发起对话。需要回复时由客户端将本轮识别结果交给 §10。
+- 成功返回 HTTP 200 和 [transcriptionResultSchema](../packages/contracts/src/voice.ts) 定义的 JSON 对象，`text` 为去除首尾空白后的 1 至 300 字符。共享客户端提供 `transcribeVoice(transport, identity, pcm, signal?)`，只返回识别文本。接口不会自动发起对话。需要回复时由客户端将本轮识别结果交给 §10。
 - 保留设备和环境通用错误。无有效租约返回 403，格式不符返回 400，超限返回 413，同一设备已有识别在途返回 429。未选择或找不到服务时返回 503。独立识别调用失败为 502，超时为 504。上游等待最多 8 秒，受本轮剩余租期限制。断开请求会取消上游，不重试。
 - 仅对通过准入并开始识别的调用记录输入字节数与结果。录音及识别结果不入库。未迁移的桥接层可继续独立识别并调用 §10，此类识别时长在 BCM 不可见。求助上报不依赖本接口。

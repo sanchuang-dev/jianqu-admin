@@ -26,7 +26,8 @@ async function openEditor(role: Session['user']['role']) {
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/devices']}>
     <App><DevicesPage session={session} /></App>
   </MemoryRouter></QueryClientProvider>)
-  fireEvent.click(await screen.findByRole('button', { name: /编\s*辑/ }))
+  const device = await screen.findByRole('row', { name: /A-01/ }, { timeout: 10_000 })
+  fireEvent.click(within(device).getByRole('button', { name: /编\s*辑/ }))
   return within(await screen.findByRole('dialog'))
 }
 

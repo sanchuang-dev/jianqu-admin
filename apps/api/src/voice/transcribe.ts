@@ -1,6 +1,5 @@
 import { transcriptionResultSchema } from '@starter/contracts'
 
-export const maxTranscriptionBytes = 16_000 * 2 * 16
 const maxReplyBytes = 4096
 
 // One validated utterance, with the caller's deadline and cancellation.

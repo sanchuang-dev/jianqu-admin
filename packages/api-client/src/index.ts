@@ -3,7 +3,7 @@ import {
   sosListSchema, handledSosRecordSchema, type SosListQuery,
   voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
   voiceUsageListSchema, type VoiceUsageQuery,
-  deviceEnrollSchema, voiceTurnSchema, type VoiceTurn,
+  deviceEnrollSchema, maxTranscriptionBytes, transcriptionResultSchema, voiceTurnSchema, type VoiceTurn,
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
@@ -42,7 +42,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
-export type TransportBody = string | FormData
+export type TransportBody = string | FormData | Uint8Array<ArrayBuffer>
 export type TransportRequest = {
   url: string
   method: Method
@@ -111,6 +111,36 @@ function rejectResponse(response: TransportResponse): never {
 export type DeviceStreamTransport = (request: TransportRequest & {
   redirect: 'error'; credentials: 'omit'
 }) => Promise<Response>
+
+export async function transcribeVoice(
+  transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>,
+  pcm: Uint8Array, signal?: AbortSignal,
+) {
+  if (!deviceEnrollSchema.safeParse(identity).success) throw new ApiError(0, 'device_credential_invalid')
+  if (!pcm.byteLength || pcm.byteLength % 2 || pcm.byteLength > maxTranscriptionBytes) {
+    throw new ApiError(0, 'invalid_input')
+  }
+  return send(async request => {
+    const response = await transport({ ...request, redirect: 'error', credentials: 'omit' })
+    const requestId = response.headers.get('x-request-id') ?? undefined
+    if (response.status !== 200) rejectResponse({ status: response.status, requestId, body: await response.text() })
+    if (response.redirected || response.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+      throw new ApiError(200, 'invalid_response', requestId)
+    }
+    try {
+      return transcriptionResultSchema.parse(await response.json()).text
+    } catch (error) {
+      if (isCanceled(error)) throw error
+      throw new ApiError(200, 'invalid_response', requestId)
+    }
+  }, {
+    url: '/api/device/v1/voice/transcribe', method: 'POST', body: new Uint8Array(pcm),
+    headers: {
+      'X-Jianqu-Environment': identity.environment, Authorization: 'Bearer ' + identity.deviceToken,
+      'X-Sample-Rate': '16000', 'Content-Type': 'application/octet-stream', Accept: 'application/json',
+    },
+  }, signal, 15000)
+}
 
 export async function streamVoiceTurn(
   transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>, turn: VoiceTurn,

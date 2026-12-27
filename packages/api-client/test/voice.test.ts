@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { streamVoiceTurn, type DeviceStreamTransport } from '../src/index.js'
+import { streamVoiceTurn, transcribeVoice, type DeviceStreamTransport } from '../src/index.js'
 
 const requestId = randomUUID()
 const identity = { deviceId: randomUUID(), deviceToken: randomBytes(32).toString('base64url'), serverTime: Date.now(), environment: 'TEST' as const }
@@ -64,5 +64,33 @@ describe('device streaming client', () => {
     expect(progress).toHaveBeenCalledTimes(1)
     expect(transport.mock.calls[0]![0].signal.aborted).toBe(true)
     expect(cancel).toHaveBeenCalled()
+  })
+})
+
+describe('device transcription client', () => {
+  it('sends only bounded PCM with device credentials and checks the result', async () => {
+    const pcm = Uint8Array.of(0, 1, 2, 3)
+    const transport = vi.fn<DeviceStreamTransport>(async () => Response.json({ text: '  栗子  ' }))
+    await expect(transcribeVoice(transport, identity, pcm)).resolves.toBe('栗子')
+    expect(transport.mock.calls[0]![0]).toMatchObject({
+      url: '/api/device/v1/voice/transcribe', method: 'POST', body: pcm, redirect: 'error', credentials: 'omit',
+      headers: { Authorization: 'Bearer ' + identity.deviceToken, 'X-Jianqu-Environment': 'TEST',
+        'Content-Type': 'application/octet-stream', 'X-Sample-Rate': '16000' },
+    })
+    for (const size of [0, 1, 512002]) {
+      await expect(transcribeVoice(transport, identity, new Uint8Array(size))).rejects.toMatchObject({ code: 'invalid_input' })
+    }
+    await expect(transcribeVoice(transport, identity, pcm, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+    expect(transport).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves server errors and rejects unexpected data without replay', async () => {
+    const pcm = new Uint8Array(2)
+    const transport = vi.fn<DeviceStreamTransport>()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'voice_transcription_failed', message: 'Failed', requestId } }, { status: 502 }))
+      .mockResolvedValueOnce(Response.json({ text: '   ' }))
+    await expect(transcribeVoice(transport, identity, pcm)).rejects.toMatchObject({ code: 'voice_transcription_failed', requestId })
+    await expect(transcribeVoice(transport, identity, pcm)).rejects.toMatchObject({ code: 'invalid_response' })
+    expect(transport).toHaveBeenCalledTimes(2)
   })
 })
