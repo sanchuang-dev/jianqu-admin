@@ -347,3 +347,4 @@ export const voiceSettings = sqliteTable('voice_settings', {
   transcriptionId: text('transcription_id'),
   overrides: text('overrides').notNull().default('{}'),
 })
+export { computeJobs, computeOutbox } from './compute-schema.js'
