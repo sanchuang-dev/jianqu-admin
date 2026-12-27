@@ -24,7 +24,7 @@ interface Options {
   tls: { cert: string, key: string }
   token: string
   natsToken: string
-  lan?: { host: string, peer: string, secondPort: number, sessionKey: Buffer, password: string, resume: boolean }
+  lan?: { host: string, peer: string, secondPort?: number, sessionKey: Buffer, password: string, resume: boolean }
 }
 type Ports = Record<'control' | 'plugin' | 'rpc' | 'nats' | 'frps' | 'remote' | 'admin' | 'api', number>
 
@@ -47,7 +47,7 @@ export async function managedLab(dir: string, ports: Ports, options: Options) {
   const password = lan?.password ?? 'trial-' + randomUUID()
   const token = randomBytes(32).toString('hex')
   const events: CapacityEvent[] = []
-  const pool = new NodePool(lan ? [ports.remote, lan.secondPort] : [ports.remote], ports.frps,
+  const pool = new NodePool(lan?.secondPort !== undefined ? [ports.remote, lan.secondPort] : [ports.remote], ports.frps,
     options.token, options.tls, lan?.sessionKey, lan ? event => events.push(event) : undefined)
   const ledger = ledgerFor(client, run, Date.now, id => pool.authorized(id))
   const servers: ReturnType<typeof serve>[] = []
@@ -88,7 +88,7 @@ export async function managedLab(dir: string, ports: Ports, options: Options) {
       return { id: row.id, credential: pool.credential(row), certificate: row.certificate, state: row.state,
         generation: row.generation, ready: pool.ready(row.id), revision: row.revision }
     })
-    return { close, token, password, origin, inspect, snapshot: () => events.slice(), execution: ledger.execution, worker: () => pool.node.locate?.(pool.owner() ?? '') }
+    return { close, token, password, origin, inspect, drain: (id: string) => pool.drain(id), snapshot: () => events.slice(), execution: ledger.execution, worker: () => pool.node.locate?.(pool.owner() ?? '') }
   } catch (error) {
     await close()
     throw error

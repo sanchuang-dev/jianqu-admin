@@ -130,6 +130,16 @@ export class NodePool {
     return !!lease && lease.successes >= 2 && Date.now() - lease.seen < 6000
   }
 
+  drain(id: string) {
+    if (!this.ready(id)) throw Error('Node is not ready')
+    const lease = this.leases.get(id)
+    const barrier = this.capacity.drain(id)
+    return {
+      idle: () => this.leases.get(id) === lease && this.ready(id) && barrier.idle(),
+      release: barrier.release,
+    }
+  }
+
   current() {
     return [...this.leases.values()].find(l => this.ready(l.id))
   }

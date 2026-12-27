@@ -84,6 +84,7 @@ function loadFor(worker: Worker, mode: Mode, gpu?: GPU) {
 // generation and mapping health remain the responsibility of the pool.
 export class Capacity {
   private readonly workers = new Map<string, Worker>()
+  private readonly draining = new Set<string>()
   private sequence = 0
   private readonly now: () => number
 
@@ -115,11 +116,33 @@ export class Capacity {
     for (const hold of worker.holds.values()) hold.unknown = true
   }
 
+  // Require a fresh, authenticated idle report after stopping admission.
+  // Keep this barrier across reconnects and process changes until released.
+  drain(id: string) {
+    const worker = this.workers.get(id)
+    if (!worker || this.draining.has(id)) throw Error('Cannot drain worker')
+    this.draining.add(id)
+    const previous = worker.report
+    let closed = false
+    return {
+      idle: () => {
+        const current = this.workers.get(id)
+        return !closed && current === worker && worker.report !== previous &&
+          this.now() - worker.seen < 6000 && !worker.holds.size &&
+          modes.every(mode => !worker.report[counter[mode]])
+      },
+      release: () => {
+        if (!closed) this.draining.delete(id)
+        closed = true
+      },
+    }
+  }
+
   reserve(mode: Mode, eligible: (id: string) => boolean, gpu?: GPU): Reservation | undefined {
     const now = this.now()
     let best: { worker: Worker, id: string, warm: boolean, load: number } | undefined
     for (const [id, worker] of this.workers) {
-      if (now - worker.seen >= 6000 || !eligible(id)) continue
+      if (this.draining.has(id) || now - worker.seen >= 6000 || !eligible(id)) continue
       const load = loadFor(worker, mode, gpu)
       if (load === undefined) continue
       const warm = worker.report.warm?.includes(mode) ?? true

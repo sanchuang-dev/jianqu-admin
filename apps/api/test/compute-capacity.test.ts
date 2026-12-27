@@ -10,6 +10,31 @@ function sample(fields: Partial<CapacityReport> = {}): CapacityReport {
 }
 
 describe('single-process compute reservations', () => {
+  it('drains an in-flight stream, keeps other nodes eligible and waits for an idle report', () => {
+    const pool = new Capacity()
+    pool.heartbeat('A', sample())
+    const stream = pool.reserve('stream', ready)!
+    const barrier = pool.drain('A')
+    expect(() => pool.drain('A')).toThrow()
+    expect(pool.reserve('async', ready)).toBeUndefined()
+    expect(barrier.idle()).toBe(false)
+    pool.heartbeat('A', sample())
+    expect(barrier.idle()).toBe(false)
+    stream.release()
+    pool.heartbeat('A', sample({ runningJobs: 1 }))
+    expect(barrier.idle()).toBe(false)
+    pool.heartbeat('B', sample())
+    expect(pool.reserve('sync', ready)?.id).toBe('B')
+    pool.heartbeat('A', sample())
+    expect(barrier.idle()).toBe(true)
+    pool.drop('A')
+    pool.heartbeat('A', sample({ bootId: 'boot2' }))
+    expect(barrier.idle()).toBe(false)
+    expect(pool.reserve('sync', ready)).toBeUndefined()
+    barrier.release()
+    expect(pool.reserve('sync', ready)?.id).toBe('A')
+  })
+
   it('bounds the authenticated report for the fixed executors', () => {
     expect(capacityReportSchema.parse(sample())).toEqual(sample())
     for (const change of [
