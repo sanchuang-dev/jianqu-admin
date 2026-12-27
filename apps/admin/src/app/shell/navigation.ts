@@ -46,6 +46,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   ] },
   { key: 'system', label: '系统管理', icon: 'system', pages: [
     { key: '/system/accounts', label: '账户管理', roles: ['admin'] },
+    { key: '/compute', label: '计算资源', roles: ['admin'] },
     { key: '/system/runtime', label: '运行环境', roles: ['admin'] },
     { key: '/system/audit', label: '操作日志', roles: ['admin'] },
   ] },

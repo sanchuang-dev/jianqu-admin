@@ -1,5 +1,6 @@
 import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
+  computeOverviewSchema, computeCreatedSchema, computeNodeSchema, type ComputeCreate, type ComputeAction,
   sosListSchema, handledSosRecordSchema, type SosListQuery,
   voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
   voiceUsageListSchema, type VoiceUsageQuery,
@@ -219,6 +220,10 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
 
   return {
     request,
+    computeOverview: (signal?: AbortSignal) => request('/compute', computeOverviewSchema, { signal }),
+    createComputeNode: (body: ComputeCreate, csrf: string) => request('/compute/nodes', computeCreatedSchema, { method: 'POST', body, csrf }),
+    changeComputeNode: (id: string, body: ComputeAction, csrf: string) =>
+      request('/compute/nodes/' + encodeURIComponent(id) + '/action', computeNodeSchema, { method: 'POST', body, csrf }),
     paymentChannelStatus: (signal?: AbortSignal) => request('/rental/payment-channel', paymentChannelStatusSchema, { signal }),
     paymentRuntime: (signal?: AbortSignal) => request('/rental/payment-channel/runtime', paymentRuntimeSchema, { signal }),
     changePaymentRuntime: (body: PaymentRuntimeAction, csrf: string) => request('/rental/payment-channel/runtime', paymentRuntimeSchema, { method:'POST', body, csrf }),
