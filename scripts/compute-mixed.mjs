@@ -48,7 +48,7 @@ function audit(events, ids) {
   return { peak, nodes }
 }
 
-async function frames(response, started) {
+export async function frames(response, started) {
   assert.match(response.headers.get('content-type') ?? '', /^application\/(?:x-)?ndjson\b/i)
   let pending = '', seq = 0, first
   for await (const chunk of response.body.pipeThrough(new TextDecoderStream('utf-8', { fatal: true }))) {

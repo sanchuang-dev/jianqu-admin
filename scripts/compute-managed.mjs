@@ -195,6 +195,10 @@ try {
   assert.deepEqual(await worker.attempt(completed.jobId, 1, 'submit', 24000), expected)
   assert.ok(!(await readdir(await readFile(workFile, 'utf8'))).some(file => file.startsWith(completed.jobId)))
   console.log('PASS bbolt same attempt after SCM restart, no new output')
+  if (process.env.COMPUTE_MAINTENANCE === '1') {
+    const { maintenance } = await import('./compute-maintenance.mjs')
+    await maintenance({ tools, lab, dir, env, ui, ports, nodeId, ready, unmapped, wait, probe, completed })
+  }
   await revokeDuringStream(ports.rpc, lab.token, ui)
   assert.equal(await control('sync', { nodeId }, credential), 403)
   assert.equal(await control('grant', { nodeId }, credential), 403)
