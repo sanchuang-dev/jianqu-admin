@@ -16,7 +16,7 @@ export function readUsageQuery(params: URLSearchParams) {
   })
   if (!parsed.success) return null
   const { page, pageSize, search } = parsed.data
-  const filters: UsageFilters = { search, dates: { start, end } }
+  const filters: UsageFilters = { search, dates: start || end ? { start, end } : undefined }
   return { request: parsed.data, query: { page, pageSize, filters } }
 }
 

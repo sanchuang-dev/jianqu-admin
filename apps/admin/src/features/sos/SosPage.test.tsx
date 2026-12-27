@@ -14,12 +14,12 @@ const pending: SosRecord = {
 }
 const handled = { ...pending, status: 'handled', handledBy: 'first_admin', handledAt: 1700000001000 } as const
 
-function setup(role: 'admin' | 'operator', search = '') {
+function setup(role: 'admin' | 'operator', search = '', rows: SosRecord[] = [pending]) {
   const session: Session = {
     user: { id: '34567890-2222-4444-8888-999999999999', username: 'staff', role, nickname: null, avatarUrl: null },
     csrfToken: 'a'.repeat(64),
   }
-  const list = vi.spyOn(api, 'listSosEvents').mockResolvedValue({ rows: [pending], total: 1 })
+  const list = vi.spyOn(api, 'listSosEvents').mockResolvedValue({ rows, total: rows.length })
   const handle = vi.spyOn(api, 'handleSosEvent').mockResolvedValue(handled)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/xiaonuan/sos' + search]}>
@@ -31,6 +31,11 @@ function setup(role: 'admin' | 'operator', search = '') {
 afterEach(() => vi.restoreAllMocks())
 
 describe('SOS management', () => {
+  it('shows the initial empty state without a phantom date filter', async () => {
+    setup('operator', '', [])
+    expect(await screen.findByText('暂无数据')).toBeTruthy()
+  })
+
   it('restores server filters and lets an operator inspect the receipt without writing', async () => {
     const { list, handle } = setup('operator', '?search=XN&source=screen&status=pending&start=2026-12-01&end=2026-12-02')
     await screen.findByText(pending.assetCode)

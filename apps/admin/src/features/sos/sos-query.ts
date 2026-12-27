@@ -18,7 +18,7 @@ export function readSosQuery(params: URLSearchParams) {
   })
   if (!parsed.success) return null
   const { page, pageSize, search, status, source } = parsed.data
-  const filters: SosFilters = { search, status, source, dates: { start, end } }
+  const filters: SosFilters = { search, status, source, dates: start || end ? { start, end } : undefined }
   return { request: parsed.data, query: { page, pageSize, filters } }
 }
 

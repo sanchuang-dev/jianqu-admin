@@ -25,16 +25,25 @@ const recognition: VoiceUsageRow = {
 
 afterEach(() => vi.restoreAllMocks())
 
+function setup(rows: VoiceUsageRow[]) {
+  vi.spyOn(api, 'listVoiceUsage').mockResolvedValue({ rows, total: rows.length })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><MemoryRouter><App>
+    <VoiceUsagePage session={session} />
+  </App></MemoryRouter></QueryClientProvider>)
+}
+
+it('shows the initial empty state before the first usage report', async () => {
+  setup([])
+  expect(await screen.findByText('暂无数据')).toBeTruthy()
+})
+
 it('distinguishes unmeasured input, STT-only failures and sub-centisecond audio on table and cards', async () => {
   const small = {
     ...old, deviceId: '34567890-2222-4444-8888-999999999999', assetCode: 'XN-TINY', displayName: '短音频',
     sttCalls: 1, sttBytes: 2,
   }
-  vi.spyOn(api, 'listVoiceUsage').mockResolvedValue({ rows: [old, recognition, small], total: 3 })
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><MemoryRouter><App>
-    <VoiceUsagePage session={session} />
-  </App></MemoryRouter></QueryClientProvider>)
+  setup([old, recognition, small])
 
   const legacy = within(await screen.findByRole('row', { name: /XN-OLD/ }))
   expect(legacy.getByText('未采集')).toBeTruthy()
