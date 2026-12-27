@@ -1,0 +1,46 @@
+name: BCM Compute Proto verification
+on:
+  workflow_dispatch:
+    inputs:
+      pair_digest:
+        description: SHA-256 of the Windows trial passphrase (64 lowercase hex digits, never the passphrase)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  trial:
+    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: bcm-publish-test
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify TEST promotion and prepare pinned Linux tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash -n deploy/compute-proto.sh
+          bash -n deploy/compute-run.sh
+          bash deploy/compute-proto.sh prepare
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
+      - name: Run the isolated Proto trial and verify ingress restoration
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
+        run: bash deploy/compute-proto.sh verify
