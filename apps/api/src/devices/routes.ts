@@ -30,7 +30,7 @@ function duplicateCode(error: unknown) {
 export function deviceRoutes(db: Database, config: Config) {
   const routes = new Hono<Env>()
   const pairingAvailable = Boolean(config.deviceBinding && config.devicePairingKey)
-  const publicDevice = ({id,assetCode,displayName,status,revision,createdAt,updatedAt,pairedAt,lastPairedAt,lastRevokedAt,pairingCodeExpiresAt}:ProjectedDevice)=>deviceSchema.parse({deviceId:id,assetCode,displayName,status,revision,createdAt,updatedAt,pairedAt,lastPairedAt,lastRevokedAt,pairingCodeExpiresAt,paired:pairedAt!==null,pairingAvailable})
+  const publicDevice = ({id,assetCode,displayName,terminalType,status,revision,createdAt,updatedAt,pairedAt,lastPairedAt,lastRevokedAt,pairingCodeExpiresAt}:ProjectedDevice)=>deviceSchema.parse({deviceId:id,assetCode,displayName,terminalType,status,revision,createdAt,updatedAt,pairedAt,lastPairedAt,lastRevokedAt,pairingCodeExpiresAt,paired:pairedAt!==null,pairingAvailable})
   const readDevice = async(id:string)=> (await db.select(projection).from(devices).where(eq(devices.id,id)).limit(1))[0]
   const requireDevice = async(id:string)=>{const row=await readDevice(id);if(!row)throw new Error('Device missing after successful mutation');return publicDevice(row)}
   routes.post('/', auditFailures(db, 'device.create', 'device', 'none'))
@@ -68,12 +68,13 @@ export function deviceRoutes(db: Database, config: Config) {
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
     const actor = await readSession(c, db)
     if (!actor) return fail(c, 'unauthenticated')
+    if (parsed.data.terminalType !== undefined && actor.user.role !== 'admin') return fail(c, 'forbidden')
     const id = randomUUID(), now = Date.now()
     const row = { id, ...parsed.data, status: 'enabled' as const, revision: 1, createdAt: now, updatedAt: now }
     try {
       const [result] = await db.batch([
-        db.run(sql`insert into devices (id,asset_code,display_name,status,revision,created_at,updated_at) select ${id},${row.assetCode},${row.displayName},${row.status},1,${now},${now} where ${actorGuard(actor)}`),
-        auditSuccess(db, c, actor, { action: 'device.create', resourceType: 'device', resourceId: id }, { enabled: true }),
+        db.run(sql`insert into devices (id,asset_code,display_name,terminal_type,status,revision,created_at,updated_at) select ${id},${row.assetCode},${row.displayName},${row.terminalType ?? null},${row.status},1,${now},${now} where ${actorGuard(actor)}`),
+        auditSuccess(db, c, actor, { action: 'device.create', resourceType: 'device', resourceId: id }, { enabled: true, terminalType: row.terminalType }),
       ])
       return result.rowsAffected ? c.json(await requireDevice(id), 201) : fail(c, 'forbidden')
     } catch (error) { if (duplicateCode(error)) return fail(c, 'conflict'); throw error }
@@ -85,9 +86,13 @@ export function deviceRoutes(db: Database, config: Config) {
     if (!parsed.success) return invalidInput(c, parsed.error.issues)
     const actor = await readSession(c, db)
     if (!actor) return fail(c, 'unauthenticated')
+    const { displayName, terminalType, revision } = parsed.data
+    if (terminalType !== undefined && actor.user.role !== 'admin') return fail(c, 'forbidden')
     const [[row]] = await db.batch([
-      db.update(devices).set({ ...parsed.data, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() }).where(and(eq(devices.id, id.data), actorGuard(actor), sql`${devices.revision}<9007199254740991`)).returning(),
-      auditSuccess(db, c, actor, { action: 'device.edit', resourceType: 'device', resourceId: id.data }),
+      db.update(devices).set({ displayName, terminalType, revision: sql`${devices.revision} + 1`, updatedAt: Date.now() })
+        .where(and(eq(devices.id, id.data), actorGuard(actor), sql`${devices.revision}<9007199254740991`,
+          revision === undefined ? undefined : eq(devices.revision, revision))).returning(),
+      auditSuccess(db, c, actor, { action: 'device.edit', resourceType: 'device', resourceId: id.data }, { terminalType }),
     ])
     if (!row && !await readSession(c, db)) return fail(c, 'unauthenticated')
     if (!row && await readDevice(id.data)) return fail(c,'conflict')

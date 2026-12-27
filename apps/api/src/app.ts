@@ -3,10 +3,12 @@ import { bodyLimit } from 'hono/body-limit'
 import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { Client } from '@libsql/client'
-import { healthSchema } from '@starter/contracts'
+import { healthSchema, maxTranscriptionBytes } from '@starter/contracts'
 import { databaseFor } from './db/client.js'
 import { connectionGate } from './db/connection-gate.js'
 import { authRoutes } from './auth/routes.js'
+import { sosAdminRoutes } from './sos/admin-routes.js'
+import { sosRoutes } from './sos/routes.js'
 import { recordRoutes } from './records/routes.js'
 import { systemRoutes } from './system/routes.js'
 import { deviceIdentityRoutes, deviceEnvironmentGuard } from './devices/identity-routes.js'
@@ -14,6 +16,9 @@ import { deviceRoutes } from './devices/routes.js'
 import { appOpsRoutes } from './app-ops/routes.js'
 import {taskAdminRoutes} from './app-ops/task-admin-routes.js'
 import {taskDeviceRoutes} from './app-ops/task-device-routes.js'
+import { voiceUsageRoutes } from './voice/usage-routes.js'
+import { voiceSettingsRoutes } from './voice/settings-routes.js'
+import { voiceRoutes, xiaonuanRoutes } from './voice/routes.js'
 import { rentalAdminRoutes } from './rental/routes.js'
 import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
@@ -26,13 +31,20 @@ import { runtimeRoutes } from './wechat-pay/runtime-routes.js'
 import { nativeAdminRoutes } from './rental/native-admin.js'
 import { nativeCoordinator } from './rental/native-coordinator.js'
 import { acceptNativeNotification } from './rental/native-payment.js'
+import { computeAdminRoutes } from './compute/admin.js'
+import type { NodePool } from './compute/pool.js'
+
 const gates = new WeakMap<Client, ReturnType<typeof connectionGate>>()
-export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch) {
+export function gateFor(database: Client) {
+  const run = gates.get(database) ?? connectionGate()
+  gates.set(database, run)
+  return run
+}
+export function createApp(database: Client, config: Config = loadConfig({}), nativeFetch: typeof fetch = fetch, compute?: Pick<NodePool, 'ports' | 'ready' | 'drop'>) {
   const db = databaseFor(database)
   const app = new Hono<Env>()
   const runtime = channelRuntime(db, config, nativeFetch)
-  const run = gates.get(database) ?? connectionGate()
-  gates.set(database, run)
+  const run = gateFor(database)
   const coordinator = runtime.mode !== 'disabled' ? nativeCoordinator(db, runtime, run) : null
   app.use('*', async (c, next) => {
     c.set('requestId', randomUUID())
@@ -45,13 +57,23 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     // APK uploads enforce their own streaming bound after authentication.
     if (c.req.method === 'POST' && /^\/app-ops\/apps\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/versions$/.test(c.req.path)) return next()
     if (c.req.method === 'POST' && c.req.path === '/device/v1/app-ops/poll') return bodyLimit({maxSize:65536,onError:c=>fail(c,'body_too_large')})(c,next)
+    if (c.req.method === 'POST' && c.req.path === '/device/v1/voice/transcribe') {
+      return bodyLimit({ maxSize: maxTranscriptionBytes, onError: ctx => {
+        // The HTTP/1 adapter can reject the declared length before consuming the upload.
+        ctx.header('Connection', 'close')
+        return fail(ctx, 'body_too_large')
+      } })(c, next)
+    }
     return jsonBodyLimit(c, next)
   })
   app.use('*',async(c,next)=>{
+    // A voice turn releases the shared DB connection before streaming from the upstreams.
+    if (c.req.path === '/device/v1/voice/turn' || c.req.path === '/device/v1/voice/transcribe') return next()
+    if (c.req.path === '/voice/settings' || c.req.path.startsWith('/voice/settings/')) return next()
     // Native routes gate each database phase themselves, never the external I/O.
     if (c.req.path.startsWith('/app-ops/') || c.req.path.startsWith('/device/v1/app-ops/') || /^\/devices\/[^/]+\/app-ops(?:\/distribution)?$/.test(c.req.path) || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const parts = c.req.path.split('/'), action = parts[3]
-    const exclusive = c.req.method === 'POST' && (c.req.path === '/device/v1/enroll' ||
+    const exclusive = c.req.method === 'POST' && (c.req.path.startsWith('/compute/') || c.req.path === '/device/v1/sos' || c.req.path === '/device/v1/enroll' ||
       (parts.length === 4 && parts[1] === 'devices' && (action === 'pairing-code' || action === 'revoke')) ||
       c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/'))
     await run(exclusive,next)
@@ -69,10 +91,16 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     } catch { return fail(c, 'database_unavailable') }
   })
   app.route('/auth', authRoutes(db, config))
+  app.route('/device/v1', sosRoutes(db, config))
+  app.route('/sos', sosAdminRoutes(db, config))
   app.route('/records', recordRoutes(db, config))
   app.route('/system', systemRoutes(db, config))
   app.route('/accounts', accountRoutes(db, config))
   app.route('/device/v1', deviceIdentityRoutes(db,config))
+  app.route('/voice/settings', voiceSettingsRoutes(db, config, run))
+  app.route('/voice', voiceUsageRoutes(db))
+  app.route('/device/v1/voice', voiceRoutes(db, config, run))
+  app.route('/device/v1/xiaonuan', xiaonuanRoutes(db, config))
   app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator,runtime))
   // Hono dispatches HEAD as GET; the request method still distinguishes the safe probe.
   app.get('/payments/wechat/notify', c => {
@@ -102,6 +130,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/',taskAdmin)
   app.route('/device/v1/app-ops',taskDeviceRoutes(db,config,run))
   app.route('/app-ops', appOpsRoutes(db, config, run))
+  app.route('/compute', computeAdminRoutes(db, config, config.environment === 'test' ? compute : undefined))
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
   app.route('/rental/payment-channel/runtime', runtimeRoutes(db, config, run, runtime))

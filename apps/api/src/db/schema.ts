@@ -35,6 +35,7 @@ export const devices = sqliteTable('devices', {
   appOpsEnabled: integer('app_ops_enabled',{mode:'boolean'}).notNull().default(false),
   appOpsRevision: integer('app_ops_revision').notNull().default(1),
   assetCode: text('asset_code').notNull().unique(),
+  terminalType: text('terminal_type', { enum: ['esp32', 'android'] }),
   displayName: text('display_name').notNull(),
   status: text('status', { enum: ['enabled', 'disabled'] }).notNull().default('enabled'),
   revision: integer('revision').notNull().default(1),
@@ -85,7 +86,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos', 'voice_settings', 'compute_node'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -304,3 +305,46 @@ export const appOpsDistributionItems=sqliteTable('app_ops_distribution_items',{
   ordinal:integer('ordinal').notNull(),packageName:text('package_name').notNull(),
   taskId:text('task_id').unique().references(()=>appOpsTasks.id),reason:text('reason'),
 },t=>[primaryKey({columns:[t.distributionId,t.appId]}),uniqueIndex('app_ops_distribution_order').on(t.distributionId,t.ordinal)])
+
+export const sosEvents = sqliteTable('sos_events', {
+  receiptId: text('receipt_id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  eventId: text('event_id').notNull(),
+  source: text('source', { enum: ['screen', 'button', 'voice'] }).notNull(),
+  receivedAt: integer('received_at').notNull(),
+}, table => [
+  uniqueIndex('sos_device_event').on(table.deviceId, table.eventId),
+  index('sos_received').on(table.receivedAt, table.receiptId),
+])
+
+export const sosHandling = sqliteTable('sos_handling', {
+  receiptId: text('receipt_id').primaryKey().references(() => sosEvents.receiptId),
+  actorId: text('actor_id').notNull(),
+  actorUsername: text('actor_username').notNull(),
+  handledAt: integer('handled_at').notNull(),
+})
+
+export const voiceUsage = sqliteTable('voice_usage', {
+  requestId: text('request_id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  startedAt: integer('started_at').notNull(),
+  outcome: text('outcome', { enum: ['completed', 'failed', 'cancelled'] }).notNull(),
+  ttsCalls: integer('tts_calls').notNull(),
+  ttsCompleted: integer('tts_completed').notNull(),
+  ttsChars: integer('tts_chars').notNull(),
+  pcmBytes: integer('pcm_bytes').notNull(),
+  sttBytes: integer('stt_bytes'),
+}, table => [
+  index('voice_usage_device_started').on(table.deviceId, table.startedAt),
+  index('voice_usage_started').on(table.startedAt),
+])
+
+export const voiceSettings = sqliteTable('voice_settings', {
+  singleton: integer('singleton').primaryKey(),
+  revision: integer('revision').notNull(),
+  chatId: text('chat_id'),
+  speechId: text('speech_id'),
+  transcriptionId: text('transcription_id'),
+  overrides: text('overrides').notNull().default('{}'),
+})
+export { computeJobs, computeOutbox, computeNodes } from './compute-schema.js'

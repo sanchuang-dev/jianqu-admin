@@ -86,6 +86,10 @@ apk_verify() {
 }
 [[ "${APP_OPS_STORAGE_DIR:-$base/data/app-ops}" == "$base/data/app-ops" ]]
 apk_verify --apk-only
+if [[ "$target" == test ]]; then
+  # Exercise the isolated control path before stopping the current service.
+  runuser -u "$account" -- env -i PATH=/usr/bin:/bin "$node" "$release/verification/verify-compute.mjs"
+fi
 echo BCM_APP_OPS_PREFLIGHT=PASS
 backup() {
   local root="$1"
@@ -186,6 +190,6 @@ test "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:18
 test "$(ss -Hln -t 'sport = :18082' | awk '{print $4}' | sort -u)" = 127.0.0.1:18082
 # Prove the installed release can actually validate, upload, reject and back up
 # APKs on this host without creating any live users/assets/tasks.
-apk_verify
+apk_verify --runtime
 echo "BCM_RUNNING_SHA=$sha ENVIRONMENT=$environment"
 echo "BCM_ADMIN_URL=https://$domain DEVICE_URL=https://$device"

@@ -1,4 +1,10 @@
+import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
+  computeOverviewSchema, computeCreatedSchema, computeNodeSchema, type ComputeCreate, type ComputeAction,
+  sosListSchema, handledSosRecordSchema, type SosListQuery,
+  voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
+  voiceUsageListSchema, type VoiceUsageQuery,
+  deviceEnrollSchema, xiaonuanConfigSchema, maxTranscriptionBytes, transcriptionResultSchema, voiceTurnSchema, type VoiceTurn,
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
@@ -10,6 +16,8 @@ import {
   appOpsTaskSchema,appOpsTaskListSchema,appOpsDeviceDetailSchema,appOpsDeviceStateSchema,type AppOpsTaskCreate,type AppOpsTaskListQuery,appOpsDistributionSchema,appOpsCurrentDistributionSchema,type AppOpsDistributionPublish,
   type AppOpsAppCreate, type AppOpsAppEdit, type AppOpsAppListQuery, type AppOpsVersionListQuery, type AppOpsVersionStatus,
 } from '@starter/contracts'
+
+export { reportSos } from './sos.js'
 
 export class ApiError extends Error {
   constructor(
@@ -35,7 +43,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
-export type TransportBody = string | FormData
+export type TransportBody = string | FormData | Uint8Array<ArrayBuffer>
 export type TransportRequest = {
   url: string
   method: Method
@@ -60,7 +68,7 @@ function parseBody(body: unknown): unknown {
 
 /** Transport owns cancellation of the underlying network task; this deadline
  * also bounds transports that fail to settle. Neither retries nor UI side effects. */
-async function send(transport: Transport, input: Omit<TransportRequest, 'signal'>, signal: AbortSignal | undefined, timeoutMs: number) {
+async function send<T>(transport: (request: TransportRequest) => Promise<T>, input: Omit<TransportRequest, 'signal'>, signal: AbortSignal | undefined, timeoutMs: number) {
   if (signal?.aborted) throw canceled()
   const controller = new AbortController()
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -87,6 +95,103 @@ async function send(transport: Transport, input: Omit<TransportRequest, 'signal'
   }
 }
 
+function rejectResponse(response: TransportResponse): never {
+  const { status, requestId } = response
+  let body: unknown
+  try { body = parseBody(response.body) } catch { body = null }
+  const parsed = errorSchema.safeParse(body)
+  const error = parsed.success ? parsed.data.error : undefined
+  if (error && isServerErrorCode(error.code) && serverErrors[error.code].status === status) {
+    throw new ApiError(status, error.code, error.requestId || requestId, error.code === 'invalid_input' ? error.fields : undefined)
+  }
+  throw new ApiError(status, 'request_failed', requestId ?? error?.requestId)
+}
+
+// Keep device credentials out of the staff cookie/CSRF transport. The adapter
+// owns the trusted, environment-bound origin and must not follow redirects.
+export type DeviceStreamTransport = (request: TransportRequest & {
+  redirect: 'error'; credentials: 'omit'
+}) => Promise<Response>
+
+async function deviceJson<T>(transport: DeviceStreamTransport, request: TransportRequest, parse: (body: unknown) => T) {
+  const response = await transport({ ...request, redirect: 'error', credentials: 'omit' })
+  const requestId = response.headers.get('x-request-id') ?? undefined
+  if (response.status !== 200) rejectResponse({ status: response.status, requestId, body: await response.text() })
+  if (response.redirected || response.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+    throw new ApiError(200, 'invalid_response', requestId)
+  }
+  try {
+    return parse(await response.json())
+  } catch (error) {
+    if (isCanceled(error)) throw error
+    throw new ApiError(200, 'invalid_response', requestId)
+  }
+}
+
+export async function getXiaonuanConfig(
+  transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>, signal?: AbortSignal,
+) {
+  if (!deviceEnrollSchema.safeParse(identity).success) throw new ApiError(0, 'device_credential_invalid')
+  return send(request => deviceJson(transport, request, body => {
+    const data = xiaonuanConfigSchema.parse(body)
+    if (data.deviceId !== identity.deviceId || data.environment !== identity.environment) throw new Error('Device mismatch')
+    return data
+  }), {
+    url: '/api/device/v1/xiaonuan/config', method: 'GET',
+    headers: {
+      'X-Jianqu-Environment': identity.environment, Authorization: 'Bearer ' + identity.deviceToken,
+      Accept: 'application/json', 'Cache-Control': 'no-store',
+    },
+  }, signal, 15000)
+}
+
+export async function transcribeVoice(
+  transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>,
+  pcm: Uint8Array, signal?: AbortSignal,
+) {
+  if (!deviceEnrollSchema.safeParse(identity).success) throw new ApiError(0, 'device_credential_invalid')
+  if (!pcm.byteLength || pcm.byteLength % 2 || pcm.byteLength > maxTranscriptionBytes) {
+    throw new ApiError(0, 'invalid_input')
+  }
+  return send(request => deviceJson(transport, request, body => transcriptionResultSchema.parse(body).text), {
+    url: '/api/device/v1/voice/transcribe', method: 'POST', body: new Uint8Array(pcm),
+    headers: {
+      'X-Jianqu-Environment': identity.environment, Authorization: 'Bearer ' + identity.deviceToken,
+      'X-Sample-Rate': '16000', 'Content-Type': 'application/octet-stream', Accept: 'application/json',
+    },
+  }, signal, 15000)
+}
+
+export async function streamVoiceTurn(
+  transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>, turn: VoiceTurn,
+  onProgress: (event: VoiceProgress) => void, signal?: AbortSignal,
+) {
+  if (!deviceEnrollSchema.safeParse(identity).success) throw new ApiError(0, 'device_credential_invalid')
+  const input = voiceTurnSchema.safeParse(turn)
+  if (!input.success) throw new ApiError(0, 'invalid_input')
+  return send(async request => {
+    const response = await transport({ ...request, redirect: 'error', credentials: 'omit' })
+    const requestId = response.headers.get('x-request-id') ?? undefined
+    if (response.status !== 200) {
+      rejectResponse({ status: response.status, requestId, body: await response.text() })
+    }
+    try {
+      const terminal = await readVoiceStream(response, identity, input.data.speak, onProgress, request.signal)
+      if (terminal.type === 'error') throw new ApiError(serverErrors[terminal.code].status, terminal.code, requestId)
+      return terminal.stats
+    } catch (error) {
+      if (error instanceof ApiError || isCanceled(error)) throw error
+      throw new ApiError(200, 'invalid_response', requestId)
+    }
+  }, {
+    url: '/api/device/v1/voice/turn', method: 'POST', body: JSON.stringify(input.data),
+    headers: {
+      'X-Jianqu-Environment': identity.environment, Authorization: 'Bearer ' + identity.deviceToken,
+      Accept: 'application/x-ndjson', 'Content-Type': 'application/json',
+    },
+  }, signal, 15000)
+}
+
 export function createApiClient(transport: Transport, timeoutMs = 15000) {
   function request<T>(path: string, schema: Parser<T>, options?: Options): Promise<T>
   function request(path: string, schema: null, options?: Options): Promise<void>
@@ -103,14 +208,7 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
 
     const { status, requestId } = response
     if (status < 200 || status >= 300) {
-      let body: unknown
-      try { body = parseBody(response.body) } catch { body = null }
-      const parsed = errorSchema.safeParse(body)
-      const error = parsed.success ? parsed.data.error : undefined
-      if (error && isServerErrorCode(error.code) && serverErrors[error.code].status === status) {
-        throw new ApiError(status, error.code, error.requestId || requestId, error.code === 'invalid_input' ? error.fields : undefined)
-      }
-      throw new ApiError(status, 'request_failed', requestId ?? error?.requestId)
+      rejectResponse(response)
     }
     if (schema === null) {
       if (status !== 204) throw new ApiError(status, 'invalid_response', requestId)
@@ -122,6 +220,10 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
 
   return {
     request,
+    computeOverview: (signal?: AbortSignal) => request('/compute', computeOverviewSchema, { signal }),
+    createComputeNode: (body: ComputeCreate, csrf: string) => request('/compute/nodes', computeCreatedSchema, { method: 'POST', body, csrf }),
+    changeComputeNode: (id: string, body: ComputeAction, csrf: string) =>
+      request('/compute/nodes/' + encodeURIComponent(id) + '/action', computeNodeSchema, { method: 'POST', body, csrf }),
     paymentChannelStatus: (signal?: AbortSignal) => request('/rental/payment-channel', paymentChannelStatusSchema, { signal }),
     paymentRuntime: (signal?: AbortSignal) => request('/rental/payment-channel/runtime', paymentRuntimeSchema, { signal }),
     changePaymentRuntime: (body: PaymentRuntimeAction, csrf: string) => request('/rental/payment-channel/runtime', paymentRuntimeSchema, { method:'POST', body, csrf }),
@@ -144,6 +246,10 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     updateProfile: (body: Profile, csrf: string) => request('/auth/profile', sessionSchema, { method: 'PUT', body, csrf }),
     changePassword: (body: PasswordChange, csrf: string) => request('/auth/password', null, { method: 'PUT', body, csrf }),
     logout: (csrf: string) => request('/auth/logout', null, { method: 'POST', csrf }),
+    getVoiceSettings: (signal?: AbortSignal) => request('/voice/settings', voiceSettingsSchema, { signal }),
+    saveVoiceSettings: (body: VoiceSettingsInput, csrf: string) => request('/voice/settings', voiceSettingsSchema, { method: 'PUT', body, csrf }),
+    probeVoiceService: (body: VoiceProbeInput, csrf: string) => request('/voice/settings/probe', voiceProbeResultSchema, { method: 'POST', body, csrf }),
+    listVoiceUsage: (query: VoiceUsageQuery, signal?: AbortSignal) => request('/voice/usage?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), voiceUsageListSchema, { signal }),
     listDevices: (query: DeviceListQuery, signal?: AbortSignal) => request('/devices?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), deviceListSchema, { signal }),
     getDevice: (id: string, signal?: AbortSignal) => request('/devices/' + encodeURIComponent(id), deviceSchema, { signal }),
     createDevice: (body: DeviceCreate, csrf: string) => request('/devices', deviceSchema, { method: 'POST', body, csrf }),
@@ -187,6 +293,8 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     getRentalOrder: (id: string, signal?: AbortSignal) => request('/rental/orders/' + encodeURIComponent(id), rentalOrderSchema, { signal }),
     reconcileNativeOrder: (id: string, close: boolean, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/reconcile', rentalOrderSchema, { method: 'POST', csrf, body: { close } }),
     closeRentalOrder: (id: string, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/close', rentalOrderSchema, { method: 'POST', csrf }),
+    listSosEvents: (query: SosListQuery, signal?: AbortSignal) => request('/sos?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), sosListSchema, { signal }),
+    handleSosEvent: (receiptId: string, csrf: string) => request('/sos/' + encodeURIComponent(receiptId) + '/handle', handledSosRecordSchema, { method: 'POST', csrf }),
     listRentalLeases: (query: RentalLeaseListQuery, signal?: AbortSignal) => request('/rental/leases?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalLeaseListSchema, { signal }),
     listRecords: (page: number, pageSize: number, signal?: AbortSignal) => request('/records?page=' + page + '&pageSize=' + pageSize, recordListSchema, { signal }),
     saveRecord: (body: RecordInput, csrf: string, id?: string) => request(id ? '/records/' + encodeURIComponent(id) : '/records', recordSchema, { method: id ? 'PUT' : 'POST', body, csrf }),

@@ -33,6 +33,13 @@ assert.deepEqual(sample, {
 await assert.rejects(inspectApk(join(fixture, 'broken.apk'), validationConfig), ApkValidationError)
 console.log('BCM_APP_OPS_APK_TOOLS=PASS')
 if (process.argv[3] === '--apk-only') process.exit(0)
+if (!process.argv[3]) {
+  const result = spawnSync(process.execPath, [join(root, 'verification/verify-compute.mjs')], {
+    cwd: root, timeout: 30_000, stdio: 'inherit',
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP },
+  })
+  assert.equal(result.status, 0, 'Packaged compute checks failed')
+}
 const dir = mkdtempSync(join(tmpdir(), 'jianqu-package-'))
 const listener = createServer()
 await new Promise((ok, fail) => { listener.once('error', fail); listener.listen(0, '127.0.0.1', ok) })
@@ -91,6 +98,11 @@ try {
   const csrf = (await login.json()).csrfToken
   assert(typeof csrf === 'string' && csrf.length > 0)
   const auth = { cookie, origin, 'x-csrf-token': csrf }
+  assert.equal((await fetch(base + '/compute')).status, 401)
+  const compute = await fetch(base + '/compute', { headers: { cookie } })
+  assert.equal(compute.status, 200)
+  assert.deepEqual(await compute.json(), { enabled: false, nodes: [], jobs: [] })
+  console.log('BCM_COMPUTE_DEFAULT_DISABLED=PASS')
   const created = await fetch(base + '/app-ops/apps', {
     method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
     body: JSON.stringify({

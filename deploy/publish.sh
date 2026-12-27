@@ -65,6 +65,11 @@ if [[ "$target" == test ]]; then
     local expected="$1" method="$2" path="$3" origin="$4"
     test "$(curl -sS --max-time 15 -X "$method" -H 'X-Jianqu-Environment: TEST' -o /dev/null -w '%{http_code}' "https://$origin$path")" = "$expected"
   }
+  probe 401 GET /api/compute "$admin"
+  probe 404 GET /api/compute "$device"
+  curl -fsS --max-time 20 "https://$admin/compute" > "$RUNNER_TEMP/bcm-compute.html"
+  cmp -s "$RUNNER_TEMP/bcm-index.html" "$RUNNER_TEMP/bcm-compute.html"
+  echo BCM_COMPUTE_INGRESS_ISOLATION=PASS
   probe 401 GET /api/device/v1/rental-plans "$device"
   probe 401 POST /api/device/v1/rental-orders "$device"
   probe 401 GET "/api/device/v1/rental-orders/$sample" "$device"

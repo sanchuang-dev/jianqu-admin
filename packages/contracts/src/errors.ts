@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 /** Stable public error codes. HTTP status and safe copy have one source. */
 export const serverErrors = {
+  compute_unavailable: { status: 503, message: 'Compute unavailable', label: '计算节点未启用或没有可用端口' },
   invalid_input: { status: 400, message: 'Invalid input', label: '输入内容无效' },
   apk_tools_unavailable: { status: 503, message: 'APK validation tools unavailable', label: 'APK 校验服务暂不可用' },
   apk_invalid: { status: 400, message: 'APK validation failed', label: 'APK 文件无效或与档案不匹配' },
@@ -16,6 +17,12 @@ export const serverErrors = {
   pairing_code_invalid: { status: 401, message: 'Pairing code invalid', label: '配对码无效，请联系运营人员确认' },
   device_credential_invalid: { status: 401, message: 'Device credential invalid', label: '设备凭证无效' },
   device_credential_revoked: { status: 403, message: 'Device credential revoked', label: '设备凭证已撤销' },
+  voice_lease_required: { status: 403, message: 'Active rental required', label: '语音对话需要有效租约' },
+  voice_unavailable: { status: 503, message: 'Voice service unavailable', label: '语音服务暂未启用' },
+  voice_generation_failed: { status: 502, message: 'Voice generation failed', label: '回答没有完整生成，请再试一次' },
+  voice_transcription_failed: { status: 502, message: 'Speech recognition failed', label: '语音识别失败，请再试一次' },
+  voice_synthesis_failed: { status: 502, message: 'Speech synthesis failed', label: '语音合成中断，请再试一次' },
+  voice_timeout: { status: 504, message: 'Voice request timed out', label: '语音服务响应超时' },
   device_disabled: { status: 403, message: 'Device disabled', label: '设备已停用' },
   environment_mismatch: { status: 409, message: 'Environment mismatch', label: '设备环境不匹配' },
   conflict: { status: 409, message: 'State conflict', label: '数据状态已变化，请刷新后重试' },

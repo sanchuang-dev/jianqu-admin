@@ -127,6 +127,62 @@
       "when": 1795730000017,
       "tag": "0017_app_ops_distributions",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1795730000018,
+      "tag": "0018_sos_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1795730000019,
+      "tag": "0019_sos_handling",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1795730000020,
+      "tag": "0020_voice_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1795730000021,
+      "tag": "0021_voice_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1795730000022,
+      "tag": "0022_terminal_type",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1795730000023,
+      "tag": "0023_voice_transcription",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1795730000024,
+      "tag": "0024_compute_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1795730000025,
+      "tag": "0025_compute_nodes",
+      "breakpoints": true
     }
   ]
 }

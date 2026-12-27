@@ -2,6 +2,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { readFileSync } from 'node:fs'
+import { loadVoiceConfig } from './voice/config.js'
 import { loadLicenseSigningKey } from './devices/license-key.js'
 import { loadNativeCredentials } from './wechat-pay/credentials.js'
 const ports = z.object({ api: z.number().int().min(1).max(65535), admin: z.number().int().min(1).max(65535), web: z.number().int().min(1).max(65535).optional() }).parse(JSON.parse(readFileSync(new URL('../../../dev-ports.json', import.meta.url), 'utf8')))
@@ -16,6 +17,7 @@ const envSchema = z.object({
   DEVICE_API_ENV: z.enum(['TEST','PROD']).optional(),
   DEVICE_DB_ID: z.uuid().optional(),
   DEVICE_PAIRING_KEY: z.string().regex(/^[a-fA-F0-9]{64}$/).optional(),
+  VOICE_CONFIG_FILE: z.string().min(1).optional(),
   DEVICE_LICENSE_PRIVATE_KEY_FILE: z.string().min(1).optional(),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   RENTAL_WECHAT_MANAGED: z.enum(['0', '1']).default('0'),
@@ -66,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const deviceLicenseSigningKey = parsed.DEVICE_LICENSE_PRIVATE_KEY_FILE ? loadLicenseSigningKey(parsed.DEVICE_LICENSE_PRIVATE_KEY_FILE) : null
   const metadata = z.object({ version: z.string().optional() }).parse(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')))
   const launcherPackage = deviceBinding ? (deviceBinding.environment === 'TEST' ? 'cn.sanchuang.jianqu.test' : 'cn.sanchuang.jianqu') : null
-  return { deviceBinding, devicePairingKey, deviceLicenseSigningKey, managedNative, candidateKeyFile: parsed.RENTAL_WECHAT_CANDIDATE_KEY_FILE ?? null, nativeCredentials, nativeEnabled, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000, rentalTestSimulated: parsed.RENTAL_TEST_SIMULATED === '1', rentalOrderTtlMs: parsed.RENTAL_ORDER_TTL_MINUTES * 60000, appOpsStorageDir, appOpsBuildToolsDir, appOpsJavaPath, launcherPackage, launcherSignerSha256: parsed.APP_OPS_LAUNCHER_SIGNER_SHA256 ?? null }
+  const voice = parsed.VOICE_CONFIG_FILE ? loadVoiceConfig(parsed.VOICE_CONFIG_FILE, devicePairingKey ? deviceBinding?.environment : undefined) : null
+  return { voice, deviceBinding, devicePairingKey, deviceLicenseSigningKey, managedNative, candidateKeyFile: parsed.RENTAL_WECHAT_CANDIDATE_KEY_FILE ?? null, nativeCredentials, nativeEnabled, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000, rentalTestSimulated: parsed.RENTAL_TEST_SIMULATED === '1', rentalOrderTtlMs: parsed.RENTAL_ORDER_TTL_MINUTES * 60000, appOpsStorageDir, appOpsBuildToolsDir, appOpsJavaPath, launcherPackage, launcherSignerSha256: parsed.APP_OPS_LAUNCHER_SIGNER_SHA256 ?? null }
 }
 export type Config = ReturnType<typeof loadConfig>
