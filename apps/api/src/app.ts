@@ -18,7 +18,7 @@ import {taskAdminRoutes} from './app-ops/task-admin-routes.js'
 import {taskDeviceRoutes} from './app-ops/task-device-routes.js'
 import { voiceUsageRoutes } from './voice/usage-routes.js'
 import { voiceSettingsRoutes } from './voice/settings-routes.js'
-import { voiceRoutes } from './voice/routes.js'
+import { voiceRoutes, xiaonuanRoutes } from './voice/routes.js'
 import { rentalAdminRoutes } from './rental/routes.js'
 import { rentalDeviceRoutes } from './rental/device-routes.js'
 import { accountRoutes } from './accounts/routes.js'
@@ -93,6 +93,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/voice/settings', voiceSettingsRoutes(db, config, run))
   app.route('/voice', voiceUsageRoutes(db))
   app.route('/device/v1/voice', voiceRoutes(db, config, run))
+  app.route('/device/v1/xiaonuan', xiaonuanRoutes(db, config))
   app.route('/device/v1', rentalDeviceRoutes(db,config,run,coordinator,runtime))
   // Hono dispatches HEAD as GET; the request method still distinguishes the safe probe.
   app.get('/payments/wechat/notify', c => {

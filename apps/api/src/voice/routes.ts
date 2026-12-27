@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono'
 import { stream } from 'hono/streaming'
-import { deviceTokenSchema, maxTranscriptionBytes, transcriptionResultSchema, voiceEventSchema, voiceTurnSchema, type VoiceEvent } from '@starter/contracts'
+import { deviceTokenSchema, xiaonuanConfigSchema, xiaonuanVoicePath, maxTranscriptionBytes, transcriptionResultSchema, voiceEventSchema, voiceTurnSchema, type VoiceEvent } from '@starter/contracts'
 import type { Config } from '../config.js'
 import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
@@ -14,6 +14,29 @@ import { runTurn, SynthesisError } from './turn.js'
 
 function deviceToken(c: Context<Env>) {
   return deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization') ?? '')?.[1])
+}
+
+export function xiaonuanRoutes(db: Database, config: Config) {
+  const routes = new Hono<Env>()
+  routes.get('/config', async c => {
+    if (!config.deviceBinding) return fail(c, 'not_found')
+    const token = deviceToken(c)
+    if (!token.success) return fail(c, 'device_credential_invalid')
+    const access = await admission(db, config.deviceBinding, token.data)
+    if (!access.ok) return fail(c, access.code)
+    const { deviceId, environment, serverTime, accessState } = access.value
+    const { terminalType, selected } = await deviceSelection(db, deviceId)
+    if (terminalType !== 'esp32') return fail(c, 'forbidden')
+
+    // Configuration is a hint for the next connection, never a lease or a health check.
+    const voice = config.voice && resolveVoice(config.voice, selected)
+    const enabled = accessState === 'ACTIVE' && !!voice?.speech && !!transcriptionById(config.voice, selected?.transcriptionId)
+    return c.json(xiaonuanConfigSchema.parse({
+      deviceId, environment, serverTime, revision: selected?.revision ?? 0,
+      voice: { enabled, path: xiaonuanVoicePath },
+    }))
+  })
+  return routes
 }
 
 export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>) {
@@ -34,7 +57,7 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
       if (!access.ok) return access
       const { deviceId, accessState, leaseExpiresAt } = access.value
       if (accessState !== 'ACTIVE' || !leaseExpiresAt) return { ok: false, code: 'voice_lease_required' } as const
-      const selected = config.voice && await deviceSelection(db, deviceId)
+      const selected = config.voice && (await deviceSelection(db, deviceId)).selected
       return { ok: true, value: { ...access.value, leaseExpiresAt, selected } } as const
     })
   }

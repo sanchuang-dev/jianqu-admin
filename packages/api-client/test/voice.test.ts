@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { streamVoiceTurn, transcribeVoice, type DeviceStreamTransport } from '../src/index.js'
+import { getXiaonuanConfig, streamVoiceTurn, transcribeVoice, type DeviceStreamTransport } from '../src/index.js'
 
 const requestId = randomUUID()
 const identity = { deviceId: randomUUID(), deviceToken: randomBytes(32).toString('base64url'), serverTime: Date.now(), environment: 'TEST' as const }
@@ -12,6 +12,26 @@ const input = { text: '听见了吗？', speak: true }
 const headers = { 'content-type': 'application/x-ndjson; charset=utf-8', 'x-request-id': requestId }
 const line = (body: object) => JSON.stringify(body) + '\n'
 const response = (...events: object[]) => new Response(events.map(line).join(''), { headers })
+
+it('checks the Xiaonuan configuration against the enrolled device and fixed relative path', async () => {
+  const data = {
+    deviceId: identity.deviceId, environment: identity.environment, serverTime: Date.now(), revision: 0,
+    voice: { enabled: false, path: '/api/device/v1/xiaonuan/ws' },
+  }
+  const transport = vi.fn<DeviceStreamTransport>(async () => Response.json(data))
+  await expect(getXiaonuanConfig(transport, identity)).resolves.toEqual(data)
+  expect(transport.mock.calls[0]![0]).toMatchObject({
+    url: '/api/device/v1/xiaonuan/config', method: 'GET', redirect: 'error', credentials: 'omit',
+    headers: { 'X-Jianqu-Environment': 'TEST', Authorization: 'Bearer ' + identity.deviceToken },
+  })
+  for (const change of [
+    { environment: 'PROD' }, { deviceId: randomUUID() }, { revision: -1 }, { revision: 2 ** 53 },
+    { deviceToken: identity.deviceToken }, { voice: { enabled: true, path: 'wss://invalid.example/ws' } },
+  ]) {
+    await expect(getXiaonuanConfig(async () => Response.json({ ...data, ...change }), identity))
+      .rejects.toMatchObject({ code: 'invalid_response' })
+  }
+})
 
 describe('device streaming client', () => {
   it('checks server and device, handles byte boundaries, and commits only on done', async () => {

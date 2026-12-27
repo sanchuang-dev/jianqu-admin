@@ -3,7 +3,7 @@ import {
   sosListSchema, handledSosRecordSchema, type SosListQuery,
   voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
   voiceUsageListSchema, type VoiceUsageQuery,
-  deviceEnrollSchema, maxTranscriptionBytes, transcriptionResultSchema, voiceTurnSchema, type VoiceTurn,
+  deviceEnrollSchema, xiaonuanConfigSchema, maxTranscriptionBytes, transcriptionResultSchema, voiceTurnSchema, type VoiceTurn,
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
@@ -112,6 +112,38 @@ export type DeviceStreamTransport = (request: TransportRequest & {
   redirect: 'error'; credentials: 'omit'
 }) => Promise<Response>
 
+async function deviceJson<T>(transport: DeviceStreamTransport, request: TransportRequest, parse: (body: unknown) => T) {
+  const response = await transport({ ...request, redirect: 'error', credentials: 'omit' })
+  const requestId = response.headers.get('x-request-id') ?? undefined
+  if (response.status !== 200) rejectResponse({ status: response.status, requestId, body: await response.text() })
+  if (response.redirected || response.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+    throw new ApiError(200, 'invalid_response', requestId)
+  }
+  try {
+    return parse(await response.json())
+  } catch (error) {
+    if (isCanceled(error)) throw error
+    throw new ApiError(200, 'invalid_response', requestId)
+  }
+}
+
+export async function getXiaonuanConfig(
+  transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>, signal?: AbortSignal,
+) {
+  if (!deviceEnrollSchema.safeParse(identity).success) throw new ApiError(0, 'device_credential_invalid')
+  return send(request => deviceJson(transport, request, body => {
+    const data = xiaonuanConfigSchema.parse(body)
+    if (data.deviceId !== identity.deviceId || data.environment !== identity.environment) throw new Error('Device mismatch')
+    return data
+  }), {
+    url: '/api/device/v1/xiaonuan/config', method: 'GET',
+    headers: {
+      'X-Jianqu-Environment': identity.environment, Authorization: 'Bearer ' + identity.deviceToken,
+      Accept: 'application/json', 'Cache-Control': 'no-store',
+    },
+  }, signal, 15000)
+}
+
 export async function transcribeVoice(
   transport: DeviceStreamTransport, identity: ReturnType<typeof deviceEnrollSchema.parse>,
   pcm: Uint8Array, signal?: AbortSignal,
@@ -120,20 +152,7 @@ export async function transcribeVoice(
   if (!pcm.byteLength || pcm.byteLength % 2 || pcm.byteLength > maxTranscriptionBytes) {
     throw new ApiError(0, 'invalid_input')
   }
-  return send(async request => {
-    const response = await transport({ ...request, redirect: 'error', credentials: 'omit' })
-    const requestId = response.headers.get('x-request-id') ?? undefined
-    if (response.status !== 200) rejectResponse({ status: response.status, requestId, body: await response.text() })
-    if (response.redirected || response.headers.get('content-type')?.split(';')[0] !== 'application/json') {
-      throw new ApiError(200, 'invalid_response', requestId)
-    }
-    try {
-      return transcriptionResultSchema.parse(await response.json()).text
-    } catch (error) {
-      if (isCanceled(error)) throw error
-      throw new ApiError(200, 'invalid_response', requestId)
-    }
-  }, {
+  return send(request => deviceJson(transport, request, body => transcriptionResultSchema.parse(body).text), {
     url: '/api/device/v1/voice/transcribe', method: 'POST', body: new Uint8Array(pcm),
     headers: {
       'X-Jianqu-Environment': identity.environment, Authorization: 'Bearer ' + identity.deviceToken,

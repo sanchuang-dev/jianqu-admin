@@ -18,9 +18,10 @@ export async function readSelection(db: Database) {
 // Join the registered device and the policy in one snapshot. An omitted field inherits.
 // An explicit null disables the service and must never fall back to the shared provider.
 export async function deviceSelection(db: Database, deviceId: string) {
-  const [row] = await db.select({ settings: voiceSettings, type: devices.terminalType })
-    .from(voiceSettings).innerJoin(devices, eq(devices.id, deviceId)).limit(1)
-  if (!row) return null
+  const [row] = await db.select({ settings: voiceSettings, terminalType: devices.terminalType })
+    .from(devices).leftJoin(voiceSettings, eq(voiceSettings.singleton, 1)).where(eq(devices.id, deviceId)).limit(1)
+  const terminalType = row?.terminalType ?? null
+  if (!row?.settings) return { terminalType, selected: null }
   const { overrides, ...defaults } = selection(row.settings)
-  return { ...defaults, ...(row.type && overrides?.[row.type]) }
+  return { terminalType, selected: { ...defaults, ...(terminalType && overrides?.[terminalType]) } }
 }

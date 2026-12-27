@@ -18,6 +18,12 @@ const pairingCode = z.string().max(64).transform(s=>s.replace(/[\s-]/g,'').toUpp
 export const deviceTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const deviceEnrollInputSchema = z.object({pairingCode,installationId:z.uuidv4()}).strict()
 export const deviceEnrollSchema = z.object({deviceId:z.uuid(),deviceToken:deviceTokenSchema,environment:deviceEnvironmentSchema,serverTime:epoch}).strict()
+export const xiaonuanVoicePath = '/api/device/v1/xiaonuan/ws'
+export const xiaonuanConfigSchema = deviceEnrollSchema.omit({ deviceToken: true }).extend({
+  revision: epoch,
+  voice: z.strictObject({ enabled: z.boolean(), path: z.literal(xiaonuanVoicePath) }),
+})
+export type XiaonuanConfig = z.infer<typeof xiaonuanConfigSchema>
 export const deviceAdmissionSchema = z.object({deviceId:z.uuid(),environment:deviceEnvironmentSchema,accessState:z.enum(['NOT_RENTED','ACTIVE','EXPIRED']),serverTime:epoch,leaseExpiresAt:epoch.nullable(),revision:epoch}).strict().refine(v=>v.accessState==='NOT_RENTED'?v.leaseExpiresAt===null:v.leaseExpiresAt!==null&&(v.accessState==='ACTIVE'?v.leaseExpiresAt>v.serverTime:v.leaseExpiresAt<=v.serverTime))
 export const devicePairingSchema = z.object({pairingCode:z.string().regex(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}(?:-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}){2}$/),expiresAt:epoch}).strict()
 export const deviceSchema = z.object({
