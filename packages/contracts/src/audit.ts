@@ -41,7 +41,7 @@ export const auditDetailsSchema = z.object({
   terminalType: terminalTypeSchema.nullable().optional(),
   listed: z.boolean().optional(),
   revision: z.int().positive().optional(),
-  kind: z.enum(['chat', 'speech']).optional(),
+  kind: z.enum(['chat', 'speech', 'transcription']).optional(),
   reachable: z.boolean().optional(),
   versionStatus: z.enum(['STAGED', 'APPROVED', 'WITHDRAWN']).optional(),
 }).strict()

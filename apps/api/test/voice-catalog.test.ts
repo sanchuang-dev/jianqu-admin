@@ -62,6 +62,17 @@ it('selects each service independently without reusing stale credentials or pric
   }
 })
 
+it('exposes only the transcription label and ID and enforces the same endpoint restrictions', () => {
+  const option = { id: 'rec', label: '识别', transcription: endpoint('https://rec.invalid/transcribe') }
+  const voice = read({ ...original, transcriptionOptions: [option] })
+  expect(serviceCatalog(voice).transcriptions).toEqual([{ id: 'rec', label: '识别' }])
+  expect(serviceUrl(voice, 'transcription', 'rec')).toBe(option.transcription.url)
+  expect(serviceUrl(voice, 'transcription', 'default')).toBeUndefined()
+  expect(() => read({ ...original, transcriptionOptions: [option, option] })).toThrow()
+  expect(() => read({ provider: 'local', model: 'test', chat: endpoint('https://127.0.0.1/chat/completions'),
+    transcriptionOptions: [option] })).toThrow()
+})
+
 it('validates every choice and every pairing with a local chat at startup', () => {
   for (const extra of [
     { chatOptions: [chat, chat] }, { speechOptions: [speech, speech] },

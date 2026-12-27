@@ -49,6 +49,7 @@ describe('voice service settings', () => {
   it('keeps probes separate from activation and clears results on selection change', async () => {
     const { save, probe } = setup()
     await screen.findByText('合成乙')
+    expect(screen.queryByText('语音识别')).toBeNull()
     fireEvent.click(await screen.findByRole('button', { name: '检测合成连接' }))
     await screen.findByText(/HTTPS 连接成功/)
     expect(probe).toHaveBeenCalledExactlyOnceWith({ kind: 'speech', id: 'speech-a' }, csrfToken)
@@ -118,5 +119,40 @@ describe('voice service settings', () => {
     expect(save).toHaveBeenCalledExactlyOnceWith({
       revision: 3, chatId: null, speechId: 'speech-a', overrides: {},
     }, csrfToken)
+  })
+
+  it('starts transcription off when omitted and supports a separate device override and probe', async () => {
+    const { save, probe } = setup({
+      ...settings, transcriptions: [{ id: 'asr-a', label: '识别甲' }, { id: 'asr-b', label: '识别乙' }],
+    })
+    await screen.findByText('语音识别')
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /关闭识别/ }).checked).toBe(true)
+    expect(screen.queryByRole('button', { name: '检测识别连接' })).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: '识别甲' }))
+    await screen.findByText('尚未保存')
+    fireEvent.click(screen.getByRole('radio', { name: '实体小暖' }))
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /继承默认识别.*识别甲/ }).checked).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: '识别乙' }))
+    await screen.findByText('默认、实体小暖')
+    fireEvent.click(screen.getByRole('button', { name: '检测识别连接' }))
+    await screen.findByText(/HTTPS 连接成功/)
+    expect(probe).toHaveBeenCalledExactlyOnceWith({ kind: 'transcription', id: 'asr-b' }, csrfToken)
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({
+      revision: 3, chatId: 'chat-a', speechId: 'speech-a', transcriptionId: 'asr-a',
+      overrides: { esp32: { transcriptionId: 'asr-b' } },
+    }, csrfToken))
+  })
+
+  it('lets an admin switch off a retired transcription reference even with no catalog', async () => {
+    const { save } = setup({ ...settings, transcriptionId: 'retired' })
+    await screen.findByText('默认 · 语音识别')
+    fireEvent.click(screen.getByRole('radio', { name: /关闭识别/ }))
+    await waitFor(() => expect(screen.queryByText('默认 · 语音识别')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({
+      revision: 3, chatId: 'chat-a', speechId: 'speech-a', transcriptionId: null,
+    }, csrfToken))
   })
 })

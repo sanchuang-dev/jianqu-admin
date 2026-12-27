@@ -333,6 +333,7 @@ export const voiceUsage = sqliteTable('voice_usage', {
   ttsCompleted: integer('tts_completed').notNull(),
   ttsChars: integer('tts_chars').notNull(),
   pcmBytes: integer('pcm_bytes').notNull(),
+  sttBytes: integer('stt_bytes'),
 }, table => [
   index('voice_usage_device_started').on(table.deviceId, table.startedAt),
   index('voice_usage_started').on(table.startedAt),
@@ -343,5 +344,6 @@ export const voiceSettings = sqliteTable('voice_settings', {
   revision: integer('revision').notNull(),
   chatId: text('chat_id'),
   speechId: text('speech_id'),
+  transcriptionId: text('transcription_id'),
   overrides: text('overrides').notNull().default('{}'),
 })

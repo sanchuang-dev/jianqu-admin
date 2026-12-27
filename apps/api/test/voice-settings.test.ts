@@ -26,11 +26,11 @@ function services(port = 1) {
   }
 }
 
-function request(f: Fixture, method = 'GET', body?: object, headers: Record<string, string> = f.staff) {
+function request(f: Fixture, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: object, headers: Record<string, string> = f.staff) {
   const route = method === 'POST' ? '/voice/settings/probe' : '/voice/settings'
   return fetch(f.base + route, {
     method, redirect: 'error', headers: { ...headers, 'content-type': 'application/json' },
-    body: body && JSON.stringify(body),
+    ...(method !== 'GET' && body ? { body: JSON.stringify(body) } : {}),
   })
 }
 

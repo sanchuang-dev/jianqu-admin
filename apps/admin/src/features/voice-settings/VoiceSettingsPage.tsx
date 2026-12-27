@@ -8,6 +8,7 @@ import { api, ApiError } from '../../shared/api'
 import { RequestAlert, RequestPageError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
 
 const services = {
+  transcription: { name: '识别', title: '语音识别', field: 'transcriptionId', catalog: 'transcriptions' },
   chat: { name: '对话', title: '对话模型', field: 'chatId', catalog: 'chats' },
   speech: { name: '合成', title: '语音合成', field: 'speechId', catalog: 'speeches' },
 } as const
@@ -20,12 +21,17 @@ const kinds = Object.keys(services) as Kind[]
 // IDs cannot contain '@'. An empty value explicitly disables a service.
 const inherit = '@default'
 
+function hasService(settings: VoiceSettings, kind: Kind) {
+  const { field, catalog } = services[kind]
+  return Boolean(settings[catalog]?.length || settings[field] || Object.values(settings.overrides ?? {}).some(item => item?.[field]))
+}
+
 function selection(settings: VoiceSettings): Draft {
   return Object.fromEntries(scopes.map(scope => {
     const ids = scope === 'default' ? settings : settings.overrides?.[scope]
     return [scope, Object.fromEntries(kinds.map(kind => {
       const value = ids?.[services[kind].field]
-      return [kind, value === undefined ? inherit : value ?? '']
+      return [kind, scope !== 'default' && value === undefined ? inherit : value ?? '']
     }))]
   })) as Draft
 }
@@ -34,7 +40,7 @@ function saveInput(settings: VoiceSettings, draft: Draft): VoiceSettingsInput {
   const overrides: NonNullable<VoiceSettingsInput['overrides']> = {}
   for (const scope of scopes) {
     if (scope === 'default') continue
-    const choices: Partial<Pick<VoiceSettingsInput, 'chatId' | 'speechId'>> = {}
+    const choices: NonNullable<typeof overrides[TerminalType]> = {}
     for (const kind of kinds) {
       const id = draft[scope][kind]
       if (id !== inherit) choices[services[kind].field] = id || null
@@ -44,6 +50,7 @@ function saveInput(settings: VoiceSettings, draft: Draft): VoiceSettingsInput {
   // Omitting overrides preserves the old policy. An empty object clears it.
   return {
     revision: settings.revision, chatId: draft.default.chat || null, speechId: draft.default.speech || null,
+    ...(settings.transcriptionId !== undefined || draft.default.transcription ? { transcriptionId: draft.default.transcription || null } : {}),
     ...(settings.overrides || Object.keys(overrides).length ? { overrides } : {}),
   }
 }
@@ -66,7 +73,7 @@ function ServiceOptions({ kind, scope, settings, active, draft, csrf }: {
   kind: Kind; scope: Scope; settings: VoiceSettings; active: string; draft: Draft; csrf: string
 }) {
   const { title, name, catalog } = services[kind]
-  const options: Array<VoiceSettings['chats' | 'speeches'][number]> = settings[catalog]
+  const options: Array<NonNullable<VoiceSettings[typeof catalog]>[number]> = settings[catalog] ?? []
   const selected = draft[scope][kind]
   const defaultId = draft.default[kind]
   const inherited = defaultId ? options.find(item => item.id === defaultId)?.label ?? '默认选项已失效' : '已关闭'
@@ -96,7 +103,7 @@ function ServiceOptions({ kind, scope, settings, active, draft, csrf }: {
   </Card>
 }
 
-const description = '未分类设备使用默认配置。每种终端可单独选择服务，保存后从下一轮对话生效。'
+const description = '未分类设备使用默认配置。每种终端可单独选择服务，保存后从下一次请求生效。'
 
 function Editor({ settings, session, scope, setScope, busy, save, reload, error }: {
   settings: VoiceSettings; session: Session; scope: Scope; setScope: (scope: Scope) => void
@@ -104,13 +111,14 @@ function Editor({ settings, session, scope, setScope, busy, save, reload, error 
 }) {
   const { modal } = App.useApp()
   const [form] = Form.useForm<Draft>()
+  const visible = kinds.filter(kind => kind !== 'transcription' || hasService(settings, kind))
   const initial = selection(settings)
   const draft: Draft = Form.useWatch([], { form, preserve: true }) ?? initial
   const changed = scopes.filter(target => kinds.some(kind => draft[target][kind] !== initial[target][kind]))
   const missing = scopes.flatMap(target => kinds.flatMap(kind => {
     const id = draft[target][kind]
     const { title, catalog } = services[kind]
-    return id && id !== inherit && !settings[catalog].some(option => option.id === id) ? [labels[target] + ' · ' + title] : []
+    return id && id !== inherit && !settings[catalog]?.some(option => option.id === id) ? [labels[target] + ' · ' + title] : []
   }))
   const canSave = !busy && changed.length > 0 && !missing.length
   const refresh = () => {
@@ -130,7 +138,7 @@ function Editor({ settings, session, scope, setScope, busy, save, reload, error 
           options={scopes.map(value => ({ value, label: labels[value] }))} />
         {missing.length > 0 && <Alert type="warning" showIcon title="原选项已失效，请重新选择或关闭。" description={missing.join('、')} />}
         <Row gutter={[16, 16]}>
-          {kinds.map(kind => <Col xs={24} lg={12} key={scope + kind}>
+          {visible.map(kind => <Col xs={24} lg={24 / visible.length} key={scope + kind}>
             <ServiceOptions kind={kind} scope={scope} settings={settings} active={initial[scope][kind]} draft={draft} csrf={session.csrfToken} />
           </Col>)}
         </Row>
@@ -172,7 +180,7 @@ export function VoiceSettingsPage({ session }: { session: Session }) {
   const current = query.data
   if (!current && query.isError) return <RequestPageError error={query.error} onRetry={reload} />
   const busy = query.isFetching || guard.pending
-  if (!current || (!current.chats.length && !current.speeches.length && !current.chatId && !current.speechId && !Object.keys(current.overrides ?? {}).length)) {
+  if (!current || !kinds.some(kind => hasService(current, kind))) {
     return <div className="page">
       <PageHeader title="语音服务" description={description} extra={<Button onClick={reload} disabled={busy}>重新加载</Button>} />
       <RequestAlert error={query.error} />

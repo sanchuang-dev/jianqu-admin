@@ -27,7 +27,7 @@ function Outcome({ value }: { value: AuditEvent['outcome'] }) {
 function summary(row: AuditEvent) {
   const { kind, reachable, revision } = row.details
   if (row.action === 'voice.probe' && kind && reachable !== undefined) {
-    return (kind === 'chat' ? '对话模型' : '语音合成') + (reachable ? ' TLS 探测通过' : ' TLS 探测未通过')
+    return ({ chat: '对话模型', speech: '语音合成', transcription: '语音识别' }[kind]) + (reachable ? ' TLS 探测通过' : ' TLS 探测未通过')
   }
   if (row.action === 'voice.settings_save' && revision !== undefined) return '服务配置版本 ' + revision
   return [

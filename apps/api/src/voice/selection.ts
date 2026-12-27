@@ -3,10 +3,11 @@ import { voiceOverridesSchema, type VoiceSettingsInput } from '@starter/contract
 import type { Database } from '../db/client.js'
 import { devices, voiceSettings } from '../db/schema.js'
 
-function selection(row: typeof voiceSettings.$inferSelect): VoiceSettingsInput {
+export function selection(row: typeof voiceSettings.$inferSelect): VoiceSettingsInput {
   const { revision, chatId, speechId } = row
   const overrides = voiceOverridesSchema.parse(JSON.parse(row.overrides))
-  return { revision, chatId, speechId, ...(Object.keys(overrides).length ? { overrides } : {}) }
+  return { revision, chatId, speechId, ...(row.transcriptionId ? { transcriptionId: row.transcriptionId } : {}),
+    ...(Object.keys(overrides).length ? { overrides } : {}) }
 }
 
 export async function readSelection(db: Database) {

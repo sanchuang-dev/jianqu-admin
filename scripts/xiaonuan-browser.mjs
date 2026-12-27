@@ -23,6 +23,7 @@ export async function startVoiceFixture(directory, env) {
     env.NODE_EXTRA_CA_CERTS = cert
     writeFileSync(env.VOICE_CONFIG_FILE, JSON.stringify({
       provider: 'local', model: 'test-only', chat: endpoint('/chat/completions'), speech: endpoint('/speak'),
+      transcriptionOptions: [{ id: 'rec', label: '回环识别', transcription: endpoint('/transcribe') }],
       speechOptions: [{ id: 'lab', label: '备用合成', speech: endpoint('/other') }],
     }), { mode: 0o600 })
     return server
@@ -41,6 +42,14 @@ export async function seedXiaonuan(db) {
   })
   await db.insert(sosEvents).values({
     receiptId: randomUUID(), deviceId, eventId: randomUUID(), source: 'screen', receivedAt: now,
+  })
+  const second = randomUUID()
+  await db.insert(devices).values({
+    id: second, assetCode: 'XN-STT-02', displayName: '仅识别样机', createdAt: now, updatedAt: now,
+  })
+  await db.insert(voiceUsage).values({
+    requestId: randomUUID(), deviceId: second, startedAt: now, outcome: 'failed', sttBytes: 32000,
+    ttsCalls: 0, ttsCompleted: 0, ttsChars: 0, pcmBytes: 0,
   })
   await db.insert(voiceUsage).values([
     { requestId: randomUUID(), deviceId, startedAt: now, outcome: 'completed', ttsCalls: 2, ttsCompleted: 2, ttsChars: 18, pcmBytes: 176400 },
@@ -79,6 +88,9 @@ export async function checkXiaonuan(origin, password) {
     await expect(operator.getByRole('dialog').getByText('smoke-admin')).toBeVisible()
     await expect(operator.getByRole('dialog')).toBeInViewport()
     await admin.goto(origin + '/xiaonuan/usage')
+    const sttRow = admin.getByRole('row').filter({ hasText: 'XN-STT-02' })
+    await expect(sttRow.getByText('1.00 秒', { exact: true })).toBeVisible()
+    await expect(sttRow.getByText(/调用 1，失败 1，取消 0/)).toBeVisible()
     await expect(admin.getByText('50.0%', { exact: true })).toBeVisible()
     await expect(admin.getByText('2.00 秒', { exact: true })).toBeVisible()
     await expect(admin.getByText('2 / 3', { exact: true })).toBeVisible()
@@ -91,6 +103,8 @@ export async function checkXiaonuan(origin, password) {
     await operator.getByText('卡片', { exact: true }).click()
     await expect(operator.getByText(/请求 23 字符，生成 2.00 秒/)).toBeVisible()
     await expect(operator.getByText(/识别时长未采集/)).toBeVisible()
+    await operator.goto(origin + '/xiaonuan/usage?search=XN-STT')
+    await expect(operator.getByText(/识别输入 1.00 秒/)).toBeVisible()
     await operator.goto(origin + '/xiaonuan/usage?end=2000-01-01')
     await expect(operator.getByText('没有符合筛选条件的记录', { exact: true })).toBeVisible()
     console.log('PASS usage counts, failure denominator, duration, search and date on mobile')
@@ -100,6 +114,9 @@ export async function checkXiaonuan(origin, password) {
     await admin.goto(origin + '/xiaonuan/settings')
     await admin.getByRole('button', { name: '检测合成连接' }).click()
     await expect(admin.getByText(/HTTPS 连接成功/)).toBeVisible()
+    await admin.getByText('回环识别', { exact: true }).click()
+    await admin.getByRole('button', { name: '检测识别连接' }).click()
+    await expect(admin.getByText(/HTTPS 连接成功/)).toHaveCount(2)
     await admin.getByText('备用合成', { exact: true }).click()
     await admin.getByRole('button', { name: '保存配置' }).click()
     await expect(admin.getByText('语音服务配置已保存')).toBeVisible()
@@ -107,11 +124,12 @@ export async function checkXiaonuan(origin, password) {
     await admin.setViewportSize(narrow)
     await admin.reload()
     await expect(admin.getByRole('radio', { name: /备用合成/ })).toBeChecked()
+    await expect(admin.getByRole('radio', { name: /回环识别/ })).toBeChecked()
     await admin.getByText('关闭合成', { exact: true }).click()
     await admin.getByRole('button', { name: '保存配置' }).click()
     await expect(admin.getByText('语音服务配置已保存')).toBeVisible()
     const settings = await (await admin.request.get(origin + '/api/voice/settings')).json()
-    expect(settings).toMatchObject({ chatId: 'default', speechId: null, revision: 2 })
+    expect(settings).toMatchObject({ chatId: 'default', speechId: null, transcriptionId: 'rec', revision: 2 })
     expect(JSON.stringify(settings)).not.toMatch(/https:|127\.0\.0\.1|"key"/)
     console.log('PASS settings TLS, switch, mobile reload and disable, operator denied')
     await admin.getByText('实体小暖', { exact: true }).click({ timeout: 6000 })
@@ -130,7 +148,7 @@ export async function checkXiaonuan(origin, password) {
     await admin.getByText('实体小暖', { exact: true }).click({ timeout: 6000 })
     await expect(admin.getByRole('radio', { name: /备用合成/ })).toBeChecked()
     await admin.getByText(/继承默认合成/).click({ timeout: 6000 })
-    expect(await save(4)).toEqual({})
+    expect(await save(4) ?? {}).toEqual({})
     await admin.setViewportSize({ width: 1440, height: 900 })
     await admin.goto(origin + '/devices?search=XN-TEST-01')
     const row = admin.getByRole('row').filter({ hasText: 'XN-TEST-01' })

@@ -6,7 +6,8 @@ export function serviceCatalog(voice: VoiceConfig | null) {
   const speeches = voice.speech ? [{ id: 'default', label: '默认合成' }] : []
   for (const { id, label, provider, model } of voice.chatOptions ?? []) chats.push({ id, label, provider, model })
   for (const { id, label } of voice.speechOptions ?? []) speeches.push({ id, label })
-  return { chats, speeches }
+  const transcriptions = voice.transcriptionOptions?.map(({ id, label }) => ({ id, label }))
+  return { chats, speeches, ...(transcriptions?.length ? { transcriptions } : {}) }
 }
 
 function chatById(voice: VoiceConfig, id: string) {
@@ -17,8 +18,13 @@ function speechById(voice: VoiceConfig, id: string | null) {
   return id === 'default' ? voice.speech : voice.speechOptions?.find(o => o.id === id)?.speech
 }
 
-export function serviceUrl(voice: VoiceConfig | null, kind: 'chat' | 'speech', id: string) {
+export function transcriptionById(voice: VoiceConfig | null, id: string | null | undefined) {
+  return voice?.transcriptionOptions?.find(option => option.id === id)?.transcription
+}
+
+export function serviceUrl(voice: VoiceConfig | null, kind: 'chat' | 'speech' | 'transcription', id: string) {
   if (!voice) return undefined
+  if (kind === 'transcription') return transcriptionById(voice, id)?.url
   return kind === 'chat' ? chatById(voice, id)?.chat.url : speechById(voice, id)?.url
 }
 

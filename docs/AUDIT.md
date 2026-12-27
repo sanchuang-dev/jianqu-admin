@@ -16,7 +16,7 @@
 
 ## 2. 当前模型与扩展规则
 
-当前接入账户创建/编辑/启停/密码重置，记录增删改，个人资料/密码修改，设备登记、编辑、启停、配对码签发、撤销、设备注册，以及应用档案创建/编辑、APK 版本上传、版本批准/撤回与分发状态变更。注册主体为实际设备 ID（用户名和人员角色为空）；多表成功事件在同一事务显式插入，不复用单行 changes()。[小暖管理](XIAONUAN-ADMIN.md) 接入 sos.handle、voice.settings_save 和 voice.probe。保存记录新版本 revision，检测记录服务类型 kind 和连接结果 reachable。检测操作成功表示执行完毕，是否可达以 reachable 为准。扩展业务时显式注册 action、resourceType 与白名单 details，并保持共享契约、数据库约束与查询 UI 同步。字段语义：
+当前接入账户创建/编辑/启停/密码重置，记录增删改，个人资料/密码修改，设备登记、编辑、启停、配对码签发、撤销、设备注册，以及应用档案创建/编辑、APK 版本上传、版本批准/撤回与分发状态变更。注册主体为实际设备 ID（用户名和人员角色为空）；多表成功事件在同一事务显式插入，不复用单行 changes()。[小暖管理](XIAONUAN-ADMIN.md) 接入 sos.handle、voice.settings_save 和 voice.probe。设备登记和编辑可记录终端类型 terminalType。语音配置保存记录新版本 revision，检测记录服务类型 kind 和连接结果 reachable。检测操作成功表示执行完毕，是否可达以 reachable 为准。扩展业务时显式注册 action、resourceType 与白名单 details，并保持共享契约、数据库约束与查询 UI 同步。字段语义：
 
 - id：稳定唯一标识；occurredAt：UTC epoch 毫秒。
 - actorId、actorUsername、actorRole：实际执行身份及当时的用户名和角色。当前失败记录仅限可识别人员会话；设备注册成功使用真实设备 ID 作为主体、人员用户名和角色为空。无效/未知配对输入、匿名访问、登录尝试和运行日志不纳入此表。

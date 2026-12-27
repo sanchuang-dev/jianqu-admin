@@ -19,6 +19,7 @@ export const serverErrors = {
   voice_lease_required: { status: 403, message: 'Active rental required', label: '语音对话需要有效租约' },
   voice_unavailable: { status: 503, message: 'Voice service unavailable', label: '语音服务暂未启用' },
   voice_generation_failed: { status: 502, message: 'Voice generation failed', label: '回答没有完整生成，请再试一次' },
+  voice_transcription_failed: { status: 502, message: 'Speech recognition failed', label: '语音识别失败，请再试一次' },
   voice_synthesis_failed: { status: 502, message: 'Speech synthesis failed', label: '语音合成中断，请再试一次' },
   voice_timeout: { status: 504, message: 'Voice request timed out', label: '语音服务响应超时' },
   device_disabled: { status: 403, message: 'Device disabled', label: '设备已停用' },

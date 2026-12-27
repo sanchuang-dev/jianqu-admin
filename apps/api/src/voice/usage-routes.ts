@@ -23,15 +23,21 @@ export function voiceUsageRoutes(db: Database) {
     )
     const joined = eq(devices.id, voiceUsage.deviceId)
     const lastAt = max(voiceUsage.startedAt)
+    // A row is an admitted dialogue turn or an independent STT request, never both.
+    const turn = sql`${voiceUsage.sttBytes} is null`
     const [[size], rows] = await db.batch([
       db.select({ total: countDistinct(voiceUsage.deviceId) }).from(voiceUsage)
         .innerJoin(devices, joined).where(where),
       db.select({
         deviceId: devices.id, assetCode: devices.assetCode, displayName: devices.displayName,
-        turns: count(),
-        completed: sql<number>`sum(${voiceUsage.outcome} = 'completed')`,
-        failed: sql<number>`sum(${voiceUsage.outcome} = 'failed')`,
-        cancelled: sql<number>`sum(${voiceUsage.outcome} = 'cancelled')`,
+        turns: sql<number>`count(*) filter (where ${turn})`,
+        completed: sql<number>`count(*) filter (where ${turn} and ${voiceUsage.outcome} = 'completed')`,
+        failed: sql<number>`count(*) filter (where ${turn} and ${voiceUsage.outcome} = 'failed')`,
+        cancelled: sql<number>`count(*) filter (where ${turn} and ${voiceUsage.outcome} = 'cancelled')`,
+        sttCalls: count(voiceUsage.sttBytes),
+        sttBytes: sql<number>`coalesce(sum(${voiceUsage.sttBytes}), 0)`,
+        sttFailed: sql<number>`count(${voiceUsage.sttBytes}) filter (where ${voiceUsage.outcome} = 'failed')`,
+        sttCancelled: sql<number>`count(${voiceUsage.sttBytes}) filter (where ${voiceUsage.outcome} = 'cancelled')`,
         ttsCalls: sql<number>`sum(${voiceUsage.ttsCalls})`,
         ttsCompleted: sql<number>`sum(${voiceUsage.ttsCompleted})`,
         ttsChars: sql<number>`sum(${voiceUsage.ttsChars})`,

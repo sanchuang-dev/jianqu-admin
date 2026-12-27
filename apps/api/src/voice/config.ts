@@ -17,11 +17,13 @@ const chatOption = z.strictObject({
   fenPerMillion: z.strictObject({ input: price, output: price }).optional(),
 })
 const speechOption = z.strictObject({ ...voiceServiceSchema.shape, speech: endpoint })
+const transcriptionOption = z.strictObject({ ...voiceServiceSchema.shape, transcription: endpoint })
 const uniqueIds = (options: { id: string }[]) => new Set(['default', ...options.map(o => o.id)]).size === options.length + 1
 const schema = chatOption.omit({ id: true, label: true }).extend({
   speech: endpoint.optional(),
   chatOptions: z.array(chatOption).max(32).refine(uniqueIds).optional(),
   speechOptions: z.array(speechOption).max(32).refine(uniqueIds).optional(),
+  transcriptionOptions: z.array(transcriptionOption).max(32).refine(uniqueIds).optional(),
 })
 export type VoiceConfig = z.infer<typeof schema>
 
@@ -32,8 +34,9 @@ export function loadVoiceConfig(file: string, environment?: 'TEST' | 'PROD'): Vo
     const config = schema.parse(JSON.parse(readFileSync(file, 'utf8')))
     const localChats = [config, ...(config.chatOptions ?? [])].filter(o => o.provider === 'local')
     if (localChats.length) {
-      // Chat and speech can switch independently. Every speech choice must be safe with local chat.
-      const endpoints = [...localChats.map(o => o.chat), config.speech, ...(config.speechOptions ?? []).map(o => o.speech)]
+      // Any speech endpoint can be paired with a local chat service.
+      const endpoints = [...localChats.map(o => o.chat), config.speech,
+        ...(config.speechOptions ?? []).map(o => o.speech), ...(config.transcriptionOptions ?? []).map(o => o.transcription)]
       if (environment !== 'TEST' || endpoints.some(e => e && new URL(e.url).hostname !== '127.0.0.1')) throw new Error()
     }
     return config

@@ -83,12 +83,13 @@ it('counts admitted text and split speech turns once, without storing content', 
   expect((await terminal(await f.turn({ ...input, speak: false }))).type).toBe('done')
   await vi.waitFor(async () => expect(await list(f)).toMatchObject({ total: 1, rows: [{
     deviceId: f.identity.deviceId, turns: 2, completed: 2, failed: 0, cancelled: 0,
+    sttCalls: 0, sttBytes: 0, sttFailed: 0, sttCancelled: 0,
     ttsCalls: 2, ttsCompleted: 2, ttsChars: 10, pcmBytes: 8,
   }] }))
   expect(calls).toEqual({ chat: 2, tts: 2 })
   await migrateDatabase(f.db)
   const rows = await f.db.execute('select * from voice_usage')
-  expect(rows.columns).toEqual(['request_id', 'device_id', 'started_at', 'outcome', 'tts_calls', 'tts_completed', 'tts_chars', 'pcm_bytes'])
+  expect(rows.columns).toEqual(['request_id', 'device_id', 'started_at', 'outcome', 'tts_calls', 'tts_completed', 'tts_chars', 'pcm_bytes', 'stt_bytes'])
   await expect(f.db.execute('insert into voice_usage select * from voice_usage limit 1')).rejects.toThrow()
 }))
 
@@ -136,11 +137,25 @@ it('groups by device with inclusive dates, literal search and stable pages for o
   const peer = await post('/devices', { assetCode: 'Other_1', displayName: 'Window 5%' })
   const { deviceId } = await peer.json() as { deviceId: string }
   const self = f.identity.deviceId
-  for (const [id, at] of [[deviceId, 4], [self, 4], [self, 3], [self, 2]] as const) {
-    await f.db.execute({ sql: "insert into voice_usage values (?, ?, ?, 'completed', 0, 0, 0, 0)", args: [randomUUID(), id, at] })
+  for (const [id, at, outcome, bytes] of [
+    [deviceId, 4, 'completed', 32000],
+    [self, 4, 'completed', null], [self, 3, 'completed', null], [self, 2, 'failed', null],
+    [self, 4, 'completed', 16000], [self, 3, 'failed', 8000], [self, 3, 'cancelled', 4000], [self, 2, 'failed', 64000],
+  ] as const) {
+    await f.db.execute({
+      sql: `insert into voice_usage (request_id, device_id, started_at, outcome, tts_calls, tts_completed, tts_chars, pcm_bytes, stt_bytes)
+        values (?, ?, ?, ?, 0, 0, 0, 0, ?)`,
+      args: [randomUUID(), id, at, outcome, bytes],
+    })
   }
-  expect((await list(f, '?from=3&to=4&deviceId=' + self, cookie)).rows).toMatchObject([{ turns: 2, lastAt: 4 }])
-  expect((await list(f, '?search=%25')).rows).toMatchObject([{ deviceId }])
+  expect((await list(f, '?from=3&to=4&deviceId=' + self, cookie)).rows).toMatchObject([{
+    turns: 2, completed: 2, failed: 0, cancelled: 0, lastAt: 4,
+    sttCalls: 3, sttBytes: 28000, sttFailed: 1, sttCancelled: 1,
+  }])
+  expect((await list(f, '?search=%25')).rows).toMatchObject([{
+    deviceId, turns: 0, completed: 0, failed: 0, cancelled: 0,
+    sttCalls: 1, sttBytes: 32000, sttFailed: 0, sttCancelled: 0,
+  }])
   expect((await list(f, '?search=other_')).rows).toMatchObject([{ deviceId }])
   expect((await list(f, '?to=1')).total).toBe(0)
   for (const [i, id] of [self, deviceId].sort().reverse().entries()) {
