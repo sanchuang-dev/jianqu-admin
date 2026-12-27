@@ -19,8 +19,10 @@ import { pluginRoutes, controlRoutes } from './control.js'
 import { NodePool, type CapacityEvent } from './pool.js'
 import { startQueue } from './queue.js'
 import { privateCompute } from './transport.js'
+import type { ProtoTrial } from './proto-trial.js'
 
 interface Options {
+  trial?: ProtoTrial
   tls: { cert: string, key: string }
   token: string
   natsToken: string
@@ -34,7 +36,8 @@ function privateIPv4(ip: string) {
 
 export async function managedLab(dir: string, ports: Ports, options: Options) {
   if (process.env.NODE_ENV !== 'test') throw Error('TEST only')
-  const { lan } = options
+  const { lan, trial } = options
+  if (trial && lan) throw Error('TEST transports are mutually exclusive')
   if (lan && (!privateIPv4(lan.host) || !privateIPv4(lan.peer) || lan.peer === lan.host ||
     !Object.values(networkInterfaces()).flat().some(i => i?.address === lan.host) ||
     lan.secondPort === ports.remote || lan.sessionKey.length !== 32)) throw Error('Invalid private TEST pair')
@@ -47,7 +50,7 @@ export async function managedLab(dir: string, ports: Ports, options: Options) {
   const password = lan?.password ?? 'trial-' + randomUUID()
   const token = randomBytes(32).toString('hex')
   const events: CapacityEvent[] = []
-  const pool = new NodePool(lan?.secondPort !== undefined ? [ports.remote, lan.secondPort] : [ports.remote], ports.frps,
+  const pool = new NodePool(lan?.secondPort !== undefined ? [ports.remote, lan.secondPort] : [ports.remote], trial ? 443 : ports.frps,
     options.token, options.tls, lan?.sessionKey, lan ? event => events.push(event) : undefined)
   const ledger = ledgerFor(client, run, Date.now, id => pool.authorized(id))
   const servers: ReturnType<typeof serve>[] = []
@@ -72,8 +75,10 @@ export async function managedLab(dir: string, ports: Ports, options: Options) {
     const plugin = pluginRoutes(pool, lan ? [lan.host, lan.peer] : undefined)
     queue = startQueue(ports.nats, options.natsToken, ledger, pool.node)
     const rpc = privateCompute(pool.node, ledger, token, () => !!queue?.ready() && !!pool.owner())
-    const controlServer = serve({ hostname: lan?.host ?? hostname, port: ports.control, fetch: control.fetch,
-      createServer, serverOptions: options.tls })
+    const controlServer = trial
+      ? serve({ hostname, port: ports.control, fetch: trial.routes(control).fetch })
+      : serve({ hostname: lan?.host ?? hostname, port: ports.control, fetch: control.fetch,
+        createServer, serverOptions: options.tls })
     if (lan) controlServer.prependListener('connection', (s: Socket) => {
       if (s.remoteAddress !== lan.host && s.remoteAddress !== lan.peer) s.destroy()
     })

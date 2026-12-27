@@ -19,6 +19,40 @@ bcm-admin.proto.3cgroup.cn {
 }
 
 bcm-api.proto.3cgroup.cn {
+  # A root-managed transient unit owns this runtime directory. Absent between trials.
+  @computeTrial {
+    method POST
+    path /compute-node/v1/trial /compute-node/v1/enroll /compute-node/v1/claim /compute-node/v1/sync /compute-node/v1/grant
+    file {
+      root /run/bcm-compute-test
+      try_files /active
+    }
+  }
+  handle @computeTrial {
+    reverse_proxy 127.0.0.1:18083 {
+      header_up X-Trial-Peer {http.request.remote.host}
+    }
+  }
+  @computeSocket {
+    method GET
+    path /~!frp
+    header Upgrade websocket
+    file {
+      root /run/bcm-compute-test
+      try_files /active
+    }
+  }
+  handle @computeSocket {
+    route {
+      forward_auth 127.0.0.1:18083 {
+        uri /allow-frp
+        header_up X-Trial-Peer {http.request.remote.host}
+        header_up -Upgrade
+        header_up -Connection
+      }
+      reverse_proxy 127.0.0.1:18084
+    }
+  }
   @wechatNotify {
     method POST HEAD
     path /api/payments/wechat/notify

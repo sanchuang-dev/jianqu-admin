@@ -21,6 +21,10 @@ BCM 是已确认的内部基础设施代号，非最终产品品牌，含义见�
 
 Proto 复用已有 Caddy 入口；宝塔复用现有 Nginx；优先 CI 构建 Linux 产物，采用现有主机可验证的运行方式，不能猜测 Node、Docker、PM2 可用性或占用现有端口。只开放所需 HTTPS 路径；Admin 同源 /api 去前缀一次，设备入口遵守 [设备契约](DEVICE-API-V1.md)，原生 API 端口不直接开放公网，其他站点、端口、数据库、密钥不可共用或覆盖。若需共享入口配置，仅作一次明确授权的应用级接入，不挟持其他站点。
 
+### Proto 计算节点临时验收
+
+仅经维护者授权，使用 [单节点隔离验收](COMPUTE-CLOUD-TEST.md) 的手动工作流验证当前已部署的 test 版本。设备域在临时服务就绪时限于 POST /compute-node/v1/{trial,enroll,claim,sync,grant} 和 GET /~!frp 的 WebSocket 升级。Caddy 转发到回环 18083、18084 并核准升级来源。无就绪标志时按未匹配路径处理。常设 API、Admin 域、PROD 入口和发布顺序均不改变。
+
 ## 发布版本
 
 后台整体版本唯一源为 apps/api/package.json 的 version；Admin 与 API 是同一发布单元。Launcher、未来小程序各自拥有客户端版本。完整 Git SHA 为构建身份，不替代语义版本号。CI 同次构建生成 release-meta.json 与 Admin dist/build-meta.json；启动进程必须注入与当前包相同的 BUILD_ID。系统管理 / 运行环境显示实际运行后台版本、构建 SHA、设备业务环境与 Node 模式。不得把 GitHub 最新提交当作服务器当前版本。

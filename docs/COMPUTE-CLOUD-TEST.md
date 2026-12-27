@@ -2,7 +2,14 @@
 
 关联 [CMP-07](https://github.com/sanchuang-dev/jianqu-admin/issues/88) 和 [CMP-13](https://github.com/sanchuang-dev/jianqu-admin/issues/91)。用一台受管 Windows 工作机验证私有控制端、frp 映射和三种任务。控制端可在独立 Linux 测试机运行，也可在 Windows 同机回环或 Mac 私网演练。控制端不运行计算节点，不需要 FFmpeg。
 
-这是一轮临时试验。它使用独立的 SQLite、一次性 CA、测试身份、NATS 文件流和一个回环映射。进程退出即清理，重跑需重新配对。常设 Proto TEST 仍按 [发布契约](JIANQU-RELEASE.md) 使用生产运行模式。不要给常设 API 配置测试模式或把试验挂到现有站点。
+这是一轮临时试验。它使用独立的 SQLite、一次性 CA、测试身份、NATS 文件流和一个回环映射。进程退出即清理，重跑需重新配对。常设 Proto TEST 仍按 [发布契约](JIANQU-RELEASE.md) 使用生产运行模式。常设 API 不挂载试验服务。只在获授权的 Proto 验收窗口使用下述临时入口，其他环境沿用私网流程。
+
+## Proto 到 Windows
+
+1. 按发布契约晋级到 TEST，等发布完成。使用有 BCM 仓库管理权限的 GitHub CLI，登录状态留在 Windows 操作员会话。工作机使用独立节点仓库的 Windows 服务，预先设置 COMPUTE_SERVICE_EXE、COMPUTE_FFMPEG、COMPUTE_FRPC 三个绝对路径和 COMPUTE_FRPC_SHA256。核验 Windows amd64 frpc 0.72.1 的程序摘要为 `2963409D1B4CDC60B00B36993FAE695B2DE2C5BEBEAFEC6FDAFC7B2C57094583`。使用有权限操作 SCM 的 PowerShell，在节点仓库根目录运行 `node scripts/proto-trial.mjs`。
+2. 操作员脚本在内存生成一次性随机口令，只向 test 分支的 compute-proto.yml 提交 SHA-256 摘要。工作流核对已合并晋级、当前分支、网站版本、主机公钥和运行进程，使用固定 SHA-256 的 Linux frps 0.72.1 与 NATS 2.15.4。临时 systemd 服务采用动态用户、独立临时目录，限制为 384 MiB 和 510 秒。工作流与 test 发布串行。试验不会写正式数据目录、持久化系统服务或更改防火墙。
+3. 工作机通过 HTTPS 领取一次接入码及 RPC CA。边缘使用实际来源地址限制控制请求和 WebSocket 升级，工作机与 LocalService 须从同一稳定出口连接。上传工作机独立读取的证书指纹后，控制器核对登记并批准节点。Caddy 终止外层 WSS，frps 的登录及唯一映射继续由短时许可插件核准。实际任务始终执行双向 TLS，BCM 固定已批准证书。无通用指令和任意转发入口。
+4. 云端须满足下方六项 PASS 和工作流的恢复检查，Windows 须同时报告 passed 与 PASS cleanup。仅当临时标志存在时，设备域才接收本轮请求。结束后配对与 WebSocket 路径恢复 404。若工作机进程意外被终止，请用输出的试验 ID 执行 `scripts/service-trial.ps1 -Action Cleanup -Id <id>`，确认试验目录和 BCMComputeTest 已移除。重新运行必须用新的口令和身份。
 
 ## 准备
 

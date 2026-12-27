@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { managedLab } from '../apps/api/dist/compute/managed-lab.js'
+import { protoTrial } from '../apps/api/dist/compute/proto-trial.js'
 import { frames } from './compute-mixed.mjs'
 import { certificates, launch } from './compute-trial.mjs'
 
@@ -23,7 +24,14 @@ if (env.COMPUTE_LAN_HOST !== undefined || peer !== undefined) {
   assert.ok(privateIP(host) && privateIP(peer) && host !== peer, 'Expected two distinct private IPv4 addresses')
 }
 
+const trial = env.COMPUTE_PROTO_DIGEST === undefined ? undefined : protoTrial(env.COMPUTE_PROTO_DIGEST)
+const active = '/run/bcm-compute-test/active'
 const ports = {}
+if (trial) {
+  assert.ok(process.platform === 'linux' && host === local && !peer && !env.COMPUTE_CONTROL_PORT && !env.COMPUTE_FRPS_PORT)
+  ports.control = 18083
+  ports.frps = 18084
+}
 if (env.COMPUTE_CONTROL_PORT !== undefined || env.COMPUTE_FRPS_PORT !== undefined) {
   for (const key of ['control', 'frps']) {
     const port = Number(env['COMPUTE_' + key.toUpperCase() + '_PORT'])
@@ -138,13 +146,20 @@ async function pairAndRun() {
     action: name, revision: (await current()).revision,
   })
   const control = 'https://' + host + ':' + ports.control
-  await provision(join(handoff, 'join.json'), JSON.stringify({ control, ca: await readFile(join(dir, 'ca.pem'), 'utf8'), code }))
-  report('WAIT', 'Windows approval', { transport: peer ? 'private' : 'loopback', controlPort: ports.control, frpsPort: ports.frps })
+  const ca = await readFile(join(dir, 'ca.pem'), 'utf8')
+  if (trial) {
+    trial.publish(ca, code)
+    await provision(active, '')
+  } else {
+    await provision(join(handoff, 'join.json'), JSON.stringify({ control, ca, code }))
+  }
+  report('WAIT', 'Windows approval', { transport: trial ? 'proto-wss' : peer ? 'private' : 'loopback', controlPort: ports.control, frpsPort: ports.frps })
   await until('registration', async () => (await current()).state === 'approval', 240_000)
   await rm(join(handoff, 'join.json'), { force: true })
   const fingerprint = (await current()).fingerprint
   assert.ok(fingerprint)
   await until('fingerprint', async () => {
+    if (trial) return trial.confirm(fingerprint)
     try {
       const signedOff = (await readFile(join(handoff, 'windows.sha256'), 'utf8')).trim()
       assert.ok(signedOff === fingerprint, 'Windows fingerprint mismatch')
@@ -152,6 +167,7 @@ async function pairAndRun() {
     } catch (error) { if (error.code !== 'ENOENT') throw error }
   }, 180_000)
   await action('approve')
+  report('PASS', 'fingerprint')
   await until('ready', async () => (await current()).ready)
   report('PASS', 'ready', { node: node.id })
   await samples(node.id)
@@ -169,24 +185,38 @@ try {
   const token = randomBytes(32).toString('hex')
   const natsToken = randomBytes(32).toString('hex')
   const tls = await certificates(dir, bin.OPENSSL, processEnv)
-  await provision(join(dir, 'nats.conf'), 'listen: "127.0.0.1:' + ports.nats + '"\nauthorization { token: $NATS_TOKEN }\n')
+  await provision(join(dir, 'nats.conf'), 'listen: "127.0.0.1:' + ports.nats + '"\nauthorization { token: $NATS_TOKEN }\n' +
+    (trial ? 'jetstream { max_memory_store: 32MB, max_file_store: 128MB }\n' : ''))
   stopNats = await launch('nats', bin.NATS, ['-c', 'nats.conf', '-js', '-sd', 'jetstream'], ports.nats, dir,
     { ...processEnv, NATS_TOKEN: JSON.stringify(natsToken) })
   lab = await managedLab(dir, ports, {
-    token, natsToken, tls,
+    token, natsToken, tls, trial,
     ...(peer && { lan: { host, peer, password: 'trial-' + randomUUID(), sessionKey: randomBytes(32), resume: false } }),
   })
   await provision(join(dir, 'frps.toml'), [
     'bindAddr = "' + host + '"', 'bindPort = ' + ports.frps, 'proxyBindAddr = "127.0.0.1"',
     'allowPorts = [{ start = ' + ports.remote + ', end = ' + ports.remote + ' }]',
     'auth.method = "token"', 'auth.token = "{{ .Envs.FRP_TOKEN }}"',
-    'transport.maxPoolCount = 1', 'transport.tls.force = true',
+    'transport.maxPoolCount = 1',
+    // Caddy terminates the outer WSS session. Node RPC still requires mTLS.
+    'transport.tls.force = ' + !trial,
     'transport.tls.certFile = "bcm.pem"', 'transport.tls.keyFile = "bcm.key"',
     '[[httpPlugins]]', 'name = "compute-authorization"', 'addr = "127.0.0.1:' + ports.plugin + '"',
     'path = "/internal/frp/verify"', 'ops = ["Login", "NewProxy"]', '',
   ].join('\n'))
   stopFrps = await launch('frps', bin.FRPS, ['-c', 'frps.toml'], ports.frps, dir, { ...processEnv, FRP_TOKEN: token }, host)
-  await pairAndRun()
+  let passed = false
+  try {
+    await pairAndRun()
+    passed = true
+  } finally {
+    if (trial) {
+      trial.finish(passed)
+      for (let i = 0; i < 40 && !trial.observed() && !signal.aborted; i++) await delay(250)
+      await delay(500)
+      await rm(active, { force: true })
+    }
+  }
 } finally {
   // Keep JetStream available until the consumer has released the database.
   const failures = []
