@@ -54,3 +54,19 @@ node scripts/smoke.mjs --xiaonuan-browser
 ```
 
 专项入口使用隔离的 SQLite、临时测试身份、本机 HTTPS 和浏览器，覆盖桌面与窄屏。接口测试见 `apps/api/test` 下的 SOS、voice-usage、voice-settings、voice-switch、voice-catalog、transcribe 和 voice-transcription 用例。测试不验证真实救援、付费供应商、终端硬件或生产部署。
+
+## 2026-12-27 隔离验证
+
+基线为 `6a88f3c`，功能及回归修订截至 `d5a4aed`。在 Windows 共享工作树使用临时 SQLite、本机 HTTP 和 TLS 测试服务以及无头 Edge。以下为分项复核结果。
+
+| 任务 | 可复查结果 |
+| --- | --- |
+| [#75](https://github.com/sanchuang-dev/jianqu-admin/issues/75) | 旧事件升级后待处理。并发处理保留首个处理人，设备重试回执不变。运营员仅可查阅。 |
+| [#76](https://github.com/sanchuang-dev/jianqu-admin/issues/76) | 核对文本、分段合成、失败、取消与写入失败。浏览器样例中请求 23 字符，生成 2.00 秒，成功与失败各一轮，取消一轮，失败率 50%。 |
+| [#77](https://github.com/sanchuang-dev/jianqu-admin/issues/77) | 在途回复的两段合成都沿用原服务。下一轮走新服务。旧版本保存被拒，服务不可达、操作越权和审计写入失败均有覆盖。 |
+| [#78](https://github.com/sanchuang-dev/jianqu-admin/issues/78) | 同一设备依次按未分类、实体小暖和闺蜜机验证请求去向。终端伪造类型或服务 ID 被拒，清空覆盖后恢复继承。 |
+| [#79](https://github.com/sanchuang-dev/jianqu-admin/issues/79) | 四次各 8,000 样点的识别累计 64,000 字节，合计 2 秒，另有一轮文本对话。512,000 字节通过，超限的定长及分块请求返回 413。识别阻塞期间隔离 SOS 返回 201。 |
+
+- API 与共享客户端回归 120 项通过。补充客户端识别方法后，识别、上游及客户端定向回归 12 项通过，两组存在重叠。
+- Admin 全量组件测试 92 项通过。静态检查、类型检查、构建、小暖专项浏览器和通用浏览器回归通过。浏览器覆盖 1440 × 900 和 390 × 844。
+- 本轮只验证了 BCM 与隔离客户端。设备网关模板仅核对源文件，未加载到真实网关。实体桥接层与 Android 仍需分别接入后，后台才能显示这两端的实际识别量。
