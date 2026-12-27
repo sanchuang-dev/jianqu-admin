@@ -63,6 +63,23 @@ export function ledgerFor(client: Awaited<ReturnType<typeof openDatabase>>, run:
       })
     },
 
+    execution(jobId: string) {
+      return run(false, async () => {
+        const [row] = await db.select({ owner: jobs.nodeId, attempt: jobs.attempt, state: jobs.state,
+          leaseUntil: jobs.leaseUntil, dispatchSeq: jobs.dispatchSeq }).from(jobs).where(eq(jobs.jobId, jobId))
+        return row
+      })
+    },
+
+    // The worker reconciles only the current, unexpired attempt. Never resubmit
+    // a running row on account of a restarted consumer or a lost acknowledgement.
+    outstanding() {
+      return run(false, async () => db.select({ jobId: jobs.jobId, attempt: jobs.attempt, owner: jobs.nodeId,
+        leaseUntil: jobs.leaseUntil }).from(jobs)
+        .where(and(eq(jobs.state, 'running'), gt(jobs.leaseUntil, now())))
+        .orderBy(asc(jobs.leaseUntil)).limit(32))
+    },
+
     pending() {
       return run(false, async () => db.select({ jobId: outbox.jobId, dispatchSeq: outbox.dispatchSeq })
         .from(outbox).orderBy(asc(outbox.createdAt), asc(outbox.jobId)).limit(64))

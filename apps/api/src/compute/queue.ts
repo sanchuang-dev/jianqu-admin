@@ -3,75 +3,108 @@ import { connect } from '@nats-io/transport-node'
 import { AckPolicy, DiscardPolicy, RetentionPolicy, StorageType, jetstream, jetstreamManager, type JsMsg } from '@nats-io/jetstream'
 import { computeDelivery } from '@starter/contracts'
 import type { Ledger } from './ledger.js'
-import type { NodeChannel } from './transport.js'
+import type { NodeChannel, WorkerChannel } from './transport.js'
 
 const name = 'COMPUTE_LAB'
 const durable = 'windows-v2'
 const subject = 'compute.jobs.sample'
 const ttl = 30_000
 
-async function deliver(msg: JsMsg, ledger: Ledger, node: NodeChannel) {
-  let payload: unknown
-  try { payload = msg.json() }
-  catch { msg.term(); return }
-  const parsed = computeDelivery.safeParse(payload)
-  if (!parsed.success) { msg.term(); return }
-  const { jobId, dispatchSeq } = parsed.data
-  const owner = node.owner()
-  if (!owner) { msg.nak(1000); return }
-  const job = await ledger.claim(jobId, dispatchSeq, owner, ttl)
-  if (!job) {
-    const stored = await ledger.get(jobId)
-    if ((stored?.state === 'running' || stored?.state === 'queued') && stored.dispatchSeq === dispatchSeq) msg.nak(1500)
-    else {
-      const ack = await msg.ackAck()
-      console.log(JSON.stringify({ event: 'compute.duplicate', jobId, redelivered: msg.redelivered, ack }))
-    }
-    return
-  }
-  const { attempt } = job
-  console.log(JSON.stringify({ event: 'compute.claim', jobId, attempt, streamSeq: msg.seq }))
-  if (node.owner() !== owner) { msg.nak(1000); return }
-  let result = await node.attempt(jobId, attempt, 'submit')
-  let renewAt = Date.now() + 10_000
+// Leave a transport margin below the server's 30s lease. A lost response
+// leaves the attempt fenced by the original owner's remaining server time.
+const workerTTL = ttl - 6000
+
+async function follow(jobId: string, attempt: number, owner: string, ledger: Ledger, worker: WorkerChannel,
+  submit: boolean, signal: AbortSignal, msg?: JsMsg) {
+  const started = performance.now()
+  let renewAt = submit ? started + 10_000 : started
+  let result = await worker.attempt(jobId, attempt, submit ? 'submit' : 'get', submit ? workerTTL : undefined)
   while (result.state === 'running') {
     await delay(150)
-    if (node.owner() !== owner) { msg.nak(1000); return }
-    if ((await ledger.get(jobId))?.state === 'cancelled') {
-      const stopped = await node.attempt(jobId, attempt, 'cancel')
-      if (stopped.state === 'running') { msg.working(); continue }
-      await msg.ackAck()
-      return
+    if (signal.aborted || worker.owner() !== owner) return false
+    const state = await ledger.execution(jobId)
+    if (state?.owner !== owner || state.attempt !== attempt) return false
+    if (state.state === 'cancelled') {
+      const stopped = await worker.attempt(jobId, attempt, 'cancel')
+      return stopped.state !== 'running'
     }
-    result = await node.attempt(jobId, attempt, 'get')
-    if (Date.now() >= renewAt) {
-      if (!await ledger.renew(jobId, attempt, owner, ttl)) { msg.nak(1000); return }
-      msg.working()
-      renewAt = Date.now() + 10_000
-    }
+    if (state.state !== 'running' || !state.leaseUntil || state.leaseUntil <= Date.now()) return false
+    if (performance.now() >= renewAt) {
+      if (!await ledger.renew(jobId, attempt, owner, ttl)) return false
+      result = await worker.attempt(jobId, attempt, 'renew', workerTTL)
+      if (result.state === 'running') msg?.working()
+      renewAt = performance.now() + 10_000
+    } else result = await worker.attempt(jobId, attempt, 'get')
   }
-  const accepted = await ledger.finish(jobId, attempt, owner,
+  if (worker.owner() !== owner || signal.aborted) return false
+  // Only isolated-output transcodes are replayable. Expiry is settled by
+  // ledger.recover, never an immediate second invocation on a different node.
+  if (result.state === 'expired' || result.state === 'uncertain') return false
+  return ledger.finish(jobId, attempt, owner,
     result.state === 'succeeded' ? { bytes: result.bytes, sha256: result.sha256 } : null)
-  if (!accepted) { msg.nak(1000); return }
-  const ack = await msg.ackAck()
-  console.log(JSON.stringify({ event: 'compute.finished', jobId, attempt, ack }))
 }
 
-async function work(port: number, token: string, ledger: Ledger, node: NodeChannel, signal: AbortSignal, report: (up: boolean) => void) {
+async function deliver(msg: JsMsg, ledger: Ledger, node: NodeChannel, jobId: string, dispatchSeq: number, signal: AbortSignal) {
+  const stored = await ledger.execution(jobId)
+  if (stored?.dispatchSeq !== dispatchSeq || stored.state !== 'queued') {
+    if (stored?.state === 'running' && stored.dispatchSeq === dispatchSeq) { msg.nak(1500); return }
+    const ack = await msg.ackAck()
+    console.log(JSON.stringify({ event: 'compute.duplicate', jobId, redelivered: msg.redelivered, ack }))
+    return
+  }
+  const slot = node.reserve?.()
+  if (node.reserve && !slot) { msg.nak(400); return }
+  const worker = slot?.worker ?? node
+  const owner = worker.owner()
+  if (!owner) { slot?.release(); msg.nak(1000); return }
+  let bound = false
+  let accepted = false
+  try {
+    const job = await ledger.claim(jobId, dispatchSeq, owner, ttl)
+    if (!job || worker.owner() !== owner || signal.aborted) { msg.nak(1000); return }
+    const { attempt } = job
+    bound = true
+    console.log(JSON.stringify({ event: 'compute.claim', jobId, attempt, streamSeq: msg.seq }))
+    accepted = await follow(jobId, attempt, owner, ledger, worker, true, signal, msg)
+    if (!accepted) { msg.nak(1000); return }
+    const ack = await msg.ackAck()
+    console.log(JSON.stringify({ event: 'compute.finished', jobId, attempt, ack }))
+  } finally {
+    if (bound && !accepted) slot?.uncertain()
+    else slot?.release()
+  }
+}
+
+async function work(port: number, token: string, ledger: Ledger, node: NodeChannel, parent: AbortSignal, report: (up: boolean) => void) {
   const nc = await connect({ servers: '127.0.0.1:' + port, token, timeout: 2000, reconnect: false })
+  const session = new AbortController()
+  const signal = AbortSignal.any([parent, session.signal])
+  const pending = new Map<string, Promise<void>>()
   try {
     const jsm = await jetstreamManager(nc)
     await jsm.streams.add({ name, subjects: [subject], storage: StorageType.File, retention: RetentionPolicy.Workqueue,
       max_bytes: 64 * 1024 * 1024, max_msg_size: 4096, discard: DiscardPolicy.New })
-    await jsm.consumers.add(name, { durable_name: durable, ack_policy: AckPolicy.Explicit, max_ack_pending: 1,
+    await jsm.consumers.add(name, { durable_name: durable, ack_policy: AckPolicy.Explicit, max_ack_pending: 2,
       ack_wait: 60_000_000_000 })
     const js = jetstream(nc)
     const consumer = await js.consumers.get(name, durable)
+    function track(id: string, task: Promise<void>) {
+      pending.set(id, task.finally(() => pending.delete(id)))
+    }
     let nextRecovery = 0
     report(true)
     while (!signal.aborted && !nc.isClosed()) {
       if (Date.now() >= nextRecovery) {
         await ledger.recover()
+        if (node.locate) {
+          for (const item of await ledger.outstanding()) {
+            if (!item.owner || pending.has(item.jobId)) continue
+            const worker = node.locate(item.owner)
+            if (worker) track(item.jobId,
+              follow(item.jobId, item.attempt, item.owner, ledger, worker, false, signal)
+                .then(() => {}, () => { console.warn('compute.reconcile_unavailable') }))
+          }
+        }
         nextRecovery = Date.now() + 2000
       }
       for (const delivery of await ledger.pending()) {
@@ -79,17 +112,30 @@ async function work(port: number, token: string, ledger: Ledger, node: NodeChann
         await js.publish(subject, JSON.stringify(delivery), { msgID: jobId + '-' + dispatchSeq })
         await ledger.published(jobId, dispatchSeq)
       }
+      if (pending.size >= 2) {
+        await Promise.race([...pending.values(), delay(200)])
+        continue
+      }
       const msg = await consumer.next({ expires: 1000 })
+      if (signal.aborted) break
       if (!msg) continue
-      try { await deliver(msg, ledger, node) }
-      catch {
+      let payload: unknown
+      try { payload = msg.json() } catch { msg.term(); continue }
+      const parsed = computeDelivery.safeParse(payload)
+      if (!parsed.success) { msg.term(); continue }
+      const { jobId, dispatchSeq } = parsed.data
+      if (pending.has(jobId)) { msg.nak(1000); continue }
+      track(jobId, deliver(msg, ledger, node, jobId, dispatchSeq, signal).catch(() => {
         msg.nak(1200)
         console.warn('compute.delivery_failed')
-      }
+      }))
     }
   } finally {
     report(false)
+    // Do not leave a renewal loop behind when the consumer fails mid-pull.
+    session.abort()
     await nc.close()
+    await Promise.allSettled(pending.values())
   }
 }
 

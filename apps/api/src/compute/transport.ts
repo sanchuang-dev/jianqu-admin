@@ -5,7 +5,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { stream } from 'hono/streaming'
 import type { Ledger } from './ledger.js'
 
-type Call = (route: string, method: 'GET' | 'POST', options?: { media?: string, body?: string | ArrayBuffer, signal?: AbortSignal }) => Promise<Response>
+export type Call = (route: string, method: 'GET' | 'POST', options?: { media?: string, body?: string | ArrayBuffer, signal?: AbortSignal }) => Promise<Response>
 
 export function mappedNode(port: number, token: string) {
   const base = 'http://127.0.0.1:' + port + '/internal/v1/'
@@ -17,15 +17,18 @@ export function mappedNode(port: number, token: string) {
       headers: { Authorization: 'Bearer ' + token, ...(options?.media && { 'Content-Type': options.media }) },
     })
   }
-  return nodeChannel(call)
+  return nodeChannel(call, undefined, false)
 }
 
-export function nodeChannel(call: Call, owner: () => string | undefined = () => 'windows-v2') {
-  const attempt = async (jobId: string, version: number, action: 'submit' | 'get' | 'cancel') => {
+export function nodeChannel(call: Call, owner: () => string | undefined = () => 'windows-v2', managed = true) {
+  const attempt = async (jobId: string, version: number, action: 'submit' | 'get' | 'cancel' | 'renew', leaseMs?: number) => {
+    if (!managed && action === 'renew') action = 'get'
     const path = 'jobs/' + jobId + '/' + version
     const res = action === 'submit'
-      ? await call('jobs', 'POST', { media: 'application/json', body: JSON.stringify({ jobId, attempt: version }) })
-      : await call(path + (action === 'cancel' ? '/cancel' : ''), action === 'get' ? 'GET' : 'POST')
+      ? await call('jobs', 'POST', { media: 'application/json', body: JSON.stringify({ jobId, attempt: version, leaseMs: managed ? leaseMs : undefined }) })
+      : action === 'renew'
+        ? await call(path + '/renew', 'POST', { media: 'application/json', body: JSON.stringify({ leaseMs }) })
+        : await call(path + (action === 'cancel' ? '/cancel' : ''), action === 'get' ? 'GET' : 'POST')
     if (res.status !== (action === 'submit' ? 202 : 200)) {
       await res.body?.cancel()
       throw new Error('Node did not accept attempt')
@@ -34,7 +37,17 @@ export function nodeChannel(call: Call, owner: () => string | undefined = () => 
   }
   return { call, attempt, owner }
 }
-export type NodeChannel = ReturnType<typeof mappedNode>
+export type WorkerChannel = ReturnType<typeof nodeChannel>
+export type Assignment = {
+  owner: string
+  worker: WorkerChannel
+  release(): void
+  uncertain(): void
+}
+export type NodeChannel = WorkerChannel & {
+  reserve?: () => Assignment | undefined
+  locate?: (owner: string) => WorkerChannel | undefined
+}
 
 async function* frames(body: ReadableStream<Uint8Array>) {
   let pending = '', seq = 0, done = false
@@ -134,7 +147,10 @@ export function privateCompute(node: NodeChannel, ledger: Ledger, token: string,
     if (!job) return c.body(null, 404)
     if (job.state === 'cancelled' && job.attempt) {
       try {
-        const actual = await node.attempt(job.jobId, job.attempt, 'cancel')
+        const execution = await ledger.execution(job.jobId)
+        const worker = node.locate ? node.locate(execution?.owner ?? '') : node
+        if (!worker) return c.json({ ...job, stopConfirmed: false }, 202)
+        const actual = await worker.attempt(job.jobId, job.attempt, 'cancel')
         if (actual.state === 'running') return c.json({ ...job, stopConfirmed: false }, 202)
         return c.json({ ...job, stopConfirmed: true })
       } catch { return c.json({ ...job, stopConfirmed: false }, 202) }

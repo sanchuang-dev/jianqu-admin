@@ -16,11 +16,11 @@ export const computeSubmission = z.strictObject({
 export const computeKey = z.uuid()
 export const computeDelivery = z.strictObject({ jobId: computeKey, dispatchSeq: z.int().positive() })
 export const computeProbe = z.strictObject({
-  nodeId: z.literal('windows-v2'),
+  nodeId: z.union([z.literal('windows-v2'), computeKey]),
   activeStreams: z.int().min(0).max(1),
 })
 export const computeFrame = z.strictObject({ seq: z.int().nonnegative(), type: z.enum(['start', 'data', 'end']) })
 export const computeAttempt = z.union([
-  z.strictObject({ state: z.enum(['running', 'failed', 'cancelled']) }),
+  z.strictObject({ state: z.enum(['running', 'failed', 'cancelled', 'expired', 'uncertain']) }),
   z.strictObject({ state: z.literal('succeeded'), bytes: z.int().positive(), sha256: z.string().regex(/^[0-9a-f]{64}$/) }),
 ])

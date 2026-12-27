@@ -7,6 +7,7 @@ import { computeKey } from '@starter/contracts'
 import type { Database } from '../db/client.js'
 import { computeNodes as nodes } from '../db/compute-schema.js'
 import type { connectionGate } from '../db/connection-gate.js'
+import { capacityReportSchema } from './capacity.js'
 import { digest, type NodePool } from './pool.js'
 
 const claimSecret = z.string().regex(/^[0-9a-f]{64}$/)
@@ -69,7 +70,7 @@ export function controlRoutes(db: Database, run: ReturnType<typeof connectionGat
     })
   })
   for (const op of ['sync', 'grant'] as const) app.post('/' + op, async c => {
-    const input = session.safeParse(await c.req.json().catch(() => null))
+    const input = session.extend({ capacity: capacityReportSchema.optional() }).safeParse(await c.req.json().catch(() => null))
     if (!input.success) return c.body(null, 400)
     const auth = Buffer.from(c.req.header('authorization') ?? '')
     return run(true, async () => {
@@ -79,12 +80,14 @@ export function controlRoutes(db: Database, run: ReturnType<typeof connectionGat
       const expected = Buffer.from('Bearer ' + pool.credential(row))
       if (expected.length !== auth.length || !timingSafeEqual(auth, expected)) return c.body(null, 403)
       if (op === 'grant') {
+        if (input.data.capacity) return c.body(null, 400)
         if (row.state !== 'active' || !row.lastSeenAt || row.lastSeenAt < Date.now() - 6000) return c.body(null, 409)
         return c.json(pool.grant(row))
       }
+      if (!input.data.capacity) return c.body(null, 400)
       await db.update(nodes).set({ lastSeenAt: Date.now(), claimHash: null }).where(eq(nodes.id, row.id))
-      pool.heartbeat(row)
-      return c.json({ state: row.state, generation: row.generation })
+      const resetTunnel = pool.heartbeat(row, input.data.capacity)
+      return c.json({ state: row.state, generation: row.generation, resetTunnel })
     })
   })
   return app
@@ -93,13 +96,13 @@ export function controlRoutes(db: Database, run: ReturnType<typeof connectionGat
 // frps HTTP plugin, on its own loopback listener. Never trust a proxy
 // submitted directly to the admin or node-control handlers.
 const metas = z.strictObject({ permit: claimSecret })
-const login = z.object({ metas, user: z.literal('').optional(), pool_count: z.literal(1), run_id: z.literal('').optional() })
+const login = z.object({ metas, client_address: z.string().optional(), user: z.literal('').optional(), pool_count: z.literal(1), run_id: z.literal('').optional() })
 const proxy = z.strictObject({
   user: z.object({ user: z.literal('').optional(), metas, run_id: z.string().min(1) }),
   proxy_name: z.string(), proxy_type: z.literal('tcp'), remote_port: z.int().positive(),
   bandwidth_limit_mode: z.literal('client').optional(),
 })
-export function pluginRoutes(pool: NodePool) {
+export function pluginRoutes(pool: NodePool, peers?: string[]) {
   const app = internal()
   app.post('/internal/frp/verify', async c => {
     const body = await c.req.json().catch(() => null)
@@ -107,7 +110,8 @@ export function pluginRoutes(pool: NodePool) {
     let ok = false
     if (op === 'Login' && body?.op === op) {
       const parsed = login.safeParse(body.content)
-      ok = parsed.success && pool.authorize(parsed.data.metas.permit)
+      ok = parsed.success && (!peers || peers.includes(parsed.data.client_address?.split(':')[0] ?? '')) &&
+        pool.authorize(parsed.data.metas.permit)
     } else if (op === 'NewProxy' && body?.op === op) {
       const parsed = proxy.safeParse(body.content)
       ok = parsed.success && pool.authorize(parsed.data.user.metas.permit, parsed.data)
