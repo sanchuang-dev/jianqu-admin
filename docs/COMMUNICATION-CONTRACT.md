@@ -78,3 +78,7 @@
 - Edge 生产 Admin：在独立临时 SQLite 与随机测试账号、临时本地 HTTP 端口上使用实际构建产物，完成登录失败/成功、深链接、创建/编辑/刷新/删除、移动导航、退出和只读角色验证；测试数据已清除，未停止原有预览服务。
 - 未改变 Cookie/Origin/CSRF 权限规则、数据库结构、设计配色。未引入第三方依赖，仅增加 workspace package。
 - 仍待完成：H5 业务身份与反馈组件，小程序/App 适配，Linux CI 和正式部署；保留既有 H5 编译器兼容警告、Admin 大包体提示、jsdom 兼容诊断。未验证生产环境部署。
+
+## BCM Compute 常驻 TEST
+
+[通信与验收约定](COMPUTE-RESIDENT.md)。管理端沿用 packages/contracts/src/compute-admin.ts。启用时 overview 可附 runtime.queueReady、runtime.certificateUntil 和节点 certificateUntil，时间为毫秒时间戳。常驻控制请求 sync/grant 必须绑定当前证书指纹。续签只允许同密钥持有者，消息绑定节点 ID、原指纹和候选指纹。异步回收只针对固定样例，工作机仅接受 mTLS 私有控制通道的已确认回执。

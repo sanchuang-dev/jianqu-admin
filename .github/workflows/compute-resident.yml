@@ -1,0 +1,58 @@
+name: BCM Compute resident TEST
+run-name: compute-resident ${{ inputs.operation }} ${{ inputs.node_name }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Proto TEST operation
+        type: choice
+        options: [status, provision, approve, check, stress, reconnect, observe, disable]
+        required: true
+      code_hash:
+        description: First node only, SHA-256 hex digest, never the enrollment code
+        type: string
+      node_name:
+        description: First node only, PC name
+        type: string
+      fingerprint:
+        description: Approval only, local certificate SHA-256 without separators
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  resident:
+    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: bcm-publish-test
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify TEST promotion and prepare pinned Linux tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash -n deploy/compute-proto.sh
+          bash -n deploy/compute-host.sh
+          bash -n deploy/compute-install.sh
+          bash deploy/compute-proto.sh prepare resident
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends sshpass >/dev/null
+      - name: Manage the installed Proto TEST compute service
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
+        run: bash deploy/compute-proto.sh verify resident

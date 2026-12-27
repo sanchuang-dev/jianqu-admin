@@ -1,4 +1,4 @@
-import { timingSafeEqual, X509Certificate } from 'node:crypto'
+import { timingSafeEqual, verify, X509Certificate } from 'node:crypto'
 import { and, eq, gt, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -8,7 +8,7 @@ import type { Database } from '../db/client.js'
 import { computeNodes as nodes } from '../db/compute-schema.js'
 import type { connectionGate } from '../db/connection-gate.js'
 import { capacityReportSchema } from './capacity.js'
-import { digest, type NodePool } from './pool.js'
+import { digest, type NodePool, type Registered } from './pool.js'
 
 const claimSecret = z.string().regex(/^[0-9a-f]{64}$/)
 const enroll = z.strictObject({
@@ -16,6 +16,31 @@ const enroll = z.strictObject({
   certificate: z.string().max(4096), claimSecret,
 })
 const session = z.strictObject({ nodeId: computeKey })
+const fingerprint = z.string().regex(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/)
+const renewal = z.strictObject({
+  previous: fingerprint,
+  certificate: z.string().max(4096),
+  proof: z.string().min(1).max(256).regex(/^[A-Za-z0-9+/]+=*$/),
+})
+const day = 86_400_000
+
+// The stable credential authenticates the caller. Renewal additionally proves
+// possession of the approved key, binding both certificate pins to this node.
+function replacement(row: Registered, input: z.infer<typeof renewal>) {
+  if (!row.certificate || !row.fingerprint || !row.generation) return
+  const current = new X509Certificate(row.certificate)
+  const next = publicLeaf(input.certificate)
+  if (!next || !current.publicKey.equals(next.publicKey)) return
+  const message = 'BCM-Compute-Renew-v1:TEST:' + row.id + ':' + input.previous + ':' + next.fingerprint256
+  if (!verify('sha256', Buffer.from(message), current.publicKey, Buffer.from(input.proof, 'base64'))) return
+  if (row.fingerprint === next.fingerprint256) return next // committed but response was lost
+  const now = Date.now()
+  const remaining = Date.parse(current.validTo) - now
+  const lifetime = Date.parse(next.validTo) - now
+  if (row.fingerprint !== input.previous || remaining <= 0 || remaining > 15 * day ||
+      lifetime < 45 * day || lifetime > 94 * day) return
+  return next
+}
 
 function publicLeaf(pem: string) {
   try {
@@ -40,7 +65,7 @@ function internal() {
   return app
 }
 
-export function controlRoutes(db: Database, run: ReturnType<typeof connectionGate>, pool: NodePool) {
+export function controlRoutes(db: Database, run: ReturnType<typeof connectionGate>, pool: NodePool, resident = pool.resident) {
   const app = internal().basePath('/compute-node/v1')
   app.post('/enroll', async c => {
     const input = enroll.safeParse(await c.req.json().catch(() => null))
@@ -54,7 +79,15 @@ export function controlRoutes(db: Database, run: ReturnType<typeof connectionGat
         .where(and(eq(nodes.state, 'pending'), eq(nodes.codeHash, digest(code)), gt(nodes.expiresAt, Date.now()),
           sql`not exists (select 1 from compute_nodes where fingerprint=${leaf.fingerprint256})`))
         .returning({ nodeId: nodes.id })
-      return row ? c.json(row, 201) : c.body(null, 403)
+      if (row) return c.json(row, 201)
+      // Recover a lost response without consuming a second code or issuing credentials.
+      if (resident) {
+        const [pending] = await db.select({ nodeId: nodes.id }).from(nodes).where(and(
+          eq(nodes.fingerprint, leaf.fingerprint256), eq(nodes.claimHash, digest(claimSecret)),
+          inArray(nodes.state, ['approval', 'active']), gt(nodes.expiresAt, Date.now())))
+        if (pending) return c.json(pending, 201)
+      }
+      return c.body(null, 403)
     })
   })
   app.post('/claim', async c => {
@@ -70,8 +103,14 @@ export function controlRoutes(db: Database, run: ReturnType<typeof connectionGat
     })
   })
   for (const op of ['sync', 'grant'] as const) app.post('/' + op, async c => {
-    const input = session.extend({ capacity: capacityReportSchema.optional() }).safeParse(await c.req.json().catch(() => null))
-    if (!input.success) return c.body(null, 400)
+    const input = session.extend({
+      capacity: capacityReportSchema.optional(), renewal: renewal.optional(), fingerprint: fingerprint.optional(),
+    })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!input.success || resident !== !!input.data.fingerprint ||
+        (input.data.renewal && (op !== 'sync' || input.data.renewal.previous !== input.data.fingerprint))) {
+      return c.body(null, 400)
+    }
     const auth = Buffer.from(c.req.header('authorization') ?? '')
     return run(true, async () => {
       const [row] = await db.select().from(nodes).where(and(eq(nodes.id, input.data.nodeId),
@@ -79,15 +118,44 @@ export function controlRoutes(db: Database, run: ReturnType<typeof connectionGat
       if (!row) return c.body(null, 403)
       const expected = Buffer.from('Bearer ' + pool.credential(row))
       if (expected.length !== auth.length || !timingSafeEqual(auth, expected)) return c.body(null, 403)
+      // Only a persisted, signed handoff can recover a lost renewal acknowledgement.
+      if (resident && !input.data.renewal && row.fingerprint !== input.data.fingerprint) return c.body(null, 403)
       if (op === 'grant') {
         if (input.data.capacity) return c.body(null, 400)
         if (row.state !== 'active' || !row.lastSeenAt || row.lastSeenAt < Date.now() - 6000) return c.body(null, 409)
         return c.json(pool.grant(row))
       }
       if (!input.data.capacity) return c.body(null, 400)
-      await db.update(nodes).set({ lastSeenAt: Date.now(), claimHash: null }).where(eq(nodes.id, row.id))
-      const resetTunnel = pool.heartbeat(row, input.data.capacity)
-      return c.json({ state: row.state, generation: row.generation, resetTunnel })
+      const report = input.data.capacity
+      const next = input.data.renewal && replacement(row, input.data.renewal)
+      if (input.data.renewal && !next) return c.body(null, 403)
+      if (next && row.fingerprint === next.fingerprint256) {
+        return c.json({ state: row.state, generation: row.generation, renewedFingerprint: next.fingerprint256 })
+      }
+      const touch = () => db.update(nodes).set({ lastSeenAt: Date.now(), claimHash: null }).where(eq(nodes.id, row.id))
+      let barrier: ReturnType<NodePool['drain']> | undefined
+      if (next && row.state === 'active' && pool.ready(row.id)) {
+        // If maintenance already owns this drain, continue to heartbeat and defer renewal.
+        try { barrier = pool.drain(row.id) } catch { /* fail closed until an exclusive drain is available */ }
+      }
+      try {
+        if (!barrier) await touch()
+        const resetTunnel = pool.heartbeat(row, report)
+        if (next && barrier?.idle()) {
+          const [updated] = await db.update(nodes).set({
+            certificate: next.toString(), fingerprint: next.fingerprint256, revision: sql`revision+1`,
+            generation: sql`generation+1`, lastSeenAt: null, claimHash: null,
+          }).where(and(eq(nodes.id, row.id), eq(nodes.revision, row.revision), eq(nodes.state, 'active')))
+            .returning({ generation: nodes.generation })
+          if (!updated) return c.body(null, 409)
+          pool.drop(row.id)
+          return c.json({ state: row.state, generation: updated.generation, renewedFingerprint: next.fingerprint256 })
+        }
+        if (barrier) await touch()
+        return c.json({ state: row.state, generation: row.generation, resetTunnel })
+      } finally {
+        barrier?.release()
+      }
     })
   })
   return app

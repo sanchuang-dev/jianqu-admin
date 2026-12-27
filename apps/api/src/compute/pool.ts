@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes, X509Certificate } from 'node:crypto'
 import { request } from 'node:https'
 import { Readable } from 'node:stream'
 import { checkServerIdentity } from 'node:tls'
@@ -53,10 +53,15 @@ export class NodePool {
   private readonly capacity = new Capacity()
   private readonly leases = new Map<string, Lease>()
   constructor(readonly ports: readonly number[], private serverPort: number, private token: string, private tls: TLS,
-    private readonly secret: Buffer = randomBytes(32), private readonly trace?: (event: CapacityEvent) => void) {}
+    private readonly secret: Buffer = randomBytes(32), private readonly trace?: (event: CapacityEvent) => void,
+    readonly resident = false) {}
 
   credential(row: Registered) {
-    return createHmac('sha256', this.secret).update('TEST:' + row.id + ':' + row.fingerprint).digest('hex')
+    // A same-key renewal changes the leaf pin, not the authenticated identity.
+    const identity = this.resident
+      ? new X509Certificate(row.certificate!).publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+      : row.fingerprint
+    return createHmac('sha256', this.secret).update('TEST:' + row.id + ':' + identity).digest('hex')
   }
 
   drop(id: string) {
@@ -232,5 +237,6 @@ export class NodePool {
     ...nodeChannel(this.dispatch, () => this.owner()),
     reserve: () => this.assign('async'),
     locate: owner => this.locate(owner),
+    workers: () => [...this.leases.values()].filter(l => this.ready(l.id)).map(l => this.worker(l)),
   }
 }

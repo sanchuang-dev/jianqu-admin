@@ -1,5 +1,7 @@
 # BCM Compute 单节点隔离验收
 
+常驻部署改用 [Proto TEST 常驻节点](COMPUTE-RESIDENT.md)。以下临时试验只在常驻入口关闭时使用。
+
 关联 [CMP-07](https://github.com/sanchuang-dev/jianqu-admin/issues/88) 和 [CMP-13](https://github.com/sanchuang-dev/jianqu-admin/issues/91)。用一台受管 Windows 工作机验证私有控制端、frp 映射和三种任务。控制端可在独立 Linux 测试机运行，也可在 Windows 同机回环或 Mac 私网演练。控制端不运行计算节点，不需要 FFmpeg。
 
 这是一轮临时试验。它使用独立的 SQLite、一次性 CA、测试身份、NATS 文件流和一个回环映射。进程退出即清理，重跑需重新配对。常设 Proto TEST 仍按 [发布契约](JIANQU-RELEASE.md) 使用生产运行模式。常设 API 不挂载试验服务。只在获授权的 Proto 验收窗口使用下述临时入口，其他环境沿用私网流程。

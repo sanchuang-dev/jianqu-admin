@@ -16,6 +16,7 @@ export const computeNodeSchema = computeCreateSchema.extend({
   generation: z.int().nonnegative(),
   port: z.int().min(1).max(65535),
   fingerprint: z.string().trim().min(1).nullable(),
+  certificateUntil: z.int().positive().optional(),
   lastSeenAt: z.int().nonnegative().nullable(),
   ready: z.boolean(),
   services: z.array(z.string().min(1)),
@@ -35,6 +36,7 @@ const computeJobSchema = z.strictObject({
 })
 export const computeOverviewSchema = z.strictObject({
   enabled: z.boolean(),
+  runtime: z.strictObject({ queueReady: z.boolean(), certificateUntil: z.int().positive() }).optional(),
   nodes: z.array(computeNodeSchema),
   jobs: z.array(computeJobSchema),
 })

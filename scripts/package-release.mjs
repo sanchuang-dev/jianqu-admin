@@ -38,7 +38,7 @@ writeFileSync(join(admin, 'build-meta.json'), json)
 const verification = join(bundle, 'verification')
 mkdirSync(join(verification, 'apk'), { recursive: true })
 for (const name of ['verify-release.mjs', 'app-ops-assets.mjs', 'verify-compute.mjs',
-  'compute-cloud.mjs', 'compute-trial.mjs', 'compute-mixed.mjs']) {
+  'compute-resident.mjs', 'compute-cloud.mjs', 'compute-trial.mjs', 'compute-mixed.mjs']) {
   cpSync(join(root, 'scripts', name), join(verification, name))
 }
 // Existing inert, test-signed samples only; never ship signing keys or app test suites.

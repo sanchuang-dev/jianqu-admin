@@ -94,7 +94,7 @@ export function ComputePage({ session }: { session: Session }) {
 
   if (overview.isPending) return <div className="page-loading"><Spin /></div>
   if (overview.isError) return <RequestPageError error={overview.error} onRetry={() => void overview.refetch()} />
-  const { enabled, nodes, jobs } = overview.data
+  const { enabled, nodes, jobs, runtime } = overview.data
   const detail = nodes.find(node => node.id === detailId)
   const bindings = nodes.flatMap(node => node.services.map(service => ({ node, service })))
   return <div className="page">
@@ -102,6 +102,10 @@ export function ComputePage({ session }: { session: Session }) {
       ? '共 ' + nodes.length + ' 个节点，' + nodes.filter(n => n.state === 'active' && n.ready).length + ' 个就绪 · 每 5 秒刷新 · 本地时区'
       : '节点接入与任务查询'}
       subnav={enabled && <Tabs items={tabs} activeKey={tab} onChange={view => setParams({ view })} />} />
+    {runtime && <Space wrap style={{ marginBottom: 12 }}>
+      <Tag color={runtime.queueReady ? 'success' : 'warning'}>{runtime.queueReady ? '异步队列在线' : '异步队列断开'}</Tag>
+      <Typography.Text type="secondary">控制端证书有效至 {date(runtime.certificateUntil)}</Typography.Text>
+    </Space>}
     {!enabled ? <Alert showIcon type="info" title="当前环境未启用计算资源"
       action={<Button onClick={refresh}>刷新</Button>} /> :
     tab === 'jobs' ? <ComputeList<ComputeJob> key="jobs" id="compute-jobs" label="近期任务" rows={jobs}
@@ -147,6 +151,7 @@ export function ComputePage({ session }: { session: Session }) {
       <Space orientation="vertical" style={{ width: '100%', overflowWrap: 'anywhere' }}>
         <Identity node={detail} />
         <NodeStatus node={detail} />
+        {detail.certificateUntil && <div>节点证书有效至 {date(detail.certificateUntil)}</div>}
         <div>隧道端口 {detail.port} · 最近心跳（本地时区） {date(detail.lastSeenAt)}</div>
         <div>绑定服务 {detail.services.join('、') || '无'}</div>
       </Space>
