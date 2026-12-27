@@ -50,7 +50,9 @@ DEVICE-01C.1 introduces dedicated database binding and durable pairing/credentia
 
 ## 小暖语音联调
 
-设备接口见[设备 API §10](docs/DEVICE-API-V1.md#10-小暖单轮语音对话)。语音默认关闭。启用时在既有设备部署上设置 `VOICE_CONFIG_FILE`，指向仓库及静态目录之外、仅服务账户可读的绝对路径 JSON 文件。启动校验配置，更新后重启 API。不要把密钥、真实网关、录音或私人对话加入仓库。
+[小暖管理](docs/XIAONUAN-ADMIN.md) 介绍 SOS 人工处理、设备语音用量和语音服务选择。
+
+设备接口见[设备 API §10](docs/DEVICE-API-V1.md#10-小暖单轮语音对话)。语音默认关闭。启用时在既有设备部署上设置 `VOICE_CONFIG_FILE`，指向仓库及静态目录之外、仅服务账户可读的绝对路径 JSON 文件。更新文件后重启 API。后台切换已登记的服务从下一轮生效。不要把密钥、真实网关、录音或私人对话加入仓库。
 
 - `provider` 选 `deepseek` 或 `minimax`，`model` 为该网关已开通的模型 ID。`chat` 仅含 `url` 和 `key`，指向完整 HTTPS Chat Completions 路径。协议要求支持 SSE、stream_options.include_usage、finish_reason=stop 和 [DONE]。MiniMax 额外请求 reasoning_split。仅朗读 content。部署前用授权账户验证所选网关兼容性、用量和费用。
 - 可选 `speech` 同样只含 `url` 和 `key`，指向受信的 D 声线兼容 HTTPS 服务，POST JSON 传 text 与 speed。每段最多 80 字，响应须有 Content-Length、X-Sample-Rate 44100 和 application/octet-stream 单声道 PCM16LE。未配置时仅支持 speak=false。两条链路独立使用 Bearer，禁止重定向，无失败重放或备用模型。

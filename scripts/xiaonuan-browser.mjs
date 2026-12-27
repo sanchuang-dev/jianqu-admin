@@ -1,6 +1,36 @@
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createServer } from 'node:tls'
 import { randomUUID } from 'node:crypto'
 import { chromium, expect } from '@playwright/test'
 import { devices, sosEvents, voiceUsage } from '../apps/api/dist/db/schema.js'
+
+// Private TEST endpoints. The probe checks TLS only, with a per-run trust anchor.
+export async function startVoiceFixture(directory, env) {
+  const cert = join(directory, 'voice-cert.pem')
+  const key = join(directory, 'voice-key.pem')
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=voice-test', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert],
+  { stdio: 'pipe' })
+  const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, socket => socket.end())
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const endpoint = path => ({ url: 'https://127.0.0.1:' + server.address().port + path, key: randomUUID() })
+    env.VOICE_CONFIG_FILE = join(directory, 'voice.json')
+    env.NODE_EXTRA_CA_CERTS = cert
+    writeFileSync(env.VOICE_CONFIG_FILE, JSON.stringify({
+      provider: 'local', model: 'test-only', chat: endpoint('/chat/completions'), speech: endpoint('/speak'),
+      speechOptions: [{ id: 'lab', label: '备用合成', speech: endpoint('/other') }],
+    }), { mode: 0o600 })
+    return server
+  } catch (error) {
+    server.close()
+    throw error
+  }
+}
 
 // Only the disposable smoke database is passed here. No device notification.
 export async function seedXiaonuan(db) {
@@ -64,6 +94,25 @@ export async function checkXiaonuan(origin, password) {
     await operator.goto(origin + '/xiaonuan/usage?end=2000-01-01')
     await expect(operator.getByText('没有符合筛选条件的记录', { exact: true })).toBeVisible()
     console.log('PASS usage counts, failure denominator, duration, search and date on mobile')
+    await operator.goto(origin + '/xiaonuan/settings')
+    await expect(operator.getByText('没有访问权限', { exact: true })).toBeVisible()
+    expect((await operator.request.get(origin + '/api/voice/settings')).status()).toBe(403)
+    await admin.goto(origin + '/xiaonuan/settings')
+    await admin.getByRole('button', { name: '检测合成连接' }).click()
+    await expect(admin.getByText(/HTTPS 连接成功/)).toBeVisible()
+    await admin.getByText('备用合成', { exact: true }).click()
+    await admin.getByRole('button', { name: '保存配置' }).click()
+    await expect(admin.getByText('语音服务配置已保存')).toBeVisible()
+    await admin.setViewportSize(narrow)
+    await admin.reload()
+    await expect(admin.getByRole('radio', { name: /备用合成/ })).toBeChecked()
+    await admin.getByText('关闭合成', { exact: true }).click()
+    await admin.getByRole('button', { name: '保存配置' }).click()
+    await expect(admin.getByText('语音服务配置已保存')).toBeVisible()
+    const settings = await (await admin.request.get(origin + '/api/voice/settings')).json()
+    expect(settings).toMatchObject({ chatId: 'default', speechId: null, revision: 2 })
+    expect(JSON.stringify(settings)).not.toMatch(/https:|127\.0\.0\.1|"key"/)
+    console.log('PASS settings TLS, switch, mobile reload and disable, operator denied')
     expect(errors).toEqual([])
     console.log('PASS SOS desktop and mobile, pending filter, admin handling, operator readback')
   } finally {

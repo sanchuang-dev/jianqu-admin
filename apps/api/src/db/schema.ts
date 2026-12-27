@@ -85,7 +85,7 @@ export const auditEvents = sqliteTable('audit_events', {
   actorUsername: text('actor_username'),
   actorRole: text('actor_role', { enum: ['admin', 'operator'] }),
   action: text('action').notNull(),
-  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos'] }).notNull(),
+  resourceType: text('resource_type', { enum: ['account', 'record', 'device', 'rental_plan', 'rental_order', 'lease', 'payment_channel', 'app', 'sos', 'voice_settings'] }).notNull(),
   resourceId: text('resource_id'),
   outcome: text('outcome', { enum: ['success', 'denied', 'failed'] }).notNull(),
   errorCode: text('error_code'),
@@ -336,3 +336,10 @@ export const voiceUsage = sqliteTable('voice_usage', {
   index('voice_usage_device_started').on(table.deviceId, table.startedAt),
   index('voice_usage_started').on(table.startedAt),
 ])
+
+export const voiceSettings = sqliteTable('voice_settings', {
+  singleton: integer('singleton').primaryKey(),
+  revision: integer('revision').notNull(),
+  chatId: text('chat_id'),
+  speechId: text('speech_id'),
+})

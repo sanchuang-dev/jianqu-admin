@@ -7,12 +7,14 @@ import type { connectionGate } from '../db/connection-gate.js'
 import { voiceUsage } from '../db/schema.js'
 import { admission } from '../devices/identity-service.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import { readSelection } from './selection.js'
+import { resolveVoice } from './catalog.js'
 import { runTurn, SynthesisError } from './turn.js'
 
 export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>) {
   const routes = new Hono<Env>()
   const active = new Set<string>()
-  const { deviceBinding: binding, voice } = config
+  const { deviceBinding: binding } = config
 
   routes.post('/turn', async c => {
     const start = performance.now()
@@ -26,6 +28,8 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     if (!access.ok) return fail(c, access.code)
     const { deviceId, environment, serverTime, leaseExpiresAt, accessState } = access.value
     if (accessState !== 'ACTIVE' || !leaseExpiresAt) return fail(c, 'voice_lease_required')
+    // Hold one resolved pair for the whole stream, including every synthesis segment.
+    const voice = config.voice && resolveVoice(config.voice, await run(false, () => readSelection(db)))
     if (!voice || (input.data.speak && !voice.speech)) return fail(c, 'voice_unavailable')
     if (active.has(deviceId)) {
       c.header('Retry-After', '1')

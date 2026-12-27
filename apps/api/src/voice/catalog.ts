@@ -1,0 +1,36 @@
+import type { VoiceConfig } from './config.js'
+
+export function serviceCatalog(voice: VoiceConfig | null) {
+  if (!voice) return { chats: [], speeches: [] }
+  const chats = [{ id: 'default', label: '默认对话', provider: voice.provider, model: voice.model }]
+  const speeches = voice.speech ? [{ id: 'default', label: '默认合成' }] : []
+  for (const { id, label, provider, model } of voice.chatOptions ?? []) chats.push({ id, label, provider, model })
+  for (const { id, label } of voice.speechOptions ?? []) speeches.push({ id, label })
+  return { chats, speeches }
+}
+
+function chatById(voice: VoiceConfig, id: string) {
+  return id === 'default' ? voice : voice.chatOptions?.find(o => o.id === id)
+}
+
+function speechById(voice: VoiceConfig, id: string | null) {
+  return id === 'default' ? voice.speech : voice.speechOptions?.find(o => o.id === id)?.speech
+}
+
+export function serviceUrl(voice: VoiceConfig | null, kind: 'chat' | 'speech', id: string) {
+  if (!voice) return undefined
+  return kind === 'chat' ? chatById(voice, id)?.chat.url : speechById(voice, id)?.url
+}
+
+export function resolveVoice(
+  voice: VoiceConfig | null,
+  selected: { chatId: string | null; speechId: string | null } | null,
+): VoiceConfig | null {
+  if (!voice || selected?.chatId === null) return null
+  // Only an unconfigured installation uses the original pair. Missing references never change providers.
+  const chosen = chatById(voice, selected?.chatId ?? 'default')
+  if (!chosen) return null
+  const { provider, model, chat, fenPerMillion } = chosen
+  const speech = speechById(voice, selected ? selected.speechId : 'default')
+  return { provider, model, chat, fenPerMillion, speech }
+}

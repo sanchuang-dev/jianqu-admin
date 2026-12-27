@@ -1,6 +1,7 @@
 import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
   sosListSchema, handledSosRecordSchema, type SosListQuery,
+  voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
   voiceUsageListSchema, type VoiceUsageQuery,
   deviceEnrollSchema, voiceTurnSchema, type VoiceTurn,
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
@@ -191,6 +192,9 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     updateProfile: (body: Profile, csrf: string) => request('/auth/profile', sessionSchema, { method: 'PUT', body, csrf }),
     changePassword: (body: PasswordChange, csrf: string) => request('/auth/password', null, { method: 'PUT', body, csrf }),
     logout: (csrf: string) => request('/auth/logout', null, { method: 'POST', csrf }),
+    getVoiceSettings: (signal?: AbortSignal) => request('/voice/settings', voiceSettingsSchema, { signal }),
+    saveVoiceSettings: (body: VoiceSettingsInput, csrf: string) => request('/voice/settings', voiceSettingsSchema, { method: 'PUT', body, csrf }),
+    probeVoiceService: (body: VoiceProbeInput, csrf: string) => request('/voice/settings/probe', voiceProbeResultSchema, { method: 'POST', body, csrf }),
     listVoiceUsage: (query: VoiceUsageQuery, signal?: AbortSignal) => request('/voice/usage?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), voiceUsageListSchema, { signal }),
     listDevices: (query: DeviceListQuery, signal?: AbortSignal) => request('/devices?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), deviceListSchema, { signal }),
     getDevice: (id: string, signal?: AbortSignal) => request('/devices/' + encodeURIComponent(id), deviceSchema, { signal }),

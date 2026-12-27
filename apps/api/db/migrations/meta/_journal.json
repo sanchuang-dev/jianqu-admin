@@ -148,6 +148,13 @@
       "when": 1795730000020,
       "tag": "0020_voice_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1795730000021,
+      "tag": "0021_voice_settings",
+      "breakpoints": true
     }
   ]
 }

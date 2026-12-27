@@ -1,0 +1,83 @@
+import { App } from 'antd'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Session, VoiceSettings } from '@starter/contracts'
+import { api, ApiError, errorMessage } from '../../shared/api'
+import { VoiceSettingsPage } from './VoiceSettingsPage'
+
+const settings: VoiceSettings = {
+  revision: 3, chatId: 'chat-a', speechId: 'speech-a',
+  chats: [{ id: 'chat-a', label: '本地对话', provider: 'local', model: 'test-only' }],
+  speeches: [{ id: 'speech-a', label: '合成甲' }, { id: 'speech-b', label: '合成乙' }],
+}
+const csrfToken = 'a'.repeat(64)
+
+function setup(data = settings, role: 'admin' | 'operator' = 'admin') {
+  const session: Session = {
+    user: { id: '64567890-2222-4444-8888-999999999999', username: 'staff', role, nickname: null, avatarUrl: null },
+    csrfToken,
+  }
+  const read = vi.spyOn(api, 'getVoiceSettings').mockResolvedValue(data)
+  const save = vi.spyOn(api, 'saveVoiceSettings').mockImplementation(async input =>
+    ({ ...data, ...input, revision: input.revision + 1 }))
+  const probe = vi.spyOn(api, 'probeVoiceService').mockResolvedValue({ reachable: true, elapsedMs: 12 })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><MemoryRouter><App>
+    <VoiceSettingsPage session={session} />
+  </App></MemoryRouter></QueryClientProvider>)
+  return { read, save, probe }
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('voice service settings', () => {
+  it('does not request the service catalog as an operator', async () => {
+    const { read } = setup(settings, 'operator')
+    expect(await screen.findByText('没有访问权限')).toBeTruthy()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('shows the configuration prerequisite without fake controls', async () => {
+    setup({ revision: 0, chats: [], speeches: [], chatId: null, speechId: null })
+    await screen.findByText(/VOICE_CONFIG_FILE/)
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.queryByRole('button', { name: '保存配置' })).toBeNull()
+  })
+
+  it('keeps probes separate from activation and clears results on selection change', async () => {
+    const { save, probe } = setup()
+    await screen.findByText('合成乙')
+    fireEvent.click(await screen.findByRole('button', { name: '检测合成连接' }))
+    await screen.findByText(/HTTPS 连接成功/)
+    expect(probe).toHaveBeenCalledExactlyOnceWith({ kind: 'speech', id: 'speech-a' }, csrfToken)
+    fireEvent.click(screen.getByRole('radio', { name: '合成乙' }))
+    await waitFor(() => expect(screen.queryByText(/HTTPS 连接成功/)).toBeNull())
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await screen.findByText('语音服务配置已保存')
+    expect(save).toHaveBeenCalledExactlyOnceWith({ revision: 3, chatId: 'chat-a', speechId: 'speech-b' }, csrfToken)
+    expect(screen.queryByText('尚未保存')).toBeNull()
+  })
+
+  it('preserves the current chat service and reloads explicitly on a revision conflict', async () => {
+    const { read, save } = setup()
+    const conflict = new ApiError(409, 'conflict')
+    save.mockRejectedValue(conflict)
+    await screen.findByText('合成乙')
+    const off = screen.getByRole<HTMLInputElement>('radio', { name: /关闭合成/ })
+    fireEvent.click(off)
+    await waitFor(() => expect(off.checked).toBe(true))
+    await screen.findByText('尚未保存')
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await screen.findByText(errorMessage(conflict))
+    expect(save).toHaveBeenCalledExactlyOnceWith({ revision: 3, chatId: 'chat-a', speechId: null }, csrfToken)
+    expect(screen.getByText('尚未保存')).toBeTruthy()
+    read.mockResolvedValue({ ...settings, revision: 4, speechId: 'speech-b' })
+    fireEvent.click(screen.getByRole('button', { name: '重新加载' }))
+    await waitFor(() => expect(screen.queryByText('尚未保存')).toBeNull())
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /合成乙/ }).checked).toBe(true)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+})

@@ -88,7 +88,12 @@ function request(path, method = 'GET', body, headers = {}) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(5000),
   })
 }
+let voiceServer
 try {
+  if (xiaonuanBrowser) {
+    const { startVoiceFixture } = await import('./xiaonuan-browser.mjs')
+    voiceServer = await startVoiceFixture(directory, env)
+  }
   for (const port of Object.values(ports)) await assertFree(port)
   const bootstrap = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import { readFileSync } from 'node:fs'
@@ -202,6 +207,7 @@ try {
   for (const record of processes) console.error(record.name + ':\n' + record.output)
   throw error
 } finally {
+  voiceServer?.close()
   try { await Promise.all(processes.map(stop)) }
   finally { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
 }

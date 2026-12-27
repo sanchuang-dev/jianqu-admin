@@ -18,13 +18,18 @@ const filters: PanelFilter<AuditFilters>[] = [
   { key: 'resourceId', label: '资源 ID', kind: 'text', placeholder: '完整 UUID', advanced: true },
   { key: 'requestId', label: '请求编号', kind: 'text', placeholder: '完整 UUID', advanced: true },
 ]
-const resourceLabels = { account: '账户', record: '记录', device: '设备', rental_plan: '租赁套餐', rental_order: '租赁订单', lease: '设备租约', payment_channel: '支付渠道', app: '应用档案', sos: '求助事件' } as const
+const resourceLabels = { account: '账户', record: '记录', device: '设备', rental_plan: '租赁套餐', rental_order: '租赁订单', lease: '设备租约', payment_channel: '支付渠道', app: '应用档案', sos: '求助事件', voice_settings: '语音服务' } as const
 const outcomeColors = { success: 'success', denied: 'warning', failed: 'error' } as const
 const date = (value: number) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 function Outcome({ value }: { value: AuditEvent['outcome'] }) {
   return <Tag color={outcomeColors[value]}>{auditOutcomeLabels[value]}</Tag>
 }
 function summary(row: AuditEvent) {
+  const { kind, reachable, revision } = row.details
+  if (row.action === 'voice.probe' && kind && reachable !== undefined) {
+    return (kind === 'chat' ? '对话模型' : '语音合成') + (reachable ? ' TLS 探测通过' : ' TLS 探测未通过')
+  }
+  if (row.action === 'voice.settings_save' && revision !== undefined) return '服务配置版本 ' + revision
   return [
     row.details.role === undefined ? null : '角色：' + roleLabels[row.details.role],
     row.details.enabled === undefined ? null : '状态：' + (row.details.enabled ? '启用' : '停用'),
@@ -58,7 +63,7 @@ export function AuditPage({ session }: { session: Session }) {
   if (list.error instanceof ApiError && list.error.code === 'forbidden') return <RequestPageError error={list.error} onBack={() => navigate('/')} />
   return <div className="page">
     <PageHeader title="操作日志" description="追溯已接入审计的业务操作与执行结果（本地时区）" />
-    <PageInfoAlert title="审计范围" description="设备登记、编辑、启停、签码、注册和撤销，求助事件人工处理，账户管理、记录增删改、个人资料与密码修改；不包含登录尝试、匿名请求或完整运行日志。摘要仅记录允许的目标状态，不是完整前后差异。" />
+    <PageInfoAlert title="审计范围" description="设备登记、编辑、启停、签码、注册和撤销，求助事件人工处理、语音服务检测与保存，账户管理、记录增删改、个人资料与密码修改；不包含登录尝试、匿名请求或完整运行日志。摘要仅记录允许的目标状态，不是完整前后差异。" />
     {!parsed ? <RequestPageError error={new ApiError(400, 'invalid_input')} title="筛选条件无效" onRetry={() => setParams({}, { replace: true })} /> :
     <DataPanel<AuditEvent, AuditFilters, never> id="operation-audit" label="操作日志列表" rowKey={row => row.id}
       query={query} initialFilters={initialAuditFilters} filters={filters}

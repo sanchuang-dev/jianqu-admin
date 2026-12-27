@@ -1,0 +1,101 @@
+import { isIP } from 'node:net'
+import { connect } from 'node:tls'
+import { Hono } from 'hono'
+import { sql } from 'drizzle-orm'
+import { voiceProbeInputSchema, voiceProbeResultSchema, voiceSettingsInputSchema, voiceSettingsSchema } from '@starter/contracts'
+import { auditCheck, auditFailures, auditSuccess } from '../audit/service.js'
+import { actorGuard, readSession, validWrite } from '../auth/session.js'
+import type { Config } from '../config.js'
+import type { Database } from '../db/client.js'
+import type { connectionGate } from '../db/connection-gate.js'
+import { fail, invalidInput, jsonInput, type Env } from '../http.js'
+import { serviceCatalog, serviceUrl } from './catalog.js'
+import { readSelection } from './selection.js'
+
+// Validate the certificate and host only. Never send a path, a credential, or an HTTP request.
+function probe(endpoint: string) {
+  const url = new URL(endpoint)
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  return new Promise<boolean>(resolve => {
+    const socket = connect({ host, port: Number(url.port || 443), rejectUnauthorized: true,
+      ...(isIP(host) ? {} : { servername: host }) })
+    const timeout = setTimeout(() => finish(false), 3000)
+    function finish(reachable: boolean) {
+      clearTimeout(timeout)
+      socket.destroy()
+      resolve(reachable)
+    }
+    socket.once('error', () => finish(false))
+    socket.once('secureConnect', () => finish(socket.authorized))
+  })
+}
+
+export function voiceSettingsRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>) {
+  const routes = new Hono<Env>()
+  const { voice } = config
+  const catalog = serviceCatalog(voice)
+  routes.use('*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    await next()
+  })
+  routes.get('/', async c => run(false, async () => {
+    const actor = await readSession(c, db)
+    if (!actor) return fail(c, 'unauthenticated')
+    if (actor.user.role !== 'admin') return fail(c, 'forbidden')
+    const selection = await readSelection(db) ?? {
+      revision: 0, chatId: voice ? 'default' : null, speechId: voice?.speech ? 'default' : null,
+    }
+    return c.json(voiceSettingsSchema.parse({ ...selection, ...catalog }))
+  }))
+
+  routes.put('/', auditFailures(db, 'voice.settings_save', 'voice_settings', 'none', run), async c => {
+    const actor = await run(false, () => readSession(c, db))
+    if (!actor) return fail(c, 'unauthenticated')
+    if (!validWrite(c, config, actor.token)) return fail(c, 'csrf_denied')
+    if (actor.user.role !== 'admin') return fail(c, 'forbidden')
+    if (!voice) return fail(c, 'voice_unavailable')
+    const input = voiceSettingsInputSchema.safeParse(await jsonInput(c))
+    if (!input.success) return invalidInput(c, input.error.issues)
+    const { revision, chatId, speechId } = input.data
+    if (revision === Number.MAX_SAFE_INTEGER) return fail(c, 'conflict')
+    if ((chatId && !serviceUrl(voice, 'chat', chatId)) || (speechId && !serviceUrl(voice, 'speech', speechId))) {
+      return fail(c, 'invalid_input')
+    }
+    return run(false, async () => {
+      const allowed = actorGuard(actor)
+      const write = revision === 0
+        ? sql`insert into voice_settings (singleton, revision, chat_id, speech_id)
+            select 1, 1, ${chatId}, ${speechId} where ${allowed} on conflict(singleton) do nothing`
+        : sql`update voice_settings set revision = revision + 1, chat_id = ${chatId}, speech_id = ${speechId}
+            where singleton = 1 and revision = ${revision} and ${allowed}`
+      const [result] = await db.batch([
+        db.run(write),
+        auditSuccess(db, c, actor, { action: 'voice.settings_save', resourceType: 'voice_settings', resourceId: null },
+          { revision: revision + 1 }),
+      ])
+      if (!result.rowsAffected) return fail(c, await readSession(c, db) ? 'conflict' : 'unauthenticated')
+      return c.json(voiceSettingsSchema.parse({ ...catalog, chatId, speechId, revision: revision + 1 }))
+    })
+  })
+
+  routes.post('/probe', auditFailures(db, 'voice.probe', 'voice_settings', 'none', run), async c => {
+    const actor = await run(false, () => readSession(c, db))
+    if (!actor) return fail(c, 'unauthenticated')
+    if (!validWrite(c, config, actor.token)) return fail(c, 'csrf_denied')
+    if (actor.user.role !== 'admin') return fail(c, 'forbidden')
+    if (!voice) return fail(c, 'voice_unavailable')
+    const input = voiceProbeInputSchema.safeParse(await jsonInput(c))
+    if (!input.success) return invalidInput(c, input.error.issues)
+    const { kind, id } = input.data
+    const endpoint = serviceUrl(voice, kind, id)
+    if (!endpoint) return fail(c, 'invalid_input')
+    const start = performance.now()
+    const reachable = await probe(endpoint)
+    const elapsedMs = Math.round(performance.now() - start)
+    const result = await run(false, async () => auditCheck(db, c, actor,
+      { action: 'voice.probe', resourceType: 'voice_settings', resourceId: null }, { kind, reachable }))
+    if (!result.rowsAffected) return fail(c, 'unauthenticated')
+    return c.json(voiceProbeResultSchema.parse({ reachable, elapsedMs }))
+  })
+  return routes
+}

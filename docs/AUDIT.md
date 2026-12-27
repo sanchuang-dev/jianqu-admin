@@ -1,6 +1,6 @@
 # 操作审计与运行日志建设指引
 
-状态：服务端及 Admin 操作日志页面已实现。服务端通过 Windows 隔离数据库验收；Admin 在 Edge 1440×900 与 390×844 使用生产构建产物、独立真实 Hono HTTP 与 SQLite 通过筛选、分页、拒绝记录、详情、深链接恢复和运营员越权验收。可复核浏览器入口见 scripts/audit-browser.mjs（由 admin-browser.mjs 调用）。当前范围为显式接入的账户管理、记录 CRUD、个人资料与密码变更，不是通用 HTTP 请求记录器或完整安全事件采集器。
+状态：服务端及 Admin 操作日志页面已实现。服务端通过 Windows 隔离数据库验收；Admin 在 Edge 1440×900 与 390×844 使用生产构建产物、独立真实 Hono HTTP 与 SQLite 通过筛选、分页、拒绝记录、详情、深链接恢复和运营员越权验收。可复核浏览器入口见 scripts/audit-browser.mjs（由 admin-browser.mjs 调用）。仅记录显式接入的业务操作，范围见下文。
 
 查询入口：GET /api/system/audit（Hono 内部 /system/audit），仅有效超级管理员会话可读。共享客户端 listAuditEvents(query, signal)，契约位于 packages/contracts/src/audit.ts。筛选支持 action、outcome、actorUsername（精确用户名）、resourceId、requestId、from/to（毫秒时间戳，含边界）及 page/pageSize。默认按 occurredAt、id 降序；分页总数和行使用同一批数据库查询。
 
@@ -16,14 +16,14 @@
 
 ## 2. 当前模型与扩展规则
 
-当前接入账户创建/编辑/启停/密码重置，记录增删改，个人资料/密码修改，设备登记、编辑、启停、配对码签发、撤销、设备注册，以及应用档案创建/编辑、APK 版本上传、版本批准/撤回与分发状态变更。注册主体为实际设备 ID（用户名和人员角色为空）；多表成功事件在同一事务显式插入，不复用单行 changes()。扩展业务时显式注册 action、resourceType 与白名单 details，并保持共享契约、数据库约束与查询 UI 同步。字段语义：
+当前接入账户创建/编辑/启停/密码重置，记录增删改，个人资料/密码修改，设备登记、编辑、启停、配对码签发、撤销、设备注册，以及应用档案创建/编辑、APK 版本上传、版本批准/撤回与分发状态变更。注册主体为实际设备 ID（用户名和人员角色为空）；多表成功事件在同一事务显式插入，不复用单行 changes()。[小暖管理](XIAONUAN-ADMIN.md) 接入 sos.handle、voice.settings_save 和 voice.probe。保存记录新版本 revision，检测记录服务类型 kind 和连接结果 reachable。检测操作成功表示执行完毕，是否可达以 reachable 为准。扩展业务时显式注册 action、resourceType 与白名单 details，并保持共享契约、数据库约束与查询 UI 同步。字段语义：
 
 - id：稳定唯一标识；occurredAt：UTC epoch 毫秒。
 - actorId、actorUsername、actorRole：实际执行身份及当时的用户名和角色。当前失败记录仅限可识别人员会话；设备注册成功使用真实设备 ID 作为主体、人员用户名和角色为空。无效/未知配对输入、匿名访问、登录尝试和运行日志不纳入此表。
 - action、resourceType、resourceId：稳定操作名与目标资源标识。
 - outcome：成功、拒绝或失败；可记录安全的错误码。
 - requestId：与 HTTP 请求日志关联；非 HTTP 任务允许独立的任务关联编号。
-- details：当前仅允许 role、enabled、listed、versionStatus 四个非秘密字段；不记录昵称、头像地址、记录标题/正文、APK 路径或签名证书内容。表示操作的目标状态，不宣称包含完整前后差异。
+- details：仅允许共享 auditDetailsSchema 列出的非秘密字段；不记录昵称、头像地址、记录标题/正文、APK 路径或签名证书内容。表示操作的目标状态，不宣称包含完整前后差异。
 
 密码重置只记录发生了该操作，绝不记录旧/新密码、哈希、Cookie、CSRF、token、完整请求响应或可还原秘密的内容。IP、设备标识和其他个人信息不是默认必收集字段；按实际用途、法律与留存要求决定。
 
