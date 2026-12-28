@@ -64,6 +64,35 @@ test "$("$node" --version)" = v26.13.1
   const a=JSON.parse(fs.readFileSync(p+"/apps/admin/dist/build-meta.json","utf8"));
   if(m.sourceSha!==sha || m.nodeVersion!==process.version || m.platform!==process.platform || m.architecture!==process.arch || JSON.stringify(m)!==JSON.stringify(a)) process.exit(1);
 ' "$release" "$sha"
+# Once a TEST upload has an installed, verified copy, retaining the transport
+# archive and the duplicate Node binary can prevent the final offline backup.
+if [[ "$target" == test ]]; then
+  release_upload_space() {
+    local dir archive ref installed
+    for dir in "$base"/incoming/.incoming.????????; do
+      [[ -d "$dir" && ! -L "$dir" && "$(realpath "$dir")" == "$dir" ]] || continue
+      [[ -f "$dir/node" && ! -L "$dir/node" && -f "$dir/SHA256SUMS" && ! -L "$dir/SHA256SUMS" ]] || continue
+      for archive in "$dir"/jianqu-admin-*.tar.gz; do
+        [[ -f "$archive" && ! -L "$archive" && "${archive##*/}" =~ ^jianqu-admin-([a-f0-9]{40})\.tar\.gz$ ]] || continue
+        ref="${BASH_REMATCH[1]}"
+        installed="$base/releases/$ref"
+        [[ -d "$installed" && "$(realpath "$installed")" == "$installed" ]] || continue
+        [[ -f "$installed/.package-checksums" && ! -L "$installed/.package-checksums" ]] || continue
+        cmp -s "$dir/SHA256SUMS" "$installed/.package-checksums" || continue
+        (cd "$dir" && sha256sum "jianqu-admin-$ref.tar.gz" node) | cmp -s - "$installed/.package-checksums" || continue
+        cmp -s "$dir/node" "$installed/runtime/node" || continue
+        "$node" -e 'const fs=require("node:fs"); const [root,ref]=process.argv.slice(1);
+          for(const f of ["/release-meta.json","/apps/admin/dist/build-meta.json"]) {
+            if(JSON.parse(fs.readFileSync(root+f,"utf8")).sourceSha!==ref) process.exit(1)
+          }
+          fs.accessSync(root+"/apps/api/dist/index.js")' "$installed" "$ref" 2>/dev/null || continue
+        rm -- "$archive" "$dir/node"
+        echo "BCM_TEST_UPLOAD_RECLAIMED=$ref"
+      done
+    done
+  }
+  release_upload_space
+fi
 # Server-side secrets never travel through Actions. Root-owned env is created in
 # bootstrap; CLI receives it as environment, not as command-line secret args.
 envfile="$base/config/api.env"
@@ -157,6 +186,7 @@ if test -n "$previous"; then
     # Reserve the complete final snapshot plus temporary SQLite and runtime space.
     bytes=$(du -sb "$base/data" | awk '{print $1}')
     free=$(df -PB1 "$base/backups" | awk 'END {print $4}')
+    echo "BCM_TEST_BACKUP_FREE_MIB=$((free / 1048576)) REQUIRED_MIB=$(((bytes + 1048575) / 1048576 + 512))"
     if (( free < bytes + 536870912 )); then
       echo 'Insufficient TEST backup space. Current API kept running.' >&2
       exit 1
