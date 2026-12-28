@@ -22,10 +22,14 @@ export function transcriptionById(voice: VoiceConfig | null, id: string | null |
   return voice?.transcriptionOptions?.find(option => option.id === id)?.transcription
 }
 
-export function serviceUrl(voice: VoiceConfig | null, kind: 'chat' | 'speech' | 'transcription', id: string) {
+export function serviceEndpoint(voice: VoiceConfig | null, kind: 'chat' | 'speech' | 'transcription', id: string) {
   if (!voice) return undefined
-  if (kind === 'transcription') return transcriptionById(voice, id)?.url
-  return kind === 'chat' ? chatById(voice, id)?.chat.url : speechById(voice, id)?.url
+  if (kind === 'transcription') return transcriptionById(voice, id)
+  return kind === 'chat' ? chatById(voice, id)?.chat : speechById(voice, id)
+}
+
+export function serviceUrl(...args: Parameters<typeof serviceEndpoint>) {
+  return serviceEndpoint(...args)?.url
 }
 
 export function resolveVoice(

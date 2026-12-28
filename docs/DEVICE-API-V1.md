@@ -340,3 +340,7 @@ scripts\pnpm-local.cmd --filter @starter/api-client... build
 scripts\pnpm-local.cmd --filter @starter/api typecheck
 node scripts/test.mjs apps/api/test/xiaonuan-config.test.ts packages/api-client/test/voice.test.ts apps/api/test/voice-transcription.test.ts apps/api/test/voice-switch.test.ts apps/api/test/device-wire.test.ts --maxWorkers=1
 ```
+
+### Proto TEST 节点限定（#103、#104）
+
+POST /api/device/v1/voice/turn 可带 X-Jianqu-Require-Inference 值 compute-v1。该条件仅收窄管理员已选服务。未选择计算节点对话或请求发声但未选择节点合成时返回 503 voice_unavailable，不改路由、不降级。未带此头的客户端行为不变。独立体验包须另行注册、配对并有有效租约。

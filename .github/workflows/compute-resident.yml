@@ -6,7 +6,7 @@ on:
       operation:
         description: Proto TEST operation
         type: choice
-        options: [status, provision, approve, check, stress, reconnect, observe, disable]
+        options: [status, provision, approve, inference, check, stress, reconnect, observe, disable]
         required: true
       code_hash:
         description: First node only, SHA-256 hex digest, never the enrollment code

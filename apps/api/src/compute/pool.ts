@@ -11,6 +11,7 @@ export type Registered = typeof computeNodes.$inferSelect
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 type TLS = { cert: string, key: string }
 type Lease = {
+  inference?: boolean
   bootId?: string
   id: string, generation: number, port: number, proxyName: string, permitHash: string,
   expires: number, seen: number, phase: 'issued' | 'login' | 'mapped', successes: number,
@@ -22,7 +23,7 @@ function channel(row: Registered, tls: TLS, token: string, stop: AbortSignal): N
   return (route, method, options) => new Promise<Response>((resolve, reject) => {
     const body = typeof options?.body === 'string' ? Buffer.from(options.body)
       : options?.body ? Buffer.from(options.body) : undefined
-    const signals = [stop, AbortSignal.timeout(5000)]
+    const signals = [stop, AbortSignal.timeout(route.startsWith('inference/') ? 13_000 : 5000)]
     if (options?.signal) signals.push(options.signal)
     const req = request({
       ...tls, ca: row.certificate!, host: '127.0.0.1', port: row.port, agent: false,
@@ -33,12 +34,16 @@ function channel(row: Registered, tls: TLS, token: string, stop: AbortSignal): N
         ...(body && { 'Content-Length': body.length }) },
     }, res => {
       const status = res.statusCode ?? 502
-      const type = res.headers['content-type']
+      const headers = new Headers()
+      for (const name of ['content-type', 'content-length', 'x-sample-rate', 'x-compute-inference']) {
+        const value = res.headers[name]
+        if (typeof value === 'string') headers.set(name, value)
+      }
       const stream = Readable.toWeb(res) as ReadableStream<Uint8Array>
       if ([204, 205, 304].includes(status)) {
         res.resume()
         resolve(new Response(null, { status }))
-      } else resolve(new Response(stream, { status, headers: type ? { 'Content-Type': type } : {} }))
+      } else resolve(new Response(stream, { status, headers }))
     })
     req.once('error', reject)
     req.end(body)
@@ -122,6 +127,7 @@ export class NodePool {
       const response = await lease.call('probe', 'GET')
       if (!response.ok) { await response.body?.cancel(); throw new Error('Probe rejected') }
       if (computeProbe.parse(await response.json()).nodeId !== lease.id) throw new Error('Node mismatch')
+      lease.inference = response.headers.get('x-compute-inference') === 'v1'
       lease.successes = Math.min(2, lease.successes + 1)
     } catch (e) {
       console.warn('compute.probe_failed', (e as NodeJS.ErrnoException).code)
@@ -182,8 +188,12 @@ export class NodePool {
     }, () => current() ? owner : undefined)
   }
 
-  private assign(mode: Mode): Assignment | undefined {
-    const hold = this.capacity.reserve(mode, id => this.ready(id))
+  inferenceReady() {
+    return [...this.leases.values()].some(l => l.inference && this.ready(l.id))
+  }
+
+  private assign(mode: Mode, inference = false): Assignment | undefined {
+    const hold = this.capacity.reserve(mode, id => this.ready(id) && (!inference || !!this.leases.get(id)?.inference))
     if (!hold) return
     const lease = this.leases.get(hold.id)!
     const worker = this.worker(lease)
@@ -208,8 +218,9 @@ export class NodePool {
       if (!lease) throw new Error('No ready node')
       return this.worker(lease).call(route, method, options)
     }
-    if (route !== 'invoke' && route !== 'stream') throw new Error('Job requires a bound worker')
-    const slot = this.assign(route === 'invoke' ? 'sync' : 'stream')
+    const inference = route === 'inference/chat' || route === 'inference/speech'
+    if (!inference && route !== 'invoke' && route !== 'stream') throw new Error('Job requires a bound worker')
+    const slot = this.assign(route === 'invoke' || route === 'inference/speech' ? 'sync' : 'stream', inference)
     if (!slot) return new Response(null, { status: this.current() ? 429 : 503 })
     try {
       const res = await slot.worker.call(route, method, options)
