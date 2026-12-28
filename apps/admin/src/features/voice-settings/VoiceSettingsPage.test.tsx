@@ -46,6 +46,14 @@ describe('voice service settings', () => {
     expect(screen.queryByRole('button', { name: '保存配置' })).toBeNull()
   })
 
+  it('warns about device restrictions before activating an external chat model', async () => {
+    const { save } = setup({ ...settings,
+      chats: [{ id: 'chat-a', provider: 'openai-compatible', label: '外部对话', model: 'test' }] })
+    await screen.findByText(/仅允许工作机推理/)
+    expect(screen.queryByRole('button', { name: '检测对话连接' })).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('keeps probes separate from activation and clears results on selection change', async () => {
     const { save, probe } = setup()
     await screen.findByText('合成乙')
