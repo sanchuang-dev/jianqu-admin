@@ -19,7 +19,7 @@ sha256sum "$site"
 if [[ "$1" == status ]]; then
   getconf GNU_LIBC_VERSION
   df -Pm /opt | tail -1 | awk '{print "Free MB", $4}'
-  if ss -H -ltn 'sport = :18141' | grep -q .; then echo 'port in use'; else echo 'port available'; fi
+  if ss -H -ltn 'sport = :18461' | grep -q .; then echo 'port in use'; else echo 'port available'; fi
   if systemctl is-active --quiet "$unit"; then
     head -1 "$root/current/revision"
     systemctl show "$unit" -p MemoryCurrent -p NRestarts
@@ -37,13 +37,13 @@ fi
 [[ "$3" =~ ^/var/tmp/xn-voice\.[A-Za-z0-9]{10}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
 printf '%s  %s\n' "$4" "$3" | sha256sum -c -
 test "$(df -Pm /opt | tail -1 | awk '{print $4}')" -gt 1024
-base=76a43def14a0a9452162e2e83113b2e373c57e687a6d19ac8c15252af3245f0f
-new=8d35683b4f6584ba715562a7ff0daf5081f0829f43b5928bc7210455b44e481f
+base=8d35683b4f6584ba715562a7ff0daf5081f0829f43b5928bc7210455b44e481f
+new=41b5416a9c2716eb0661662160ed2a22d3f6ecd96b689672cb73e91c078ffa33
 before=$(sha256sum "$site" | cut -d' ' -f1)
 [[ "$before" == "$base" || "$before" == "$new" ]] || { echo "Ingress drift. Nothing changed."; exit 1; }
 if [[ ! -e "$root/current" ]]; then
   test ! -e "$target"
-  test -z "$(ss -H -ltn 'sport = :18141')"
+  test -z "$(ss -H -ltn 'sport = :18461')"
 else
   cmp "$target" "$root/current/xiaonuan-gateway.service"
 fi
@@ -90,11 +90,11 @@ probe() {
     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$1/api/device/v1/xiaonuan/ws"
 }
 for _ in {1..12}; do
-  if [[ "$(probe http://127.0.0.1:18141 2>/dev/null)" == 403 ]]; then break; fi
+  if [[ "$(probe http://127.0.0.1:18461 2>/dev/null)" == 403 ]]; then break; fi
   sleep 1
 done
 systemctl is-active "$unit"
-test "$(probe http://127.0.0.1:18141)" = 403
+test "$(probe http://127.0.0.1:18461)" = 403
 test "$(sha256sum "$site" | cut -d' ' -f1)" = "$before"
 if [[ "$before" == "$base" ]]; then
   install -m 644 "$dest/proto.caddy" "$site.new"
