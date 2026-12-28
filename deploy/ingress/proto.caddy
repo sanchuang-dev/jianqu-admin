@@ -19,6 +19,18 @@ bcm-admin.proto.3cgroup.cn {
 }
 
 bcm-api.proto.3cgroup.cn {
+  @xiaonuanVoice {
+    method GET
+    path /api/device/v1/xiaonuan/ws
+    header Upgrade websocket
+    file {
+      root /run/xiaonuan-gateway
+      try_files /active
+    }
+  }
+  handle @xiaonuanVoice {
+    reverse_proxy 127.0.0.1:18141
+  }
   # A root-managed transient unit owns this runtime directory. Absent between trials.
   @computeTrial {
     method POST

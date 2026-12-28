@@ -1,0 +1,116 @@
+name: BCM Xiaonuan voice TEST
+run-name: Xiaonuan TEST ${{ inputs.operation }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Operate only the isolated Proto TEST gateway"
+        type: choice
+        options: [status, install, deliver, disable]
+        required: true
+      recipient:
+        description: "Delivery only. Receiver run ID and attempt"
+        type: string
+      sealed:
+        description: "Delivery only. Base64 age ciphertext. Never send cleartext"
+        type: string
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+jobs:
+  gate:
+    if: github.repository == 'sanchuang-dev/jianqu-admin' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify TEST promotion and maintainer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for actor in "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$actor/permission" --jq .permission)" = admin
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/test" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              any(.[]; .base.ref == "test" and .head.ref == "dev" and .head.repo.full_name == $repo
+                and .merged_at != null and .merge_commit_sha == $sha)' >/dev/null
+          curl -fsS --max-time 15 https://bcm-admin.proto.3cgroup.cn/build-meta.json |
+            jq -e --arg sha "$GITHUB_SHA" '.sourceSha == $sha' >/dev/null
+          curl -fsS --max-time 15 https://bcm-admin.proto.3cgroup.cn/api/healthz |
+            jq -e '.status == "ok" and .database == "ready"' >/dev/null
+  deliver:
+    needs: gate
+    if: inputs.operation == 'deliver'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Accept a sealed envelope only
+        shell: bash
+        run: |
+          set -eu
+          jq -er '.inputs.recipient | test("^[0-9]{1,20}-[0-9]{1,5}$")' "$GITHUB_EVENT_PATH" >/dev/null
+          jq -er '.inputs.sealed' "$GITHUB_EVENT_PATH" | base64 -d > source.age
+          test "$(head -c 21 source.age)" = "age-encryption.org/v1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sealed-${{ inputs.recipient }}
+          path: source.age
+          retention-days: 1
+  gateway:
+    needs: gate
+    if: inputs.operation != 'deliver'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    concurrency:
+      group: bcm-publish-test
+      cancel-in-progress: false
+    env:
+      OPERATION: ${{ inputs.operation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: deploy
+      - name: Prepare isolated runner
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends sshpass age libopus0
+          if [[ "$OPERATION" == install ]]; then
+            umask 077
+            age-keygen -o "$RUNNER_TEMP/identity" 2>/dev/null
+            age-keygen -y "$RUNNER_TEMP/identity" > recipient.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: inputs.operation == 'install'
+        with:
+          name: recipient-${{ github.run_id }}-${{ github.run_attempt }}
+          path: recipient.txt
+          retention-days: 1
+      - name: Receive and verify pinned application
+        if: inputs.operation == 'install'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash deploy/xiaonuan/receive.sh
+      - name: Test and package
+        if: inputs.operation == 'install'
+        run: bash deploy/xiaonuan/package.sh
+      - name: Verify current TEST revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/test" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Operate Proto sidecar
+        env:
+          SSH_HOST: ${{ secrets.PROTO_SERVER_A_HOST }}
+          SSH_USER: ${{ secrets.PROTO_SERVER_A_USER }}
+          SSH_PORT: ${{ secrets.PROTO_SERVER_A_PORT }}
+          SSHPASS: ${{ secrets.PROTO_SERVER_A_PASSWORD }}
+        run: bash deploy/xiaonuan/remote.sh
+      - name: Remove temporary material
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/identity" "$RUNNER_TEMP/gateway" "$RUNNER_TEMP/gateway.tgz"
