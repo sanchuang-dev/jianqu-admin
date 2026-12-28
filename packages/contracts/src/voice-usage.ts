@@ -14,6 +14,7 @@ const row = deviceSchema.pick({ deviceId: true, assetCode: true, displayName: tr
   turns: count, completed: count, failed: count, cancelled: count,
   sttCalls: count, sttBytes: count.multipleOf(2), sttFailed: count, sttCancelled: count,
   ttsCalls: count, ttsCompleted: count, ttsChars: count, pcmBytes: count.multipleOf(2),
+  tokens: z.strictObject({ reportedTurns: count, input: count, output: count }).optional(),
   lastAt: z.int().positive(),
 }).refine(v =>
   v.turns + v.sttCalls > 0 &&

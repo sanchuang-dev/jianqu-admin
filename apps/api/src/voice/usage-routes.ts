@@ -42,11 +42,18 @@ export function voiceUsageRoutes(db: Database) {
         ttsCompleted: sql<number>`sum(${voiceUsage.ttsCompleted})`,
         ttsChars: sql<number>`sum(${voiceUsage.ttsChars})`,
         pcmBytes: sql<number>`sum(${voiceUsage.pcmBytes})`,
+        tokenTurns: count(voiceUsage.inputTokens),
+        input: sql<number>`coalesce(sum(${voiceUsage.inputTokens}), 0)`,
+        output: sql<number>`coalesce(sum(${voiceUsage.outputTokens}), 0)`,
         lastAt,
       }).from(voiceUsage).innerJoin(devices, joined).where(where).groupBy(voiceUsage.deviceId)
         .orderBy(desc(lastAt), desc(voiceUsage.deviceId)).limit(pageSize).offset((page - 1) * pageSize),
     ])
-    return c.json(voiceUsageListSchema.parse({ rows, total: size?.total ?? 0 }))
+    return c.json(voiceUsageListSchema.parse({
+      rows: rows.map(({ tokenTurns, input, output, ...row }) => tokenTurns
+        ? { ...row, tokens: { reportedTurns: tokenTurns, input, output } } : row),
+      total: size?.total ?? 0,
+    }))
   })
   return routes
 }
