@@ -98,7 +98,9 @@ function ServiceOptions({ kind, scope, settings, active, draft, csrf }: {
           </Space>
         </Radio.Group>
       </Form.Item>}
-    {effective && options.some(item => item.id === effective) &&
+    {options.some(item => item.id === effective && 'provider' in item && item.provider === 'openai-compatible')
+      ? <Typography.Text type="secondary">请在「大模型管理」进行真实试聊。</Typography.Text>
+      : effective && options.some(item => item.id === effective) &&
       <ConnectionTest key={effective} kind={kind} id={effective} csrf={csrf} />}
   </Card>
 }

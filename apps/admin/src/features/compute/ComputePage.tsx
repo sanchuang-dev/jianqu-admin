@@ -7,7 +7,7 @@ import { PageHeader } from '../../components/PageHeader'
 import { api } from '../../shared/api'
 import type { PanelAction } from '../../shared/components/DataPanel'
 import { RequestPageError, useOperationFeedback } from '../../shared/feedback'
-import { ComputeList } from './ComputeList'
+import { SnapshotList } from '../../shared/components/SnapshotList'
 import { EnrollNode } from './EnrollNode'
 
 const nodeStates = { pending: '待接入', approval: '待审批', active: '已批准', paused: '已暂停', revoked: '已撤销' }
@@ -108,7 +108,7 @@ export function ComputePage({ session }: { session: Session }) {
     </Space>}
     {!enabled ? <Alert showIcon type="info" title="当前环境未启用计算资源"
       action={<Button onClick={refresh}>刷新</Button>} /> :
-    tab === 'jobs' ? <ComputeList<ComputeJob> key="jobs" id="compute-jobs" label="近期任务" rows={jobs}
+    tab === 'jobs' ? <SnapshotList<ComputeJob> key="jobs" id="compute-jobs" label="近期任务" rows={jobs}
       rowKey={job => job.jobId} searchText={job => job.jobId + ' ' + job.state + ' ' + state(job)} refresh={refresh}
       columns={[
         { key: 'jobId', title: '任务 ID', dataIndex: 'jobId', hideable: false },
@@ -121,7 +121,7 @@ export function ComputePage({ session }: { session: Session }) {
         <strong>{state(job)}</strong> · 尝试 {job.attempt} 次 · {bytes(job)}
         <div>{job.jobId}</div>{date(job.createdAt)}
       </div>} /> :
-    tab === 'services' ? <ComputeList key="services" id="compute-services" label="服务绑定" rows={bindings}
+    tab === 'services' ? <SnapshotList key="services" id="compute-services" label="服务绑定" rows={bindings}
       rowKey={({ node, service }) => node.id + '/' + service} searchText={({ node, service }) => service + ' ' + node.name}
       refresh={refresh}
       columns={[
@@ -132,7 +132,7 @@ export function ComputePage({ session }: { session: Session }) {
       summary={({ node, service }) => <div style={{ overflowWrap: 'anywhere' }}>
         <strong>{service}</strong><div>{node.name} <NodeStatus node={node} /></div>
       </div>} /> :
-    <ComputeList<ComputeNode> key="nodes" id="compute-nodes" label="计算节点" rows={nodes} rowKey={node => node.id}
+    <SnapshotList<ComputeNode> key="nodes" id="compute-nodes" label="计算节点" rows={nodes} rowKey={node => node.id}
       refresh={refresh} actions={actions} searchText={node => [node.name, node.id, ...node.services].join(' ')}
       extra={<Button type="primary" onClick={() => setEnrolling(true)}>接入节点</Button>}
       columns={[
