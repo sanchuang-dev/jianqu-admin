@@ -134,7 +134,7 @@ export async function checkXiaonuan(origin, password) {
     await admin.getByText(/^试\s*聊$/).filter({ visible: true }).first().click()
     const trial = admin.getByRole('dialog')
     await expect(trial.getByText(/可能产生费用/)).toBeVisible()
-    await trial.getByLabel('关闭', { exact: true }).click()
+    await trial.locator('button[aria-label="关闭"]').click()
     await expect(trial).toHaveCount(0)
     await admin.getByText(/^删\s*除$/).filter({ visible: true }).first().click()
     await admin.getByRole('dialog').getByRole('button', { name: /删\s*除/ }).click()
