@@ -29,11 +29,22 @@ stage="$(remote "umask 077; mktemp -d '$base/incoming/.incoming.XXXXXXXX'")"
 [[ "$stage" =~ ^$base/incoming/\.incoming\.[a-zA-Z0-9]+$ ]]
 # Bound only the pre-activation upload. Do not interrupt migrations or service switching.
 upload=(sshpass -e scp -q "${opts[@]}" -P "$SSH_PORT")
+payload=("$artifact/jianqu-admin-$sha.tar.gz" "$artifact/node")
 if [[ "$target" == test ]]; then
-  upload=(timeout --kill-after=15s 10m "${upload[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+  # Reuse only a private copy verified against this run. Activation checks both files again.
+  digest=$(sha256sum "$artifact/node" | cut -d' ' -f1)
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+  if remote "cd '$stage' && test -f '$base/current/runtime/node' && cp -- '$base/current/runtime/node' node && echo '$digest  node' | sha256sum -c - >/dev/null"; then
+    echo BCM_TEST_NODE_REUSED=yes
+    payload=("$artifact/jianqu-admin-$sha.tar.gz")
+  else
+    echo BCM_TEST_NODE_REUSED=no
+    upload+=(-C)
+  fi
+  upload=(timeout --kill-after=15s 25m "${upload[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 fi
 echo BCM_UPLOAD_STARTED=yes
-if ! "${upload[@]}" "$artifact/jianqu-admin-$sha.tar.gz" "$artifact/node" "$artifact/SHA256SUMS" deploy/activate.sh deploy/ingress/apply.sh "$vhost" "$SSH_USER@$SSH_HOST:$stage/"; then
+if ! "${upload[@]}" "${payload[@]}" "$artifact/SHA256SUMS" deploy/activate.sh deploy/ingress/apply.sh "$vhost" "$SSH_USER@$SSH_HOST:$stage/"; then
   if [[ "$target" == test ]]; then
     remote "cd '$stage' && rm -f -- 'jianqu-admin-$sha.tar.gz' node SHA256SUMS activate.sh apply.sh proto.caddy && rmdir '$stage'" ||
       echo '::warning::Incomplete TEST upload requires cleanup'
