@@ -21,7 +21,7 @@ if [[ "${2:-}" == resident ]]; then
     provision|approve)
       [[ "$machine" =~ ^PC-[A-Z0-9][A-Z0-9_-]{0,28}$ && "$code" =~ ^[a-f0-9]{64}$ ]]
       if [[ "$operation" == approve ]]; then [[ "$pin" =~ ^[a-f0-9]{64}$ ]]; else test "$pin" = -; fi ;;
-    status|check|stress|reconnect|observe|disable) [[ "$code" == - && "$machine" == - && "$pin" == - ]] ;;
+    status|inference|check|stress|reconnect|observe|disable) [[ "$code" == - && "$machine" == - && "$pin" == - ]] ;;
     *) exit 1 ;;
   esac
   args="$operation $code $machine $pin $GITHUB_ACTOR"

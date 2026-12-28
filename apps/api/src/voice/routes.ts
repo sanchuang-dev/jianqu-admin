@@ -119,6 +119,10 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     // Hold one resolved pair for the whole stream, including every synthesis segment.
     const voice = config.voice && resolveVoice(config.voice, selected)
     if (!voice || (input.data.speak && !voice.speech)) return fail(c, 'voice_unavailable')
+    // A client may restrict its request to the managed node, never override admin policy.
+    const required = c.req.header('X-Jianqu-Require-Inference')
+    if (required !== undefined && (required !== 'compute-v1' || !('post' in voice.chat)
+      || (input.data.speak && (!voice.speech || !('post' in voice.speech))))) return fail(c, 'voice_unavailable')
     if (active.has(deviceId)) {
       c.header('Retry-After', '1')
       return fail(c, 'rate_limited')

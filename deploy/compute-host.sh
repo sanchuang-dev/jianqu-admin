@@ -145,6 +145,12 @@ case "$operation" in
     echo
     if [[ "$operation" == approve ]]; then probe_as_api check; fi ;;
   status) report; probe_as_api ready ;;
+  inference)
+    report
+    probe_as_api ready
+    result="$(curl --unix-socket "$socket" -fsS --max-time 18 -X POST http://localhost/inference)"
+    echo "$result"
+    grep -q '"ok":true' <<<"$result" ;;
   check|stress) probe_as_api "$operation" ;;
   reconnect)
     ! systemctl is-active --quiet "$unit" || exit 1

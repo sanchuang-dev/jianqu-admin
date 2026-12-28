@@ -9,7 +9,7 @@ import type { Config } from '../config.js'
 import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
-import { serviceCatalog, serviceUrl } from './catalog.js'
+import { serviceCatalog, serviceEndpoint, serviceUrl } from './catalog.js'
 import { voiceSettings } from '../db/schema.js'
 import { readSelection, selection as projectSelection } from './selection.js'
 
@@ -94,10 +94,10 @@ export function voiceSettingsRoutes(db: Database, config: Config, run: ReturnTyp
     const input = voiceProbeInputSchema.safeParse(await jsonInput(c))
     if (!input.success) return invalidInput(c, input.error.issues)
     const { kind, id } = input.data
-    const endpoint = serviceUrl(voice, kind, id)
+    const endpoint = serviceEndpoint(voice, kind, id)
     if (!endpoint) return fail(c, 'invalid_input')
     const start = performance.now()
-    const reachable = await probe(endpoint)
+    const reachable = 'ready' in endpoint ? endpoint.ready() : await probe(endpoint.url)
     const elapsedMs = Math.round(performance.now() - start)
     const result = await run(false, async () => auditCheck(db, c, actor,
       { action: 'voice.probe', resourceType: 'voice_settings', resourceId: null }, { kind, reachable }))

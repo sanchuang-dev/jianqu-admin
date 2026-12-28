@@ -30,3 +30,9 @@
 | observe | 开始有时限的 24 小时观察，每 15 分钟执行一次三模式检查，含首尾共 97 个采样点。检查结果保存在 /var/lib/bcm-compute-observe/results.log，观察进程在主机重启后不会自动续跑 |
 
 工作机用 `scripts/service-verify.ps1` 检查服务、日志和证书。加 -ExerciseControls 仅在空闲时测试服务暂停、继续、停止和恢复。开机启动需要另做整机重启验收。单次健康检查、自动启动配置或定时采样均不能替代连续可用性证明。
+
+### 工作机推理（#103、#104）
+
+已启用常驻服务的 Proto TEST 复用节点证书、容量与取消链路。探针返回 X-Compute-Inference v1 才可分配 inference/chat（stream）与 inference/speech（sync）。队列、样例观察和 PROD 不变。推理请求限 13 秒，整轮限 14 秒。工作机本地服务要分别保持在线。
+
+管理员可在 test 调度 compute-resident.yml 的 inference 操作。独立的本机操作员 socket 仅执行固定中文问好，使用实际生成及合成链路，只返回计数和耗时。不得传入业务内容。结果不代表设备身份、租约或真实播放验证。

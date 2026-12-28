@@ -16,7 +16,9 @@ const frame = z.object({
 })
 
 async function post(endpoint: VoiceConfig['chat'], body: object, mime: string, signal: AbortSignal) {
-  const response = await fetch(endpoint.url, {
+  const response = 'post' in endpoint
+    ? await endpoint.post(JSON.stringify(body), signal)
+    : await fetch(endpoint.url, {
     method: 'POST', redirect: 'error', signal,
     headers: { Accept: mime, 'Content-Type': 'application/json', Authorization: 'Bearer ' + endpoint.key },
     body: JSON.stringify(body),
