@@ -98,7 +98,10 @@ function ServiceOptions({ kind, scope, settings, active, draft, csrf }: {
           </Space>
         </Radio.Group>
       </Form.Item>}
-    {effective && options.some(item => item.id === effective) &&
+    {options.some(item => item.id === effective && 'provider' in item && item.provider === 'openai-compatible')
+      ? <Alert type="warning" showIcon title="保存后，后续对话内容会发送至所选模型服务商。"
+          description="仅允许工作机推理的小暖客户端将无法对话。请先确认终端允许使用外部模型。" />
+      : effective && options.some(item => item.id === effective) &&
       <ConnectionTest key={effective} kind={kind} id={effective} csrf={csrf} />}
   </Card>
 }

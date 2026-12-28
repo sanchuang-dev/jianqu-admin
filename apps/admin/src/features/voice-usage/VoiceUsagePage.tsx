@@ -34,11 +34,19 @@ function Recognition({ row, card = false }: { row: VoiceUsageRow; card?: boolean
 
 const date = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: false })
 
+function tokens(row: VoiceUsageRow) {
+  if (!row.tokens) return '未上报'
+  return <div>{row.tokens.input.toLocaleString()} / {row.tokens.output.toLocaleString()}
+    <div><Typography.Text type="secondary">已上报 {row.tokens.reportedTurns} / {row.turns} 轮</Typography.Text></div>
+  </div>
+}
+
 const columns: PanelColumn<VoiceUsageRow, never>[] = [
   { key: 'device', title: '设备', width: 196, hideable: false, render: (_, row) =>
     <div>{row.displayName}<div><Typography.Text type="secondary" copyable>{row.assetCode}</Typography.Text></div></div> },
   { key: 'recognition', title: '识别输入', width: 208, render: (_, row) => <Recognition row={row} /> },
   { key: 'turns', title: '对话轮数', dataIndex: 'turns', width: 104 },
+  { key: 'tokens', title: '输入 / 输出 Token', width: 172, render: (_, row) => tokens(row) },
   { key: 'completed', title: '完成', dataIndex: 'completed', width: 78 },
   { key: 'failed', title: '失败', dataIndex: 'failed', width: 78 },
   { key: 'cancelled', title: '取消', dataIndex: 'cancelled', width: 78 },
@@ -82,6 +90,7 @@ export function VoiceUsagePage({ session }: { session: Session }) {
           <div>{row.assetCode}</div>
           <Recognition row={row} card />
           <div>对话 {row.turns} 轮，完成 {row.completed}，失败 {row.failed}，取消 {row.cancelled}</div>
+          <div>输入 / 输出 Token {tokens(row)}</div>
           <div>失败率 {failureRate(row)}，合成成功 {row.ttsCompleted} / {row.ttsCalls}</div>
           <div>请求 {row.ttsChars} 字符，生成 {duration(row.pcmBytes)}</div>
           <Typography.Text type="secondary">最近发起 {date(row.lastAt)}</Typography.Text>

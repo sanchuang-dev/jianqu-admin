@@ -1,3 +1,4 @@
+import { verifiedChats } from '../llm/catalog.js'
 import { isIP } from 'node:net'
 import { connect } from 'node:tls'
 import { Hono } from 'hono'
@@ -34,7 +35,11 @@ function probe(endpoint: string) {
 export function voiceSettingsRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>) {
   const routes = new Hono<Env>()
   const { voice } = config
-  const catalog = serviceCatalog(voice)
+  const base = serviceCatalog(voice)
+  async function catalog() {
+    const managed = await verifiedChats(db, config)
+    return { ...base, chats: [...base.chats, ...managed] }
+  }
   routes.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     await next()
@@ -46,7 +51,7 @@ export function voiceSettingsRoutes(db: Database, config: Config, run: ReturnTyp
     const selection = await readSelection(db) ?? {
       revision: 0, chatId: voice ? 'default' : null, speechId: voice?.speech ? 'default' : null,
     }
-    return c.json(voiceSettingsSchema.parse({ ...selection, ...catalog }))
+    return c.json(voiceSettingsSchema.parse({ ...selection, ...await catalog() }))
   }))
 
   routes.put('/', auditFailures(db, 'voice.settings_save', 'voice_settings', 'none', run), async c => {
@@ -54,18 +59,19 @@ export function voiceSettingsRoutes(db: Database, config: Config, run: ReturnTyp
     if (!actor) return fail(c, 'unauthenticated')
     if (!validWrite(c, config, actor.token)) return fail(c, 'csrf_denied')
     if (actor.user.role !== 'admin') return fail(c, 'forbidden')
-    if (!voice) return fail(c, 'voice_unavailable')
+    if (!voice && !config.llmKey) return fail(c, 'voice_unavailable')
     const input = voiceSettingsInputSchema.safeParse(await jsonInput(c))
     if (!input.success) return invalidInput(c, input.error.issues)
     const { revision, chatId, speechId, transcriptionId, overrides } = input.data
     if (revision === Number.MAX_SAFE_INTEGER) return fail(c, 'conflict')
-    const choices = [input.data, ...Object.values(overrides ?? {})]
-    if (choices.some(choice => (choice.chatId && !serviceUrl(voice, 'chat', choice.chatId))
-      || (choice.transcriptionId && !serviceUrl(voice, 'transcription', choice.transcriptionId))
-      || (choice.speechId && !serviceUrl(voice, 'speech', choice.speechId)))) {
-      return fail(c, 'invalid_input')
-    }
-    return run(false, async () => {
+    return run(true, async () => {
+      const available = await catalog()
+      const choices = [input.data, ...Object.values(overrides ?? {})]
+      if (choices.some(choice => (choice.chatId && !available.chats.some(chat => chat.id === choice.chatId))
+        || (choice.transcriptionId && !serviceUrl(voice, 'transcription', choice.transcriptionId))
+        || (choice.speechId && !serviceUrl(voice, 'speech', choice.speechId)))) {
+        return fail(c, 'invalid_input')
+      }
       const allowed = actorGuard(actor)
       const write = revision === 0
         ? sql`insert into voice_settings (singleton, revision, chat_id, speech_id, transcription_id, overrides)
@@ -81,7 +87,7 @@ export function voiceSettingsRoutes(db: Database, config: Config, run: ReturnTyp
         db.select().from(voiceSettings).limit(1),
       ])
       if (!result.rowsAffected) return fail(c, await readSession(c, db) ? 'conflict' : 'unauthenticated')
-      return c.json(voiceSettingsSchema.parse({ ...catalog, ...projectSelection(saved!) }))
+      return c.json(voiceSettingsSchema.parse({ ...available, ...projectSelection(saved!) }))
     })
   })
 

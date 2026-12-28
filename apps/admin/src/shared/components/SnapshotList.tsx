@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Grid } from 'antd'
 import { useSearchParams } from 'react-router'
-import { DataPanel, type PanelAction, type PanelColumn } from '../../shared/components/DataPanel'
+import { DataPanel, type PanelAction, type PanelColumn } from './DataPanel'
 
 interface ListProps<Row extends object> {
   id: string
@@ -17,7 +17,7 @@ interface ListProps<Row extends object> {
 }
 
 // The overview is a single snapshot. Filtering only applies to its returned rows.
-export function ComputeList<Row extends object>(props: ListProps<Row>) {
+export function SnapshotList<Row extends object>(props: ListProps<Row>) {
   const [params, setParams] = useSearchParams()
   const keyword = params.get('q') ?? ''
   const match = keyword.toLowerCase()
