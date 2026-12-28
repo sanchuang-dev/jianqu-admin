@@ -112,14 +112,33 @@ trap - EXIT
 # A failing rehearsal has not stopped the live service. Once writes stop, never
 # restore an old DB automatically: it may discard valid payments or orders.
 if test -n "$previous"; then
+  if [[ "$target" == test ]]; then
+    # Reserve the complete final snapshot plus temporary SQLite and runtime space.
+    bytes=$(du -sb "$base/data" | awk '{print $1}')
+    free=$(df -PB1 "$base/backups" | awk 'END {print $4}')
+    if (( free < bytes + 536870912 )); then
+      echo 'Insufficient TEST backup space. Current API kept running.' >&2
+      exit 1
+    fi
+    # Before migration the original database and current symlink are unchanged.
+    restart_before_migration() {
+      if [[ "$(realpath "$base/current")" == "$previous" ]] && diff -qr "$previous/apps/api/db/migrations" "$release/apps/api/db/migrations" >/dev/null; then
+        systemctl start bcm-api.service &&
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:18082/healthz 2>/dev/null |
+            grep -q '"status":"ok"' || echo 'TEST restart needs operator review' >&2
+      fi
+    }
+  fi
   systemctl stop bcm-api.service
   if test -d "$db.active-clients" && test -n "$(ls -A "$db.active-clients")"; then
     echo 'Unclosed DB clients; previous release retained, operator review required'; exit 1
   fi
+  if [[ "$target" == test ]]; then trap restart_before_migration EXIT; fi
   final_snapshot="$(backup "$previous" | "$node" -e 'let s="";process.stdin.on("data",x=>s+=x);process.stdin.on("end",()=>console.log(JSON.parse(s).directory))')"
   [[ "$final_snapshot" == "$base/backups/backup-"* && -f "$final_snapshot/database.sqlite" ]]
   BUILD_ID="$sha" cli "$release" "$release/verification/app-ops-assets.mjs" backup "$release" "$final_snapshot"
   BUILD_ID="$sha" cli "$release" "$release/verification/app-ops-assets.mjs" verify "$release" "$final_snapshot"
+  if [[ "$target" == test ]]; then trap - EXIT; fi
   echo BCM_FINAL_BACKUP=PASS
 fi
 BUILD_ID="$sha" cli "$release" dist/cli.js migrate

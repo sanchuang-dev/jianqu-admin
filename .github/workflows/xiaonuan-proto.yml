@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Operate only the isolated Proto TEST gateway"
+        description: "Proto TEST gateway or scoped recovery of release 52257831857"
         type: choice
-        options: [status, install, deliver, disable]
+        options: [status, install, deliver, disable, recover-52257831857]
         required: true
       recipient:
         description: "Delivery only. Receiver run ID and attempt"
@@ -37,6 +37,10 @@ jobs:
             jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
               any(.[]; .base.ref == "test" and .head.ref == "dev" and .head.repo.full_name == $repo
                 and .merged_at != null and .merge_commit_sha == $sha)' >/dev/null
+          if [[ "${{ inputs.operation == 'recover-52257831857' }}" == true ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = b1b4d0d5d177a5561bdaee879672d78bc77e74ef
+            exit 0
+          fi
           curl -fsS --max-time 15 https://bcm-admin.proto.3cgroup.cn/build-meta.json |
             jq -e --arg sha "$GITHUB_SHA" '.sourceSha == $sha' >/dev/null
           curl -fsS --max-time 15 https://bcm-admin.proto.3cgroup.cn/api/healthz |
