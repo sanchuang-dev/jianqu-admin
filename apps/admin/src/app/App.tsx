@@ -16,6 +16,7 @@ import { FeedbackPreviewPage } from '../pages/FeedbackPreviewPage'
 import { errorMessage } from '../shared/api'
 import { RequestPageError, shouldPresentError } from '../shared/feedback'
 
+const LlmPage = lazy(() => import('../features/llm/LlmPage').then(module => ({ default: module.LlmPage })))
 const VoiceSettingsPage = lazy(() => import('../features/voice-settings/VoiceSettingsPage').then(module => ({ default: module.VoiceSettingsPage })))
 const VoiceUsagePage = lazy(() => import('../features/voice-usage/VoiceUsagePage').then(module => ({ default: module.VoiceUsagePage })))
 const SosPage = lazy(() => import('../features/sos/SosPage').then(module => ({ default: module.SosPage })))
@@ -68,6 +69,7 @@ export function App() {
       <Route path="apps" element={<Suspense fallback={<Spin />}><AppAssetsPage session={value} /></Suspense>} />
       <Route path="device-ops" element={<Suspense fallback={<Spin />}><DeviceOpsPage key={value.user.id} session={value} /></Suspense>} />
       <Route path="devices" element={<Suspense fallback={<div className="page-loading"><Spin /></div>}><DevicesPage session={value} /></Suspense>} />
+      <Route path="xiaonuan/models" element={value.user.role === 'admin' ? <Suspense fallback={<Spin />}><LlmPage session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
       <Route path="xiaonuan/settings" element={value.user.role === 'admin' ? <Suspense fallback={<Spin />}><VoiceSettingsPage session={value} /></Suspense> : <Result status="403" title="没有访问权限" />} />
       <Route path="xiaonuan/usage" element={<Suspense fallback={<Spin />}><VoiceUsagePage session={value} /></Suspense>} />
       <Route path="xiaonuan/sos" element={<Suspense fallback={<Spin />}><SosPage session={value} /></Suspense>} />

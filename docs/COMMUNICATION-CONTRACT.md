@@ -82,3 +82,9 @@
 ## BCM Compute 常驻 TEST
 
 [通信与验收约定](COMPUTE-RESIDENT.md)。管理端沿用 packages/contracts/src/compute-admin.ts。启用时 overview 可附 runtime.queueReady、runtime.certificateUntil 和节点 certificateUntil，时间为毫秒时间戳。常驻控制请求 sync/grant 必须绑定当前证书指纹。续签只允许同密钥持有者，消息绑定节点 ID、原指纹和候选指纹。异步回收只针对固定样例，工作机仅接受 mTLS 私有控制通道的已确认回执。
+
+## 在线对话模型
+
+[小暖管理](XIAONUAN-ADMIN.md#大模型管理) 使用 `packages/contracts/src/llm.ts` 的严格契约。管理员通过 `/api/llms` 读取列表或登记，`/{id}/trial` 发起一次试聊，`/{id}` 删除。写入要求同源与 CSRF，返回 ID，列表仅含模型元数据、试聊时间和引用状态。试聊仅返回回复、耗时与可空用量。客户端超时 18 秒，取消会中止上游，不自动重试。密钥和上游原始错误不回传。
+
+`/api/voice/settings` 沿用版本号与终端覆盖，候选只含试聊成功的在线模型。`/api/voice/usage` 增加可选 `tokens`，仅汇总实际已上报的轮次，包含 `input`、`output` 和 `reportedTurns`。缺少字段代表没有可用报告。

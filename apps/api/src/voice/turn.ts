@@ -32,6 +32,7 @@ export async function runTurn(
   config: VoiceConfig, input: Turn, signal: AbortSignal,
   elapsed: () => number, emit: (event: Progress) => Promise<void>,
   synthesis: SynthesisUsage,
+  onUsage?: (usage: NonNullable<Stats['usage']>) => void,
 ): Promise<Stats> {
   let firstTextMs: number | null = null, firstAudioMs: number | null = null
   const stop = new AbortController()
@@ -62,6 +63,7 @@ export async function runTurn(
       await emit({ type: 'text', delta })
       if (input.speak) chunks.feed(delta)
     })
+    if (usage) onUsage?.(usage)
     chunks.flush()
     await speech
     combined.throwIfAborted()

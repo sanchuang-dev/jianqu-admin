@@ -50,6 +50,9 @@ else
   chmod -R a+rX "$candidate"
   cp "$stage/SHA256SUMS" "$candidate/.package-checksums"
   printf 'BUILD_ID=%s\nHOST=127.0.0.1\n' "$sha" > "$candidate/release.env"
+  if [[ "$target" == test ]]; then
+    printf 'LLM_KEY_FILE=%s/llm/catalog.key\n' "$base" >> "$candidate/release.env"
+  fi
   mv "$candidate" "$release"
 fi
 node="$release/runtime/node"
@@ -105,7 +108,45 @@ if test -f "$db"; then
   [[ "$snapshot" == "$base/backups/backup-"* && -f "$snapshot/database.sqlite" ]]
   install -m 0600 -o "$account" -g "$account" "$snapshot/database.sqlite" "$probe/app.sqlite"
 fi
+if [[ "$target" == test ]]; then
+  # Bootstrap only on first installation. Never replace a missing or damaged key.
+  keydir="$base/llm"
+  keyfile="$keydir/catalog.key"
+  [[ -z "${LLM_KEY_FILE:-}" || "$LLM_KEY_FILE" == "$keyfile" ]]
+  grep -Fxq "LLM_KEY_FILE=$keyfile" "$release/release.env"
+  if [[ ! -e "$keydir" && ! -L "$keydir" ]]; then
+    [[ -z "$previous" || ! -e "$previous/apps/api/db/migrations/0027_llm_catalog.sql" ]]
+    if [[ -f "$probe/app.sqlite" ]]; then
+      cli "$release" -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], {readOnly:true});
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE name=?").get("llm_models")) process.exit(1)' "$probe/app.sqlite"
+    fi
+    install -d -o root -g "$account" -m 0750 "$keydir"
+    (umask 077; "$node" -e 'require("node:fs").writeFileSync(process.argv[1],require("node:crypto").randomBytes(32).toString("hex"),{flag:"wx"})' "$keyfile")
+    chgrp "$account" "$keyfile"
+    chmod 0440 "$keyfile"
+  fi
+  [[ -d "$keydir" && ! -L "$keydir" && "$(stat -c '%u:%G:%a' "$keydir")" == "0:$account:750" ]]
+  [[ -f "$keyfile" && ! -L "$keyfile" && "$(stat -c '%u:%G:%a:%h' "$keyfile")" == "0:$account:440:1" ]]
+  export LLM_KEY_FILE="$keyfile"
+  # The inference adapter is lazy. Check its packaged dependencies before stopping the API.
+  cli "$release" --input-type=module -e 'await import("./dist/llm/completions.js")'
+fi
 DATABASE_PATH="$probe/app.sqlite" BUILD_ID="$sha" cli "$release" dist/cli.js migrate
+if [[ "$target" == test ]]; then
+  DATABASE_PATH="$probe/app.sqlite" BUILD_ID="$sha" cli "$release" --input-type=module -e '
+    import { loadConfig } from "./dist/config.js"
+    import { credentials } from "./dist/llm/catalog.js"
+    import { DatabaseSync } from "node:sqlite"
+    const config = loadConfig(process.env)
+    if (!config.llmKey) process.exit(1)
+    const db = new DatabaseSync(config.databasePath, {readOnly:true})
+    try {
+      for (const row of db.prepare("SELECT id, model, base_url AS baseUrl, sealed_key AS sealedKey FROM llm_models").all()) {
+        await credentials(config, row)
+      }
+    } catch { process.exit(1) } finally { db.close() }'
+  echo BCM_LLM_REHEARSAL=PASS
+fi
 echo BCM_MIGRATION_REHEARSAL=PASS
 cleanup_probe
 trap - EXIT
@@ -206,6 +247,11 @@ test "$(stat -c '%u' "/proc/$pid")" = "$(id -u "$account")"
 # Check actual process binding, not merely a static file.
 tr '\0' '\n' < "/proc/$pid/environ" | grep -Fx "BUILD_ID=$sha" >/dev/null
 test "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:18082/system/runtime)" = 401
+if [[ "$target" == test ]]; then
+  tr '\0' '\n' < "/proc/$pid/environ" | grep -Fx "LLM_KEY_FILE=$keyfile" >/dev/null
+  test "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:18082/llms)" = 401
+  echo BCM_LLM_MANAGEMENT=ENABLED
+fi
 test "$(ss -Hln -t 'sport = :18082' | awk '{print $4}' | sort -u)" = 127.0.0.1:18082
 # Prove the installed release can actually validate, upload, reject and back up
 # APKs on this host without creating any live users/assets/tasks.

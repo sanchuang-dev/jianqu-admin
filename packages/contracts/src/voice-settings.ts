@@ -5,7 +5,7 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 // This is the complete public projection. Endpoint and credential stay in API configuration.
 export const voiceServiceSchema = z.strictObject({ id, label: z.string().trim().min(1).max(80) })
 export const voiceChatServiceSchema = voiceServiceSchema.extend({
-  provider: z.enum(['deepseek', 'minimax', 'local']),
+  provider: z.enum(['deepseek', 'minimax', 'local', 'openai-compatible']),
   model: z.string().regex(/^[a-zA-Z0-9_.:/-]{1,128}$/),
 })
 const selection = z.strictObject({ chatId: id.nullable(), speechId: id.nullable(), transcriptionId: id.nullable().optional() })
@@ -14,7 +14,7 @@ export const voiceSettingsInputSchema = selection.extend({
   revision: z.int().nonnegative(), overrides: voiceOverridesSchema.optional(),
 })
 export const voiceSettingsSchema = voiceSettingsInputSchema.extend({
-  chats: z.array(voiceChatServiceSchema).max(33),
+  chats: z.array(voiceChatServiceSchema).max(65),
   speeches: z.array(voiceServiceSchema).max(33),
   transcriptions: z.array(voiceServiceSchema).max(32).optional(),
 })

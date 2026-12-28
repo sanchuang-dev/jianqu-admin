@@ -8,6 +8,7 @@ import { loadNativeCredentials } from './wechat-pay/credentials.js'
 const ports = z.object({ api: z.number().int().min(1).max(65535), admin: z.number().int().min(1).max(65535), web: z.number().int().min(1).max(65535).optional() }).parse(JSON.parse(readFileSync(new URL('../../../dev-ports.json', import.meta.url), 'utf8')))
 
 const envSchema = z.object({
+  LLM_KEY_FILE: z.string().min(1).optional(),
   COMPUTE_HOME: z.literal('/srv/bcm/compute/client').optional(),
   BUILD_ID: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/).optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -75,6 +76,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw Error('Compute requires the dedicated Proto TEST deployment')
   }
   const voice = parsed.VOICE_CONFIG_FILE ? loadVoiceConfig(parsed.VOICE_CONFIG_FILE, devicePairingKey ? deviceBinding?.environment : undefined) : null
-  return { computeHome: parsed.COMPUTE_HOME, voice, deviceBinding, devicePairingKey, deviceLicenseSigningKey, managedNative, candidateKeyFile: parsed.RENTAL_WECHAT_CANDIDATE_KEY_FILE ?? null, nativeCredentials, nativeEnabled, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000, rentalTestSimulated: parsed.RENTAL_TEST_SIMULATED === '1', rentalOrderTtlMs: parsed.RENTAL_ORDER_TTL_MINUTES * 60000, appOpsStorageDir, appOpsBuildToolsDir, appOpsJavaPath, launcherPackage, launcherSignerSha256: parsed.APP_OPS_LAUNCHER_SIGNER_SHA256 ?? null }
+  let llmKey: Buffer | undefined
+  if (parsed.LLM_KEY_FILE) {
+    if (!deviceBinding || !devicePairingKey || !isAbsolute(parsed.LLM_KEY_FILE)) throw new Error('LLM requires a bound deployment and absolute key file')
+    const hex = readFileSync(parsed.LLM_KEY_FILE, 'utf8').trim()
+    if (!/^[a-f0-9]{64}$/i.test(hex) || hex.toLowerCase() === devicePairingKey.toLowerCase()) throw new Error('Invalid independent LLM key')
+    llmKey = Buffer.from(hex, 'hex')
+  }
+  return { llmKey, computeHome: parsed.COMPUTE_HOME, voice, deviceBinding, devicePairingKey, deviceLicenseSigningKey, managedNative, candidateKeyFile: parsed.RENTAL_WECHAT_CANDIDATE_KEY_FILE ?? null, nativeCredentials, nativeEnabled, environment: parsed.NODE_ENV, appVersion: metadata.version ?? '未设置', buildId: parsed.BUILD_ID ?? null, host: parsed.HOST, port: parsed.PORT, secure: production, trustedOrigins: origins, databaseUrl: pathToFileURL(path).href, databasePath: path, sessionTtlMs: parsed.SESSION_TTL_HOURS * 3600000, rentalTestSimulated: parsed.RENTAL_TEST_SIMULATED === '1', rentalOrderTtlMs: parsed.RENTAL_ORDER_TTL_MINUTES * 60000, appOpsStorageDir, appOpsBuildToolsDir, appOpsJavaPath, launcherPackage, launcherSignerSha256: parsed.APP_OPS_LAUNCHER_SIGNER_SHA256 ?? null }
 }
 export type Config = ReturnType<typeof loadConfig>

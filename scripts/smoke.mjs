@@ -29,6 +29,11 @@ delete env.RENTAL_WECHAT_CANDIDATE_KEY_FILE
 delete env.DEVICE_LICENSE_PRIVATE_KEY_FILE
 // Smoke must not inherit a real model provider, even for a TEST-bound device.
 delete env.VOICE_CONFIG_FILE
+delete env.LLM_KEY_FILE
+if (xiaonuanBrowser) {
+  env.LLM_KEY_FILE = join(directory, 'isolated-llm.key')
+  writeFileSync(env.LLM_KEY_FILE, randomBytes(32).toString('hex'), { mode: 0o600 })
+}
 // Only the explicit isolated diagnosis/runtime fixtures exercise the provider; smoke never inherits merchant credentials.
 if (xiaonuanBrowser || nativeBrowser || diagnosisBrowser || runtimeBrowser || appOpsBrowser || process.argv.includes('--browser') || process.argv.includes('--pairing-only')) Object.assign(env,{NODE_ENV:'test',DEVICE_API_ENV:'TEST',DEVICE_DB_ID:randomUUID(),DEVICE_PAIRING_KEY:randomBytes(32).toString('hex')})
 if (diagnosisBrowser || runtimeBrowser || process.argv.includes('--browser')) {

@@ -11,8 +11,11 @@ const endpoint = z.strictObject({
   key: z.string().regex(/^[!-~]{1,2048}$/),
 })
 const price = z.int().min(0).max(1_000_000)
+export const isManagedChat = (id: string) => id.startsWith('llm-') && z.uuid().safeParse(id.slice(4)).success
 const chatOption = z.strictObject({
   ...voiceChatServiceSchema.shape,
+  id: voiceChatServiceSchema.shape.id.refine(id => !isManagedChat(id)),
+  provider: voiceChatServiceSchema.shape.provider.exclude(['openai-compatible']),
   chat: endpoint.refine(({ url }) => new URL(url).pathname.endsWith('/chat/completions')),
   fenPerMillion: z.strictObject({ input: price, output: price }).optional(),
 })
@@ -31,7 +34,8 @@ export type VoiceEndpoint = z.infer<typeof endpoint> | {
   post(body: string, signal: AbortSignal): Promise<Response>
   ready(): boolean
 }
-export type VoiceConfig = Omit<FileConfig, 'chat' | 'speech' | 'chatOptions' | 'speechOptions'> & {
+export type VoiceConfig = Omit<FileConfig, 'provider' | 'chat' | 'speech' | 'chatOptions' | 'speechOptions'> & {
+  provider: z.infer<typeof voiceChatServiceSchema>['provider']
   chat: VoiceEndpoint
   speech?: VoiceEndpoint
   chatOptions?: (Omit<z.infer<typeof chatOption>, 'chat'> & { chat: VoiceEndpoint })[]

@@ -324,6 +324,15 @@ export const sosHandling = sqliteTable('sos_handling', {
   handledAt: integer('handled_at').notNull(),
 })
 
+export const llmModels = sqliteTable('llm_models', {
+  id: text('id').primaryKey(),
+  label: text('label').notNull().unique(),
+  model: text('model').notNull(),
+  baseUrl: text('base_url').notNull(),
+  sealedKey: text('sealed_key').notNull(),
+  verifiedAt: integer('verified_at'),
+})
+
 export const voiceUsage = sqliteTable('voice_usage', {
   requestId: text('request_id').primaryKey(),
   deviceId: text('device_id').notNull().references(() => devices.id),
@@ -334,6 +343,9 @@ export const voiceUsage = sqliteTable('voice_usage', {
   ttsChars: integer('tts_chars').notNull(),
   pcmBytes: integer('pcm_bytes').notNull(),
   sttBytes: integer('stt_bytes'),
+  chatId: text('chat_id'),
+  inputTokens: integer('input_tokens'),
+  outputTokens: integer('output_tokens'),
 }, table => [
   index('voice_usage_device_started').on(table.deviceId, table.startedAt),
   index('voice_usage_started').on(table.startedAt),

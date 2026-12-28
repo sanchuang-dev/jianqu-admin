@@ -50,7 +50,7 @@ DEVICE-01C.1 introduces dedicated database binding and durable pairing/credentia
 
 ## 小暖语音联调
 
-[小暖管理](docs/XIAONUAN-ADMIN.md) 介绍 SOS 人工处理、设备语音用量和语音服务选择。
+[小暖管理](docs/XIAONUAN-ADMIN.md) 介绍 SOS、设备用量和语音服务选择。启用 [大模型管理](docs/XIAONUAN-ADMIN.md#大模型管理) 后，管理员可在线登记、试聊和切换 OpenAI 兼容对话模型。
 
 设备接口见[单轮对话](docs/DEVICE-API-V1.md#10-小暖单轮语音对话)和[独立识别](docs/DEVICE-API-V1.md#11-小暖独立语音识别)。语音默认关闭。启用时在既有设备部署上设置 `VOICE_CONFIG_FILE`，指向仓库及静态目录之外、仅服务账户可读的绝对路径 JSON 文件。更新文件后重启 API。后台切换已登记的服务从下一轮生效。不要把密钥、真实网关、录音或私人对话加入仓库。
 

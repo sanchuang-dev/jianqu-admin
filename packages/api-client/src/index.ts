@@ -2,6 +2,7 @@ import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
   computeOverviewSchema, computeCreatedSchema, computeNodeSchema, type ComputeCreate, type ComputeAction,
   sosListSchema, handledSosRecordSchema, type SosListQuery,
+  llmListSchema, llmWrittenSchema, llmResultSchema, type LlmCreate,
   voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
   voiceUsageListSchema, type VoiceUsageQuery,
   deviceEnrollSchema, xiaonuanConfigSchema, maxTranscriptionBytes, transcriptionResultSchema, voiceTurnSchema, type VoiceTurn,
@@ -246,6 +247,11 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     updateProfile: (body: Profile, csrf: string) => request('/auth/profile', sessionSchema, { method: 'PUT', body, csrf }),
     changePassword: (body: PasswordChange, csrf: string) => request('/auth/password', null, { method: 'PUT', body, csrf }),
     logout: (csrf: string) => request('/auth/logout', null, { method: 'POST', csrf }),
+    listLlms: (signal?: AbortSignal) => request('/llms', llmListSchema, { signal }),
+    createLlm: (body: LlmCreate, csrf: string) => request('/llms', llmWrittenSchema, { method: 'POST', body, csrf }),
+    deleteLlm: (id: string, csrf: string) => request('/llms/' + encodeURIComponent(id), llmWrittenSchema, { method: 'DELETE', csrf }),
+    trialLlm: (id: string, text: string, csrf: string, signal?: AbortSignal) =>
+      request('/llms/' + encodeURIComponent(id) + '/trial', llmResultSchema, { method: 'POST', body: { text }, csrf, signal, timeoutMs: 18000 }),
     getVoiceSettings: (signal?: AbortSignal) => request('/voice/settings', voiceSettingsSchema, { signal }),
     saveVoiceSettings: (body: VoiceSettingsInput, csrf: string) => request('/voice/settings', voiceSettingsSchema, { method: 'PUT', body, csrf }),
     probeVoiceService: (body: VoiceProbeInput, csrf: string) => request('/voice/settings/probe', voiceProbeResultSchema, { method: 'POST', body, csrf }),

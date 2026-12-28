@@ -57,6 +57,11 @@ async function* events(body: ReadableStream<Uint8Array>) {
 }
 
 export async function generate(config: VoiceConfig, input: Turn, signal: AbortSignal, onDelta: (text: string) => Promise<void>): Promise<Usage> {
+  if (config.provider === 'openai-compatible') {
+    if (!('key' in config.chat)) throw new Error('Missing compatible endpoint')
+    const { complete } = await import('../llm/completions.js')
+    return complete(config.model, config.chat, persona, input, signal, onDelta)
+  }
   const messages = [
     { role: 'system', content: persona },
     ...input.history.flatMap(pair => [

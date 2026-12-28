@@ -89,7 +89,7 @@ it('counts admitted text and split speech turns once, without storing content', 
   expect(calls).toEqual({ chat: 2, tts: 2 })
   await migrateDatabase(f.db)
   const rows = await f.db.execute('select * from voice_usage')
-  expect(rows.columns).toEqual(['request_id', 'device_id', 'started_at', 'outcome', 'tts_calls', 'tts_completed', 'tts_chars', 'pcm_bytes', 'stt_bytes'])
+  expect(rows.columns).toEqual(['request_id', 'device_id', 'started_at', 'outcome', 'tts_calls', 'tts_completed', 'tts_chars', 'pcm_bytes', 'stt_bytes', 'chat_id', 'input_tokens', 'output_tokens'])
   await expect(f.db.execute('insert into voice_usage select * from voice_usage limit 1')).rejects.toThrow()
 }))
 
