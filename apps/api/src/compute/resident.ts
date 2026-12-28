@@ -40,7 +40,8 @@ export function residentEdge(routes: Hono, ca: string, now = Date.now) {
   return app.route('/', routes)
 }
 
-export async function startResident(client: Client, home: '/srv/bcm/compute/client') {
+export async function startResident(client: Client, home: '/srv/bcm/compute/client',
+  check?: (node: { call: NodePool['node']['call'], ready(): boolean }, signal: AbortSignal) => Promise<object>) {
   const read = (name: string) => readFileSync(join(home, name), 'utf8')
   const secret = (name: string) => {
     const token = read(name).trim()
@@ -92,7 +93,10 @@ export async function startResident(client: Client, home: '/srv/bcm/compute/clie
     await listen(rpc.fetch, 18134)
     await listen(residentEdge(controlRoutes(db, run, pool), ca).fetch, 18130)
     rmSync(operatorSocket, { force: true })
-    await listen(bootstrapRoutes(db, run, ports).fetch, operatorSocket)
+    const inference = { call: pool.node.call, ready: () => pool.inferenceReady() }
+    const operator = bootstrapRoutes(db, run, ports)
+    if (check) operator.post('/inference', async c => c.json(await check(inference, c.req.raw.signal)))
+    await listen(operator.fetch, operatorSocket)
     queue = startQueue(18133, secret('nats'), ledger, pool.node, { reclaim: true, namespace: 'resident' })
     maintenance = setInterval(() => {
       void run(true, () => expireReservations(db)).catch(() => console.warn('compute.expiry_failed'))
@@ -104,6 +108,7 @@ export async function startResident(client: Client, home: '/srv/bcm/compute/clie
     maintenance.unref()
     console.info('compute.started')
     return {
+      inference,
       admin: { ports, ready: (id: string) => pool.ready(id), drop: (id: string) => pool.drop(id),
         diagnostics: () => ({ queueReady: !!queue?.ready(), certificateUntil: current.until }) },
       stop,

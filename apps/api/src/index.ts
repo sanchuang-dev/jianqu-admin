@@ -1,3 +1,5 @@
+import { checkInference } from './voice/check-inference.js'
+import { withInference } from './voice/inference.js'
 import { serve } from '@hono/node-server'
 import { createApp } from './app.js'
 import { loadConfig } from './config.js'
@@ -5,10 +7,12 @@ import { openDatabase } from './db/client.js'
 import { startResident } from './compute/resident.js'
 const config = loadConfig()
 const database = await openDatabase(config)
-const resident = config.computeHome ? await startResident(database, config.computeHome).catch(() => {
+const resident = config.computeHome ? await startResident(database, config.computeHome, checkInference).catch(() => {
   console.error('compute.start_failed')
   return undefined
 }) : undefined
+// computeHome is restricted to the dedicated Proto TEST binding in loadConfig.
+if (config.computeHome && config.devicePairingKey) config.voice = withInference(config.voice, resident?.inference)
 const app = createApp(database, config, fetch, resident?.admin)
 let closing = false
 let timer: ReturnType<typeof setTimeout> | undefined

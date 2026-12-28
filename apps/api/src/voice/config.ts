@@ -25,7 +25,18 @@ const schema = chatOption.omit({ id: true, label: true }).extend({
   speechOptions: z.array(speechOption).max(32).refine(uniqueIds).optional(),
   transcriptionOptions: z.array(transcriptionOption).max(32).refine(uniqueIds).optional(),
 })
-export type VoiceConfig = z.infer<typeof schema>
+type FileConfig = z.infer<typeof schema>
+export type VoiceEndpoint = z.infer<typeof endpoint> | {
+  url: 'compute:chat' | 'compute:speech'
+  post(body: string, signal: AbortSignal): Promise<Response>
+  ready(): boolean
+}
+export type VoiceConfig = Omit<FileConfig, 'chat' | 'speech' | 'chatOptions' | 'speechOptions'> & {
+  chat: VoiceEndpoint
+  speech?: VoiceEndpoint
+  chatOptions?: (Omit<z.infer<typeof chatOption>, 'chat'> & { chat: VoiceEndpoint })[]
+  speechOptions?: (Omit<z.infer<typeof speechOption>, 'speech'> & { speech: VoiceEndpoint })[]
+}
 
 export function loadVoiceConfig(file: string, environment?: 'TEST' | 'PROD'): VoiceConfig {
   if (!environment || !isAbsolute(file)) throw new Error('Voice requires device pairing and an absolute configuration path')
