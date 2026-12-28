@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, realpath, statfs, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 // The existing DB backup remains the source of truth. The asset companion is
 // made only after all writers stop, from the exact snapshot's version rows.
 const [command, releaseArg, bundleArg] = process.argv.slice(2)
-assert(['backup', 'verify', 'verify-live'].includes(command), 'Expected backup / verify / verify-live')
+assert(['capacity', 'backup', 'verify', 'verify-live'].includes(command), 'Expected capacity / backup / verify / verify-live')
 assert(isAbsolute(releaseArg ?? '') && isAbsolute(bundleArg ?? ''), 'Use absolute release and backup paths')
 const root = resolve(releaseArg)
 const bundle = resolve(bundleArg)
@@ -64,7 +64,19 @@ for (const row of rows) {
   assert(Number.isSafeInteger(row.bytes) && row.bytes > 0 && /^[a-f0-9]{64}$/.test(row.sha256))
 }
 const expected = { format: 1, environment, databaseSha256: dbDigest.sha256, assets: rows }
-if (command === 'backup') {
+if (command === 'capacity') {
+  assert.equal(environment, 'TEST')
+  const { bavail, bsize } = await statfs(bundle, { bigint: true })
+  assert(bsize > 0n && bavail >= 0n)
+  const allocated = bytes => ((BigInt(bytes) + bsize - 1n) / bsize) * bsize
+  const apkBytes = rows.reduce((total, row) => total + allocated(row.bytes), 0n)
+  const free = bavail * bsize
+  const mib = 1024n * 1024n
+  const needed = allocated(dbDigest.bytes) + apkBytes + 512n * mib
+  console.log('BCM_TEST_BACKUP_FREE_MIB=' + (free / mib) +
+    ' REQUIRED_MIB=' + ((needed + mib - 1n) / mib) + ' APK_MIB=' + ((apkBytes + mib - 1n) / mib))
+  assert(free >= needed, 'Insufficient TEST backup space. Current API kept running.')
+} else if (command === 'backup') {
   // Never overwrite a partial or complete companion. On failure no completion
   // marker is written, and the existing database snapshot is retained.
   await mkdir(companion.appOpsStorageDir, { mode: 0o700 })

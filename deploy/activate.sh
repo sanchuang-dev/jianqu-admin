@@ -183,14 +183,9 @@ trap - EXIT
 # restore an old DB automatically: it may discard valid payments or orders.
 if test -n "$previous"; then
   if [[ "$target" == test ]]; then
-    # Reserve the complete final snapshot plus temporary SQLite and runtime space.
-    bytes=$(du -sb "$base/data" | awk '{print $1}')
-    free=$(df -PB1 "$base/backups" | awk 'END {print $4}')
-    echo "BCM_TEST_BACKUP_FREE_MIB=$((free / 1048576)) REQUIRED_MIB=$(((bytes + 1048575) / 1048576 + 512))"
-    if (( free < bytes + 536870912 )); then
-      echo 'Insufficient TEST backup space. Current API kept running.' >&2
-      exit 1
-    fi
+    # Count exactly the verified snapshot and the same APK rows the backup copies.
+    # The old API keeps serving until this check succeeds.
+    BUILD_ID="$sha" cli "$release" "$release/verification/app-ops-assets.mjs" capacity "$release" "${snapshot:?Expected rehearsal snapshot}"
     # Before migration the original database and current symlink are unchanged.
     restart_before_migration() {
       if [[ "$(realpath "$base/current")" == "$previous" ]] && diff -qr "$previous/apps/api/db/migrations" "$release/apps/api/db/migrations" >/dev/null; then
