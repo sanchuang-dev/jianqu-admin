@@ -11,7 +11,7 @@ WorkingDirectory=/opt/xiaonuan-test/current
 Environment=XN_VAD=/opt/xiaonuan-test/current/silero.onnx
 Environment=XN_OPUS=/opt/xiaonuan-test/current/libopus.so.0
 Environment=OPENBLAS_NUM_THREADS=1
-ExecStart=/opt/xiaonuan-test/current/python -B -u app/gateway.py --bcm-port 18082 --listen-port 18141
+ExecStart=/opt/xiaonuan-test/current/python -B -u app/gateway.py --bcm-port 18082 --listen-port 18461
 ExecStartPost=/usr/bin/touch /run/xiaonuan-gateway/active
 Restart=on-failure
 RestartSec=5

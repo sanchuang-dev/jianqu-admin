@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd deploy/xiaonuan
+# The compute proxy can lease a currently idle port later. Check the pool, not just ss.
+port=$(awk '/^ExecStart=/{print $NF}' xiaonuan-gateway.service)
+[[ "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -lt 65536 ]]
+grep -Fq "reverse_proxy 127.0.0.1:$port" ../ingress/proto.caddy
+grep -Fq "sport = :$port'" host.sh
+grep -Fq "probe http://127.0.0.1:$port " host.sh
+pool=$(grep '^allowPorts = ' ../compute-install.sh)
+[[ "$pool" =~ start[[:space:]]*=[[:space:]]*([0-9]+),[[:space:]]*end[[:space:]]*=[[:space:]]*([0-9]+) ]]
+(( port < BASH_REMATCH[1] || port > BASH_REMATCH[2] )) || { echo 'Gateway overlaps compute ports'; exit 1; }
 out="${RUNNER_TEMP:?}/gateway"
 test -s "$out/app/gateway.py"
 cp xiaonuan-gateway.service "$out/"
