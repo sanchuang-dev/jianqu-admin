@@ -18,6 +18,7 @@ import {taskAdminRoutes} from './app-ops/task-admin-routes.js'
 import {taskDeviceRoutes} from './app-ops/task-device-routes.js'
 import { voiceUsageRoutes } from './voice/usage-routes.js'
 import { llmRoutes } from './llm/routes.js'
+import { voiceGrantRoutes } from './voice/grant-routes.js'
 import { voiceSettingsRoutes } from './voice/settings-routes.js'
 import type { MiniVoice } from './voice/mini.js'
 import { voiceRoutes, xiaonuanRoutes } from './voice/routes.js'
@@ -134,6 +135,7 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
   app.route('/device/v1/app-ops',taskDeviceRoutes(db,config,run))
   app.route('/app-ops', appOpsRoutes(db, config, run))
   app.route('/compute', computeAdminRoutes(db, config, config.environment === 'test' || config.computeHome ? compute : undefined))
+  app.route('/devices', voiceGrantRoutes(db, config, mini))
   app.route('/devices', deviceRoutes(db, config))
   app.route('/rental/payment-channel/diagnosis', diagnosisRoutes(db, config, run, nativeFetch))
   app.route('/rental/payment-channel/runtime', runtimeRoutes(db, config, run, runtime))

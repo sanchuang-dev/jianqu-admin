@@ -17,7 +17,7 @@ export const serverErrors = {
   pairing_code_invalid: { status: 401, message: 'Pairing code invalid', label: '配对码无效，请联系运营人员确认' },
   device_credential_invalid: { status: 401, message: 'Device credential invalid', label: '设备凭证无效' },
   device_credential_revoked: { status: 403, message: 'Device credential revoked', label: '设备凭证已撤销' },
-  voice_lease_required: { status: 403, message: 'Active rental required', label: '语音对话需要有效租约' },
+  voice_lease_required: { status: 403, message: 'Voice access required', label: '语音服务未授权或已暂停' },
   voice_unavailable: { status: 503, message: 'Voice service unavailable', label: '语音服务暂未启用' },
   voice_generation_failed: { status: 502, message: 'Voice generation failed', label: '回答没有完整生成，请再试一次' },
   voice_transcription_failed: { status: 502, message: 'Speech recognition failed', label: '语音识别失败，请再试一次' },

@@ -108,6 +108,10 @@ export async function checkDevicesBrowser(page, origin, password) {
     await expect(opDialog.getByRole('button', { name: '撤销配对' })).toHaveCount(0)
     const auth = await (await operator.request.get(origin + '/api/auth/session')).json()
     const device = (await (await operator.request.get(origin + '/api/devices?search=BROWSER-001')).json()).rows[0]
+    const voiceUrl = origin + '/api/devices/' + device.deviceId + '/voice-grant'
+    expect((await operator.request.get(voiceUrl)).status()).toBe(403)
+    expect((await operator.request.put(voiceUrl, { headers: { origin, 'x-csrf-token': auth.csrfToken },
+      data: { deviceId: device.deviceId, deviceRevision: device.revision, revision: 0, action: 'permanent' } })).status()).toBe(403)
     const denied = await operator.request.put(origin + '/api/devices/' + device.deviceId + '/status', { headers: { origin, 'x-csrf-token': auth.csrfToken }, data: { status: 'disabled' } })
     expect(denied.status()).toBe(403)
     await opDialog.getByRole('button', { name: /^关\s*闭$/ }).filter({ hasText: /关\s*闭/ }).click()

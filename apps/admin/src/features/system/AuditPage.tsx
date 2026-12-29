@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Descriptions, Modal, Space, Tag, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
-import { auditActionLabels, auditOutcomeLabels, roleLabels, terminalTypeLabels, errorLabel, type AuditEvent, type Session } from '@starter/contracts'
+import { voiceGrantLabels, auditActionLabels, auditOutcomeLabels, roleLabels, terminalTypeLabels, errorLabel, type AuditEvent, type Session } from '@starter/contracts'
 import { PageHeader } from '../../components/PageHeader'
 import { PageInfoAlert } from '../../components/PageInfoHelp'
 import { DataPanel, type PanelColumn, type PanelFilter } from '../../shared/components/DataPanel'
@@ -26,6 +26,10 @@ function Outcome({ value }: { value: AuditEvent['outcome'] }) {
 }
 function summary(row: AuditEvent) {
   const { kind, reachable, revision } = row.details
+  if (row.details.voiceAction) {
+    const end = row.details.voiceExpiresAt
+    return voiceGrantLabels[row.details.voiceAction] + (end ? ' · 至 ' + date(end) : '')
+  }
   if (row.action === 'voice.probe' && kind && reachable !== undefined) {
     return ({ chat: '对话模型', speech: '语音合成', transcription: '语音识别' }[kind]) + (reachable ? ' TLS 探测通过' : ' TLS 探测未通过')
   }

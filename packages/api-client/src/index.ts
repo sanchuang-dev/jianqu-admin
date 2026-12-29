@@ -3,6 +3,7 @@ import {
   computeOverviewSchema, computeCreatedSchema, computeNodeSchema, type ComputeCreate, type ComputeAction,
   sosListSchema, handledSosRecordSchema, type SosListQuery,
   llmListSchema, llmWrittenSchema, llmResultSchema, type LlmCreate,
+  voiceGrantSchema, type VoiceGrantInput,
   voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
   voiceUsageListSchema, type VoiceUsageQuery,
   deviceEnrollSchema, xiaonuanConfigSchema, maxTranscriptionBytes, transcriptionResultSchema, voiceTurnSchema, type VoiceTurn,
@@ -268,6 +269,10 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     getMiniPairingStatus: (id: string, body: MiniPairingInput, csrf: string, signal?: AbortSignal) =>
       request('/devices/' + encodeURIComponent(id) + '/mini-pairing/status', miniPairingStatusSchema, { method: 'POST', body, csrf, signal }),
     revokeDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/revoke', null, {method:'POST', csrf}),
+    getVoiceGrant: (id: string, signal?: AbortSignal) =>
+      request('/devices/' + encodeURIComponent(id) + '/voice-grant', voiceGrantSchema, { signal }),
+    setVoiceGrant: (body: VoiceGrantInput, csrf: string) =>
+      request('/devices/' + encodeURIComponent(body.deviceId) + '/voice-grant', voiceGrantSchema, { method: 'PUT', body, csrf }),
     getDeviceAppOps: (id:string,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceDetailSchema,{signal}),
     setDeviceAppOps: (id:string,enabled:boolean,csrf:string)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceStateSchema,{method:'PUT',body:{enabled},csrf}),
     listAppOpsDistributions:(deviceId:string,page:number,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(deviceId)+'/app-ops/distributions?page='+page+'&pageSize=10',appOpsDistributionHistorySchema,{signal}),
