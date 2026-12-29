@@ -8,13 +8,13 @@ export const drillBindingSchema = z.strictObject({ deviceId: z.uuid(), elderId: 
 export const drillAccessSchema = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{16}$/), expiresAt: time })
 export const drillOutcome = z.enum(['confirmed', 'cancelled'])
 export const drillActions = z.enum(['accept', 'confirmed', 'cancelled'])
-export const drillCloseSchema = z.strictObject({ outcome: drillOutcome })
+const version = z.int().nonnegative()
+export const drillCloseSchema = z.strictObject({ outcome: drillOutcome, version })
 export const drillProgressAction = z.enum([
   'elder_no_answer', 'elder_reached', 'family_no_answer', 'family_reached',
   'helper_no_answer', 'helper_agreed', 'helper_en_route', 'helper_arrived', 'escalated',
   'handoff', 'cancel_handoff', 'takeover',
 ])
-const version = z.int().nonnegative()
 export const drillProgressSchema = z.strictObject({ action: drillProgressAction, version })
 const step = z.strictObject({ action: drillProgressAction, by: z.string(), at: time })
 const stage = z.enum(['received', 'accepted', 'closed'])
@@ -40,7 +40,7 @@ export const drillRowSchema = z.strictObject({
   receiptId: z.uuid(), elderId: elder, receivedAt: time, stage,
   wifiAt: time.nullable(), cellularAt: time.nullable(),
   acceptedBy: z.string().nullable(), acceptedAt: time.nullable(),
-  owner: z.string().nullable(), handoffPending: z.boolean(), version, history: z.array(step),
+  owner: z.string().nullable(), ownerUnavailable: z.literal(true).optional(), handoffPending: z.boolean(), version, history: z.array(step),
   closedBy: z.string().nullable(), closedAt: time.nullable(), outcome: drillOutcome.nullable(),
   position: drillPositionSchema.nullable(),
 })

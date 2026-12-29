@@ -24,7 +24,7 @@ function Desk({ session }: { session: Session }) {
       } else if ('step' in task) {
         await api.progressDrill(task.id, task.step, session.csrfToken)
       } else {
-        await api.handleDrill(task.id, task.action, session.csrfToken)
+        await api.handleDrill(task.id, task.action, task.version, session.csrfToken)
       }
     },
     onSettled: async () => { await desk.refetch() },

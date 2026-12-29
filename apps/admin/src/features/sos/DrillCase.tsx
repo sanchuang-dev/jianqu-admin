@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Button, Descriptions, Divider, Flex, Popconfirm, Select, Space, Tag, Typography } from 'antd'
 import { drillElders, drillHasVerification, drillProfiles, type DrillAction, type DrillProgress,
   type DrillProgressAction, type DrillRow } from '@starter/contracts'
 
-export type CaseTask = { id: string, step: DrillProgress } | { id: string, action: DrillAction }
+export type CaseTask = { id: string, step: DrillProgress } | { id: string, action: DrillAction, version: number }
 type Props = { row: DrillRow, username: string, pending: boolean, submit: (task: CaseTask) => Promise<void> }
 const stages = { received: '等待接警', accepted: '已接警', closed: '已办结' }
 const labels = {
@@ -19,7 +19,20 @@ const stamp = (t: number) => new Date(t).toLocaleString('zh-CN', { hour12: false
 
 function Position({ row }: { row: DrillRow }) {
   const p = row.position
+  const deadline = p?.source === 'phone' ? p.sampledAt + 600000 : 0
+  const [, refresh] = useState(0)
+  useEffect(() => {
+    if (!deadline) return
+    const expire = () => { if (Date.now() >= deadline) refresh(n => n + 1) }
+    const timer = window.setTimeout(expire, Math.max(0, deadline - Date.now()))
+    document.addEventListener('visibilitychange', expire)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', expire)
+    }
+  }, [deadline])
   if (row.closedAt) return <>已办结，位置已清除</>
+  if (deadline && Date.now() >= deadline) return <>手机位置已过期，请回拨核实方位</>
   if (!p) return <Space wrap><span>无可用位置</span><span>请先回拨核实方位</span></Space>
   return <Space orientation="vertical" size={2}>
     <strong>{p.source === 'phone' ? '手机位置 · 仅供参考' : '模拟坐标'}</strong>
@@ -36,12 +49,13 @@ function Controls({ row, username, pending, submit }: Props) {
   const confirm = (action: DrillAction | 'handoff' | 'takeover' | 'cancel_handoff', description: string) =>
     <Popconfirm title={labels[action] + ' · ' + id.slice(0, 8)} description={description}
       onConfirm={() => action === 'accept' || action === 'confirmed' || action === 'cancelled'
-        ? submit({ id, action }) : step(action)} okButtonProps={{ loading: pending }}>
+        ? submit({ id, action, version: row.version }) : step(action)} okButtonProps={{ loading: pending }}>
       <Button disabled={pending} type={action === 'accept' || action === 'takeover' || action === 'confirmed' ? 'primary' : 'default'}>
         {labels[action]}
       </Button>
     </Popconfirm>
   if (row.stage === 'received') return confirm('accept', '由当前账号负责跟进，直至办结或他人确认接班。')
+  if (row.ownerUnavailable) return confirm('takeover', '原负责人已失去接警权限，确认由你接管并继续处置。')
   if (row.owner !== username) return row.handoffPending ? confirm('takeover', '接班后由你负责继续核实和处置。') : null
   return <Flex vertical gap={10}>
     <Space wrap>
@@ -69,11 +83,12 @@ export function DrillCase(props: Props) {
       <Space wrap>
         <Tag color={waiting ? 'warning' : row.closedAt ? 'default' : 'processing'}>{stages[row.stage]}</Tag>
         <strong>{drillElders[row.elderId]}</strong> · {row.receiptId.slice(0, 8)}
-        {row.owner && !row.closedAt && <strong>当前负责 · {row.owner}</strong>}
+        {row.owner && !row.closedAt && !row.ownerUnavailable && <strong>当前负责 · {row.owner}</strong>}
       </Space>
       {waiting && Date.now() - row.receivedAt >= 60000 &&
         <Alert type="warning" showIcon title="演练等待已满 1 分钟，请值班负责人协调接警" />}
-      {row.handoffPending && <Alert type="warning" title="等待接班确认，原负责人继续跟进" />}
+      {row.ownerUnavailable && <Alert type="error" title={'原负责人 ' + row.owner + ' 无接警权限，请管理员接班'} />}
+      {!row.ownerUnavailable && row.handoffPending && <Alert type="warning" title="等待接班确认，原负责人继续跟进" />}
       <Descriptions column={1} size="small">
         <Descriptions.Item label="系统收件">{stamp(row.receivedAt)} · 按键时间未知</Descriptions.Item>
         <Descriptions.Item label="已收通道"><Space wrap>
@@ -92,7 +107,7 @@ export function DrillCase(props: Props) {
         {row.closedAt && row.outcome && <Descriptions.Item label="处置">{row.outcome === 'cancelled' && !row.history.length
           ? '演练取消' : labels[row.outcome]} · {row.closedBy} · {stamp(row.closedAt)}</Descriptions.Item>}
       </Descriptions>
-      {!row.closedAt && <Controls {...props} />}
+      {!row.closedAt && <Controls key={row.version} {...props} />}
       {row.history.length > 0 && <details open={!row.closedAt}>
         <summary>处置记录 · {row.history.length} 条</summary>
         <ol>{row.history.map((item, index) => <li key={index}>

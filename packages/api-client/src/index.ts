@@ -1,7 +1,7 @@
 import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
   computeOverviewSchema, computeCreatedSchema, computeNodeSchema, type ComputeCreate, type ComputeAction,
-  drillProgressSchema, type DrillProgress,
+  drillCloseSchema, drillProgressSchema, type DrillProgress,
   drillAccessSchema, drillBindingSchema, drillDeskSchema, drillRowSchema, drillActions, type DrillAction, type DrillBinding,
   sosListSchema, handledSosRecordSchema, type SosListQuery,
   llmListSchema, llmWrittenSchema, llmResultSchema, type LlmCreate,
@@ -319,10 +319,10 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     progressDrill: (id: string, step: DrillProgress, csrf: string) =>
       request('/sos/drill/' + drillRowSchema.shape.receiptId.parse(id) + '/progress', drillRowSchema,
         { method: 'POST', csrf, body: drillProgressSchema.parse(step) }),
-    handleDrill: (id: string, state: DrillAction, csrf: string) => {
+    handleDrill: (id: string, state: DrillAction, version: number, csrf: string) => {
       const path = '/sos/drill/' + drillRowSchema.shape.receiptId.parse(id)
       return drillActions.parse(state) === 'accept' ? request(path + '/accept', drillRowSchema, { method: 'POST', csrf })
-        : request(path + '/close', drillRowSchema, { method: 'POST', csrf, body: { outcome: state } })
+        : request(path + '/close', drillRowSchema, { method: 'POST', csrf, body: drillCloseSchema.parse({ outcome: state, version }) })
     },
     listSosEvents: (query: SosListQuery, signal?: AbortSignal) => request('/sos?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), sosListSchema, { signal }),
     handleSosEvent: (receiptId: string, csrf: string) => request('/sos/' + encodeURIComponent(receiptId) + '/handle', handledSosRecordSchema, { method: 'POST', csrf }),

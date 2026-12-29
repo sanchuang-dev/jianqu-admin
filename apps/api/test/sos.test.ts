@@ -77,6 +77,8 @@ async function setup(drill = false) {
   return { enroll, admin, staff, home,
     post: (path: string, headers: Record<string,string>, body?: object, method: 'GET'|'POST' = 'POST') =>
       instance.post(path, headers, body, method),
+    enable: (id: string, actor: Record<string, string>, enabled: boolean) =>
+      instance.post('/accounts/' + id + '/status', actor, { enabled }, 'PUT'),
     list: (headers: Record<string, string>, query = '') => instance.post('/sos' + query, headers, undefined, 'GET'),
     mark: (headers: Record<string, string>, id: string) => instance.post('/sos/' + id + '/handle', headers),
     sql: (query: string) => instance.db.execute(query),
@@ -269,7 +271,7 @@ it('keeps signed drills separate, acknowledges only a committed event, and purge
   expect(await (await lab.desk()).json()).toMatchObject({ rows: [{ position, elderId: 'demo-01' }] })
   expect((await lab.post(lab.root + '/bind', lab.admin, lab.bind)).status).toBe(409)
   const path = lab.root + '/' + receipt.receiptId
-  const close = () => lab.post(path + '/close', lab.admin, { outcome: 'confirmed' })
+  const close = (version = 2) => lab.post(path + '/close', lab.admin, { outcome: 'confirmed', version })
   expect((await close()).status).toBe(409)
   const accept = () => lab.post(path + '/accept', lab.admin)
   expect((await Promise.all([accept(), accept()])).map(x => x.status).sort()).toEqual([200,409])
@@ -277,6 +279,8 @@ it('keeps signed drills separate, acknowledges only a committed event, and purge
   expect(await (await status()).json()).toMatchObject({ stage: 'accepted' })
   expect((await close()).status).toBe(409)
   expect((await lab.post(path + '/progress', lab.admin, { action: 'elder_reached', version: 1 })).status).toBe(200)
+  expect((await close(1)).status).toBe(409)
+  expect((await lab.post(path + '/close', lab.admin, { outcome: 'confirmed' })).status).toBe(400)
   expect((await close()).status).toBe(200)
   expect((await close()).status).toBe(409)
   expect((await lab.send(event)).status).toBe(200)
@@ -356,7 +360,7 @@ it('keeps ownership during handoff, rejects blind closure, and isolates a replac
   const second = await lab.staff('admin')
   const receipt = drillReplySchema.parse(await (await lab.device.wifi(lab.direct)).json())
   const path = lab.root + '/' + receipt.receiptId
-  const close = (actor = lab.admin) => lab.post(path + '/close', actor, { outcome: 'cancelled' })
+  const close = (actor = lab.admin, version = 6) => lab.post(path + '/close', actor, { outcome: 'cancelled', version })
   const step = (action: string, version: number, actor = lab.admin) =>
     lab.post(path + '/progress', actor, { action, version })
   expect((await step('handoff', 0)).status).toBe(409)
@@ -364,7 +368,7 @@ it('keeps ownership during handoff, rejects blind closure, and isolates a replac
   expect((await step('elder_reached', 1, await lab.staff('operator'))).status).toBe(403)
   expect((await step('handoff', 1, { ...lab.admin, origin: 'https://invalid.test' })).status).toBe(403)
   expect((await step('helper_en_route', 1)).status).toBe(200)
-  expect((await close()).status).toBe(409)
+  expect((await close(lab.admin, 2)).status).toBe(409)
   expect((await step('takeover', 2, second)).status).toBe(409)
   expect((await step('handoff', 2)).ok).toBe(true)
   expect((await step('takeover', 3)).status).toBe(409)
@@ -403,3 +407,24 @@ it('keeps even the oldest open drill actionable beyond the history limit', async
   expect(rows.at(-1)?.receiptId).toBe(receipt.receiptId)
   expect((await lab.post(lab.root + '/' + receipt.receiptId + '/accept', lab.admin)).ok).toBe(true)
 }, 15000)
+
+it('allows explicit recovery only while the original owner has lost desk access', async () => {
+  const lab = await drillLab()
+  const relief = await lab.staff('admin')
+  const receipt = drillReplySchema.parse(await (await lab.device.wifi(lab.direct)).json())
+  const path = lab.root + '/' + receipt.receiptId
+  const claim = () => lab.post(path + '/progress', relief, { action: 'takeover', version: 1 })
+  const user = (await lab.sql("select id from users where username='sos-test'")).rows[0]!.id as string
+  expect((await lab.post(path + '/accept', lab.admin)).status).toBe(200)
+  expect((await claim()).status).toBe(409)
+  expect((await lab.enable(user, relief, false)).ok).toBe(true)
+  expect(await (await lab.post(lab.root, relief, undefined, 'GET')).json()).toMatchObject({
+    rows: [{ owner: 'sos-test', ownerUnavailable: true, handoffPending: false }],
+  })
+  expect((await lab.enable(user, relief, true)).ok).toBe(true)
+  expect((await claim()).status).toBe(409)
+  expect((await lab.enable(user, relief, false)).ok).toBe(true)
+  const recovered = drillRowSchema.parse(await (await claim()).json())
+  expect(recovered).toMatchObject({ owner: 'sos-admin', acceptedBy: 'sos-test', history: [{ action: 'takeover' }] })
+  expect((await lab.post(path + '/close', relief, { outcome: 'confirmed', version: 2 })).status).toBe(409)
+}, 20000)

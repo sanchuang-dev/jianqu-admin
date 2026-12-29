@@ -12,7 +12,7 @@ const base: DrillRow = {
 
 it('prioritizes waiting cases and shows both sources, the original directory and stale phone warning', () => {
   render(<DrillCase row={{ ...base, stage: 'received', owner: null, acceptedBy: null, acceptedAt: null,
-    history: [], version: 0, position: { source: 'phone', latitude: 0, longitude: 0, accuracyM: 15, sampledAt: 10 } }}
+    history: [], version: 0, position: { source: 'phone', latitude: 0, longitude: 0, accuracyM: 15, sampledAt: Date.now() - 61000 } }}
     username="first" pending={false} submit={vi.fn()} />)
   for (const text of [/等待已满/, /演练院区乙/, /工牌 Wi-Fi/, /手机蜂窝中继/, /超过 1 分钟/, /楼层护理员/, /指定社工/]) {
     expect(screen.getByText(text)).toBeTruthy()
@@ -41,4 +41,18 @@ it('retains the owner through handoff and requires actual contact before closure
   rerender(view('second', verified))
   expect(screen.getByText('演练完成')).toBeTruthy()
   expect(screen.getByText('核实误触')).toBeTruthy()
+})
+
+it('offers explicit recovery only when the server reports the original owner is unavailable', () => {
+  render(<DrillCase row={{ ...base, ownerUnavailable: true }} username="second" pending={false} submit={vi.fn()} />)
+  expect(screen.getByText(/原负责人 first 无接警权限/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '确认接班' })).toBeTruthy()
+  expect(screen.queryByText('记录进展')).toBeNull()
+})
+
+it('hides expired phone coordinates even when the desk has not refreshed', () => {
+  const position = { source: 'phone' as const, latitude: 0, longitude: 0, accuracyM: 5, sampledAt: Date.now() - 600001 }
+  render(<DrillCase row={{ ...base, position }} username="first" pending={false} submit={vi.fn()} />)
+  expect(screen.getByText(/手机位置已过期/)).toBeTruthy()
+  expect(screen.queryByText(/纬度/)).toBeNull()
 })

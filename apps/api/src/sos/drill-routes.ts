@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Hono, type Context, type Handler } from 'hono'
-import { and, desc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, desc, eq, exists, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   deviceTokenSchema, drillAccessSchema, drillBindingSchema, drillCloseSchema, drillDeskSchema,
@@ -8,7 +8,7 @@ import {
 } from '@starter/contracts'
 import type { Config } from '../config.js'
 import type { Database } from '../db/client.js'
-import { deviceCredentials, devices, miniDrillBindings as bindings, miniDrills as cases, miniDrillSteps as steps } from '../db/schema.js'
+import { deviceCredentials, devices, miniDrillBindings as bindings, miniDrills as cases, miniDrillSteps as steps, users } from '../db/schema.js'
 import { auditFailures, auditSuccess } from '../audit/service.js'
 import { actorGuard, readSession, validWrite, type VerifiedSession } from '../auth/session.js'
 import { fail, jsonInput, type Env } from '../http.js'
@@ -62,6 +62,10 @@ export function drillAdminRoutes(db: Database, config: Config) {
   routes.post('/:id/accept', auditFailures(db, 'sos.drill_accept', 'sos', 'param'))
   routes.post('/:id/progress', auditFailures(db, 'sos.drill_progress', 'sos', 'param'))
   routes.post('/:id/close', auditFailures(db, 'sos.drill_close', 'sos', 'param'))
+  // Recheck in the write predicate. A stale desk must not displace an active owner.
+  const unavailable = and(isNotNull(cases.acceptedAt), isNull(cases.closedAt),
+    notExists(db.select({ id: users.id }).from(users)
+      .where(and(eq(users.id, cases.ownerId), eq(users.role, 'admin'), eq(users.enabled, true)))))
   routes.get('/', authorize(async (c, _actor, grant) => {
     const now = Date.now()
     const order = [desc(isNull(cases.closedAt)), desc(cases.receivedAt), desc(cases.receiptId)]
@@ -70,18 +74,23 @@ export function drillAdminRoutes(db: Database, config: Config) {
     const recent = db.select({ id: cases.receiptId }).from(cases).where(forDevice).orderBy(...order).limit(50)
     const visible = and(forDevice, or(isNull(cases.closedAt), inArray(cases.receiptId, recent)))
     const page = db.select({ id: cases.receiptId }).from(cases).where(visible)
-    const [[device], [binding], rows, history] = await db.batch([
+    const [[device], [binding], rows, history, stranded] = await db.batch([
       db.select({ assetCode: devices.assetCode, issuedAt: deviceCredentials.issuedAt }).from(devices)
         .leftJoin(deviceCredentials, allowedDevice(grant)).where(eq(devices.id, grant.deviceId)),
       db.select({ elderId: bindings.elderId, expiresAt: bindings.expiresAt }).from(bindings).where(activeBinding(grant, now)),
       db.select().from(cases).where(visible).orderBy(...order),
       db.select().from(steps).where(inArray(steps.receiptId, page)).orderBy(steps.version),
+      db.select({ id: cases.receiptId }).from(cases).where(and(forDevice, unavailable)),
     ])
     if (!device) return fail(c, 'not_found')
+    const unstaffed = new Set(stranded.map(row => row.id))
     const available = !!device.issuedAt && now < grant.expiresAt
     return c.json(drillDeskSchema.parse({ deviceId: grant.deviceId, assetCode: device.assetCode,
       available, binding: available ? binding ?? null : null,
-      rows: rows.map(row => deskRow(db, row, history.filter(step => step.receiptId === row.receiptId))) }))
+      rows: rows.map(row => ({
+        ...deskRow(db, row, history.filter(step => step.receiptId === row.receiptId)),
+        ...(unstaffed.has(row.receiptId) ? { ownerUnavailable: true } : {}),
+      })) }))
   }))
   routes.post('/bind', authorize(async (c, actor, grant) => {
     const input = drillBindingSchema.safeParse(await jsonInput(c))
@@ -128,8 +137,8 @@ export function drillAdminRoutes(db: Database, config: Config) {
         ...(takeover ? { ownerId: actor.user.id } : {}),
         ...(request || finish ? { handoffPending: request } : {}),
       }).where(and(openCase(grant, id.data, actor), eq(cases.version, version), isNotNull(cases.acceptedAt),
-        takeover ? ne(cases.ownerId, actor.user.id) : eq(cases.ownerId, actor.user.id),
-        request || finish ? eq(cases.handoffPending, finish) : undefined)).returning(),
+        takeover ? or(and(ne(cases.ownerId, actor.user.id), eq(cases.handoffPending, true)), unavailable)
+          : and(eq(cases.ownerId, actor.user.id), request || finish ? eq(cases.handoffPending, finish) : undefined))).returning(),
       // Both inserts depend on the preceding mutation winning its version check.
       db.run(sql`insert into mini_drill_steps(receipt_id, version, action, actor_id, actor_username, occurred_at)
         select ${id.data}, ${version + 1}, ${action}, ${actor.user.id}, ${actor.user.username}, ${Date.now()} where changes() = 1`),
@@ -154,7 +163,7 @@ export function drillAdminRoutes(db: Database, config: Config) {
           version: sql`${cases.version} + 1`, handoffPending: false,
         } : { acceptedAt: Date.now(), acceptedBy: actor.user.username, ownerId: actor.user.id, version: 1 })
           .where(and(openCase(grant, id.data, actor),
-            accept ? isNull(cases.acceptedAt) : and(eq(cases.ownerId, actor.user.id), verified))).returning(),
+            input ? and(eq(cases.ownerId, actor.user.id), eq(cases.version, input.data.version), verified) : isNull(cases.acceptedAt))).returning(),
         auditSuccess(db, c, actor, { action: accept ? 'sos.drill_accept' : 'sos.drill_close', resourceType: 'sos', resourceId: id.data }),
         historyFor(id.data),
       ])
