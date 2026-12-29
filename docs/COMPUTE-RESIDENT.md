@@ -36,3 +36,9 @@
 已启用常驻服务的 Proto TEST 复用节点证书、容量与取消链路。探针返回 X-Compute-Inference v1 才可分配 inference/chat（stream）与 inference/speech（sync）。队列、样例观察和 PROD 不变。推理请求限 13 秒，整轮限 14 秒。工作机本地服务要分别保持在线。
 
 管理员可在 test 调度 compute-resident.yml 的 inference 操作。独立的本机操作员 socket 仅执行固定中文问好，使用实际生成及合成链路，只返回计数和耗时。不得传入业务内容。结果不代表设备身份、租约或真实播放验证。
+
+### Mini 限定节点转写（#122）
+
+仅专用 Proto TEST 实例可按许可指定一个已配对的常驻节点。最近一次有效探针须同时返回 `X-Compute-Inference: v1` 和 `X-Compute-Transcription: v1`，节点须支持同步和流式执行。每次识别、对话和合成均重新检查指定节点并申请对应容量。缺少能力、离线或正在排空时拒绝，容量已满时返回繁忙。三项均不切换到其他节点或供应商。普通推理入口不提供转写。
+
+BCM 通过既有 mTLS 通道调用 `POST /internal/v1/inference/transcribe`，占用一个同步槽。请求为 `application/octet-stream`，`X-Sample-Rate: 16000`，仅接受未经压缩的 16 kHz 单声道小端 PCM16，长度为 2 至 512000 的偶数字节数。工作机使用本机推理凭据向受信任的 `https://127.0.0.1:19329/transcribe` 转发相同格式。总时限 8 秒，调用方断开或租约到期时提前取消，不重试，不跟随重定向。成功响应为 `200 application/json`，未经压缩，最多 4096 字节，仅含符合转写契约的 `text` 字段。取消或响应中断后，下一次认证心跳确认空闲才可复用该槽。不记录音频、正文或密钥。
