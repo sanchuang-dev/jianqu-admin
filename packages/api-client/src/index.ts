@@ -9,6 +9,7 @@ import {
   paymentChannelStatusSchema, type MerchantCandidateInput, paymentRuntimeSchema, type PaymentRuntimeAction, paymentDiagnosisSchema,
   errorLabel, errorSchema, isServerErrorCode, serverErrors,
   healthSchema, sessionSchema, recordListSchema, recordSchema, runtimeSchema, auditListSchema, type AuditListQuery,
+  miniPairingSchema, miniPairingStatusSchema, type MiniPairingInput,
   deviceSchema, deviceListSchema, devicePairingSchema, type DeviceCreate, type DeviceEdit, type DeviceStatus, type DeviceListQuery,
   type FieldError, type RecordInput, type Session, accountSchema, accountListSchema, type AccountListQuery, type AccountCreate, type AccountEdit, type Profile, type PasswordChange,
   rentalPlanSchema, rentalPlanListSchema, rentalOrderSchema, rentalOrderListSchema, rentalLeaseListSchema,
@@ -262,6 +263,10 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     editDevice: (id: string, body: DeviceEdit, csrf: string) => request('/devices/' + encodeURIComponent(id), deviceSchema, { method: 'PUT', body, csrf }),
     setDeviceStatus: (id: string, status: DeviceStatus, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/status', deviceSchema, { method: 'PUT', body: { status }, csrf }),
     issueDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/pairing-code', devicePairingSchema, {method:'POST', csrf}),
+    approveMiniPairing: (id: string, body: MiniPairingInput, csrf: string) =>
+      request('/devices/' + encodeURIComponent(id) + '/mini-pairing', miniPairingSchema, { method: 'POST', body, csrf }),
+    getMiniPairingStatus: (id: string, body: MiniPairingInput, csrf: string, signal?: AbortSignal) =>
+      request('/devices/' + encodeURIComponent(id) + '/mini-pairing/status', miniPairingStatusSchema, { method: 'POST', body, csrf, signal }),
     revokeDevicePairing: (id: string, csrf: string) => request('/devices/' + encodeURIComponent(id) + '/revoke', null, {method:'POST', csrf}),
     getDeviceAppOps: (id:string,signal?:AbortSignal)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceDetailSchema,{signal}),
     setDeviceAppOps: (id:string,enabled:boolean,csrf:string)=>request('/devices/'+encodeURIComponent(id)+'/app-ops',appOpsDeviceStateSchema,{method:'PUT',body:{enabled},csrf}),
