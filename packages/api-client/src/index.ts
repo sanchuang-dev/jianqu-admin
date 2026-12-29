@@ -1,6 +1,7 @@
 import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
   computeOverviewSchema, computeCreatedSchema, computeNodeSchema, type ComputeCreate, type ComputeAction,
+  drillProgressSchema, type DrillProgress,
   drillAccessSchema, drillBindingSchema, drillDeskSchema, drillRowSchema, drillActions, type DrillAction, type DrillBinding,
   sosListSchema, handledSosRecordSchema, type SosListQuery,
   llmListSchema, llmWrittenSchema, llmResultSchema, type LlmCreate,
@@ -315,6 +316,9 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
       { method: 'POST', csrf, body: drillBindingSchema.parse(input) }),
     revokeDrill: (deviceId: string, csrf: string) => request('/sos/drill/revoke', null,
       { method: 'POST', csrf, body: { deviceId: drillBindingSchema.shape.deviceId.parse(deviceId) } }),
+    progressDrill: (id: string, step: DrillProgress, csrf: string) =>
+      request('/sos/drill/' + drillRowSchema.shape.receiptId.parse(id) + '/progress', drillRowSchema,
+        { method: 'POST', csrf, body: drillProgressSchema.parse(step) }),
     handleDrill: (id: string, state: DrillAction, csrf: string) => {
       const path = '/sos/drill/' + drillRowSchema.shape.receiptId.parse(id)
       return drillActions.parse(state) === 'accept' ? request(path + '/accept', drillRowSchema, { method: 'POST', csrf })
