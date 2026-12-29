@@ -7,16 +7,17 @@ import { deviceEnrollSchema, devicePairingSchema, rentalOrderSchema, sessionSche
 import { bootstrapAdmin } from '../../src/auth/bootstrap.js'
 import { openDatabase, databaseFor } from '../../src/db/client.js'
 import { loadConfig, type Config } from '../../src/config.js'
+import type { MiniVoice } from '../../src/voice/mini.js'
 import { createApp } from '../../src/app.js'
 
-export async function voiceFixture(root: string, voice: Config['voice'], llmKey?: Buffer) {
+export async function voiceFixture(root: string, voice: Config['voice'], llmKey?: Buffer, mini?: MiniVoice) {
   const config = loadConfig({
     NODE_ENV: 'test', DEVICE_API_ENV: 'TEST', DEVICE_DB_ID: randomUUID(),
     DEVICE_PAIRING_KEY: randomBytes(32).toString('hex'), RENTAL_TEST_SIMULATED: '1',
     DATABASE_PATH: join(mkdtempSync(join(root, 'voice-')), 'isolated.sqlite'),
   })
   const db = await openDatabase(config)
-  const app = createApp(db, { ...config, voice, llmKey })
+  const app = createApp(db, { ...config, voice, llmKey }, fetch, undefined, mini)
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
   async function close() {
     const closed = once(server, 'close')
