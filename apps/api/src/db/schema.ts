@@ -351,6 +351,14 @@ export const voiceUsage = sqliteTable('voice_usage', {
   index('voice_usage_started').on(table.startedAt),
 ])
 
+export const voiceGrants = sqliteTable('voice_grants', {
+  credentialId: text('credential_id').primaryKey().references(() => deviceCredentials.pairingCodeId),
+  mode: text('mode', { enum: ['lease', 'timed', 'permanent'] }).notNull(),
+  paused: integer('paused', { mode: 'boolean' }).notNull(),
+  expiresAt: integer('expires_at'),
+  revision: integer('revision').notNull(),
+})
+
 export const voiceSettings = sqliteTable('voice_settings', {
   singleton: integer('singleton').primaryKey(),
   revision: integer('revision').notNull(),

@@ -7,7 +7,8 @@ import type { connectionGate } from '../db/connection-gate.js'
 import { voiceUsage } from '../db/schema.js'
 import { admissionSnapshot } from '../devices/identity-service.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
-import { voicePolicy, type MiniVoice } from './mini.js'
+import { deviceVoiceAccess, servicesConfigured } from './grant.js'
+import { type MiniVoice } from './mini.js'
 import { withInference } from './inference.js'
 import { transcribe } from './transcribe.js'
 import { resolveChat } from '../llm/catalog.js'
@@ -26,14 +27,11 @@ export function xiaonuanRoutes(db: Database, config: Config, runtime?: MiniVoice
     if (!token.success) return fail(c, 'device_credential_invalid')
     const access = await admissionSnapshot(db, config.deviceBinding, token.data)
     if (!access.ok) return fail(c, access.code)
-    const { deviceId, environment, serverTime, accessState } = access.value.snapshot
-    const { terminalType, selected, mini } = await voicePolicy(db, access.value, runtime)
-    if (terminalType !== 'esp32') return fail(c, 'forbidden')
-
-    // Configuration is a hint for the next connection, never a lease or a health check.
-    const enabled = accessState === 'ACTIVE' && (mini === undefined
-      ? !!(await resolveChat(db, config, selected))?.speech && !!transcriptionById(config.voice, selected?.transcriptionId)
-      : !!mini)
+    const { deviceId, environment, serverTime } = access.value.snapshot
+    const policy = await deviceVoiceAccess(db, access.value, runtime)
+    if (policy.terminalType !== 'esp32') return fail(c, 'forbidden')
+    const { selected } = policy
+    const enabled = policy.validUntil > serverTime && await servicesConfigured(db, config, policy)
     return c.json(xiaonuanConfigSchema.parse({
       deviceId, environment, serverTime, revision: selected?.revision ?? 0,
       voice: { enabled, path: xiaonuanVoicePath },
@@ -58,11 +56,10 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     return run(false, async () => {
       const access = await admissionSnapshot(db, bound, token)
       if (!access.ok) return access
-      const { accessState, leaseExpiresAt } = access.value.snapshot
-      if (accessState !== 'ACTIVE' || !leaseExpiresAt) return { ok: false, code: 'voice_lease_required' } as const
-      const { selected, mini } = await voicePolicy(db, access.value, runtime)
+      const { selected, mini, validUntil } = await deviceVoiceAccess(db, access.value, runtime)
+      if (validUntil <= access.value.snapshot.serverTime) return { ok: false, code: 'voice_lease_required' } as const
       if (mini === null) return { ok: false, code: 'voice_unavailable' } as const
-      return { ok: true, value: { ...access.value.snapshot, leaseExpiresAt, selected, mini } } as const
+      return { ok: true, value: { ...access.value.snapshot, validUntil, selected, mini } } as const
     })
   }
 
@@ -78,7 +75,7 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     if (!pcm.byteLength || pcm.byteLength % 2) return fail(c, 'invalid_input')
     const access = await accessFor(binding, token.data)
     if (!access.ok) return fail(c, access.code)
-    const { deviceId, selected, serverTime, leaseExpiresAt, mini } = access.value
+    const { deviceId, selected, serverTime, validUntil, mini } = access.value
     const required = c.req.header('X-Jianqu-Require-Inference')
     if (required !== undefined && (required !== 'compute-v1' || !mini)) return fail(c, 'voice_unavailable')
     const upstream = mini ?? transcriptionById(config.voice, selected?.transcriptionId)
@@ -87,10 +84,10 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
       c.header('Retry-After', '1')
       return fail(c, 'rate_limited')
     }
-    const lease = leaseExpiresAt - Math.max(serverTime, Date.now())
-    if (lease <= 0) return fail(c, 'voice_lease_required')
+    const accessMs = validUntil - Math.max(serverTime, Date.now())
+    if (accessMs <= 0) return fail(c, 'voice_lease_required')
     const disconnected = c.req.raw.signal
-    const deadline = AbortSignal.timeout(Math.min(8000, lease))
+    const deadline = AbortSignal.timeout(Math.min(8000, accessMs))
     const signal = AbortSignal.any([disconnected, deadline])
     const requestId = c.get('requestId')
     let outcome: typeof voiceUsage.$inferInsert.outcome = 'failed'
@@ -102,7 +99,7 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
       return c.json(transcriptionResultSchema.parse({ text }))
     } catch {
       if (disconnected.aborted) outcome = 'cancelled'
-      if (deadline.aborted) return fail(c, lease <= 8000 ? 'voice_lease_required' : 'voice_timeout')
+      if (deadline.aborted) return fail(c, accessMs <= 8000 ? 'voice_lease_required' : 'voice_timeout')
       return fail(c, 'voice_transcription_failed')
     } finally {
       recognizing.delete(deviceId)
@@ -121,7 +118,7 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     if (!input.success) return invalidInput(c, input.error.issues)
     const access = await accessFor(binding, token.data)
     if (!access.ok) return fail(c, access.code)
-    const { deviceId, environment, serverTime, leaseExpiresAt, selected, mini } = access.value
+    const { deviceId, environment, serverTime, validUntil, selected, mini } = access.value
     // Hold one resolved pair for the whole stream, including every synthesis segment.
     const voice = mini ? withInference(null, mini) : await run(false, () => resolveChat(db, config, selected))
     if (!voice || (input.data.speak && !voice.speech)) return fail(c, 'voice_unavailable')
@@ -138,9 +135,9 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     const disconnected = AbortSignal.any([c.req.raw.signal, client.signal])
     const remaining = 14000 - elapsed()
     if (remaining <= 0) return fail(c, 'voice_timeout')
-    const lease = leaseExpiresAt - Math.max(serverTime, Date.now())
-    if (lease <= 0) return fail(c, 'voice_lease_required')
-    const deadline = AbortSignal.timeout(Math.min(remaining, lease))
+    const accessMs = validUntil - Math.max(serverTime, Date.now())
+    if (accessMs <= 0) return fail(c, 'voice_lease_required')
+    const deadline = AbortSignal.timeout(Math.min(remaining, accessMs))
     const signal = AbortSignal.any([disconnected, deadline])
     c.header('Content-Type', 'application/x-ndjson; charset=utf-8')
     c.header('X-Accel-Buffering', 'no')
@@ -168,7 +165,7 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
         process.stdout.write(JSON.stringify({ ...log, outcome: 'done', ...stats }) + '\n')
       } catch (error) {
         outcome = disconnected.aborted ? 'cancelled' : 'failed'
-        const code = deadline.aborted ? (lease <= remaining ? 'voice_lease_required' : 'voice_timeout')
+        const code = deadline.aborted ? (accessMs <= remaining ? 'voice_lease_required' : 'voice_timeout')
           : error instanceof SynthesisError ? 'voice_synthesis_failed' : 'voice_generation_failed'
         process.stdout.write(JSON.stringify({ ...log, outcome: disconnected.aborted ? 'cancelled' : code, totalMs: elapsed() }) + '\n')
         if (!disconnected.aborted) await send({ type: 'error', code })

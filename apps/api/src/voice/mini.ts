@@ -37,8 +37,10 @@ type Policy = Awaited<ReturnType<typeof deviceSelection>> & {
   mini?: Inference | null
 }
 
-export async function voicePolicy(db: Database, access: Admission, runtime?: MiniVoice): Promise<Policy> {
-  const { deviceId, environment, accessState } = access.snapshot
+export async function voicePolicy(db: Database, access: Pick<Admission, 'installationId' | 'credentialIssuedAt'> & {
+  snapshot: Pick<Admission['snapshot'], 'deviceId' | 'environment'>
+}, runtime?: MiniVoice): Promise<Policy> {
+  const { deviceId, environment } = access.snapshot
   const current = await deviceSelection(db, deviceId)
   if (!runtime || environment !== 'TEST' || current.terminalType !== 'esp32') return current
   const blocked = { ...current, mini: null }
@@ -50,7 +52,7 @@ export async function voicePolicy(db: Database, access: Admission, runtime?: Min
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? current : blocked
   }
   if (permit.deviceId !== deviceId || permit.installationId !== access.installationId ||
-      permit.credentialIssuedAt !== access.credentialIssuedAt || accessState !== 'ACTIVE') return blocked
+      permit.credentialIssuedAt !== access.credentialIssuedAt) return blocked
   const node = runtime.node?.(permit.nodeId)
   return node?.ready() ? { ...current, mini: node } : blocked
 }
