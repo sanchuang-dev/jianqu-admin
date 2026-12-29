@@ -41,4 +41,4 @@
 
 仅专用 Proto TEST 实例可按许可指定一个已配对的常驻节点。最近一次有效探针须同时返回 `X-Compute-Inference: v1` 和 `X-Compute-Transcription: v1`，节点须支持同步和流式执行。每次识别、对话和合成均重新检查指定节点并申请对应容量。缺少能力、离线或正在排空时拒绝，容量已满时返回繁忙。三项均不切换到其他节点或供应商。普通推理入口不提供转写。
 
-BCM 通过既有 mTLS 通道调用 `POST /internal/v1/inference/transcribe`，占用一个同步槽。请求为 `application/octet-stream`，`X-Sample-Rate: 16000`，仅接受未经压缩的 16 kHz 单声道小端 PCM16，长度为 2 至 512000 的偶数字节数。工作机使用本机推理凭据向受信任的 `https://127.0.0.1:19329/transcribe` 转发相同格式。总时限 8 秒，调用方断开或租约到期时提前取消，不重试，不跟随重定向。成功响应为 `200 application/json`，未经压缩，最多 4096 字节，仅含符合转写契约的 `text` 字段。取消或响应中断后，下一次认证心跳确认空闲才可复用该槽。不记录音频、正文或密钥。
+BCM 通过既有 mTLS 通道调用 `POST /internal/v1/inference/transcribe`，占用一个同步槽。请求为 `application/octet-stream`，`X-Sample-Rate: 16000`，仅接受未经压缩的 16 kHz 单声道小端 PCM16，长度为 2 至 512000 的偶数字节数。工作机使用本机推理凭据向受信任的 `https://127.0.0.1:19330/transcribe` 转发相同格式。总时限 8 秒，调用方断开或租约到期时提前取消，不重试，不跟随重定向。成功响应为 `200 application/json`，未经压缩，最多 4096 字节，仅含符合转写契约的 `text` 字段。取消或响应中断后，下一次认证心跳确认空闲才可复用该槽。不记录音频、正文或密钥。
