@@ -1,3 +1,4 @@
+import { DrillDeskButton } from './DrillDeskButton'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Descriptions, Modal, Space, Tag, Typography } from 'antd'
@@ -71,7 +72,7 @@ export function SosPage({ session }: { session: Session }) {
   if (list.isError && isSessionExpired(list.error)) return null
   if (list.error instanceof ApiError && list.error.code === 'forbidden') return <RequestPageError error={list.error} onBack={() => navigate('/')} />
   return <div className="page">
-    <PageHeader title="SOS 求助" description="回执表示系统已接收。后台处理不代表已通知联系人或救援已到达。时间按本地时区显示。" />
+    <PageHeader title="SOS 求助" extra={session.user.role === 'admin' && list.data?.drillDesk ? <DrillDeskButton session={session} /> : null} description="回执表示系统已接收。后台处理不代表已通知联系人或救援已到达。时间按本地时区显示。" />
     {!parsed ? <RequestPageError error={new ApiError(400, 'invalid_input')} title="筛选条件无效" onRetry={() => setParams({}, { replace: true })} /> :
       <DataPanel<SosRecord, SosFilters, never> id="xiaonuan-sos" label="求助记录" rowKey={record => record.receiptId}
         query={parsed.query} initialFilters={{}} filters={filters} columns={columns}

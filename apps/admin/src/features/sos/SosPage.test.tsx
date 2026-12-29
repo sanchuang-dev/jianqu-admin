@@ -14,12 +14,12 @@ const pending: SosRecord = {
 }
 const handled = { ...pending, status: 'handled', handledBy: 'first_admin', handledAt: 1700000001000 } as const
 
-function setup(role: 'admin' | 'operator', search = '', rows: SosRecord[] = [pending]) {
+function setup(role: 'admin' | 'operator', search = '', rows: SosRecord[] = [pending], drill = false) {
   const session: Session = {
     user: { id: '34567890-2222-4444-8888-999999999999', username: 'staff', role, nickname: null, avatarUrl: null },
     csrfToken: 'a'.repeat(64),
   }
-  const list = vi.spyOn(api, 'listSosEvents').mockResolvedValue({ rows, total: rows.length })
+  const list = vi.spyOn(api, 'listSosEvents').mockResolvedValue({ rows, total: rows.length, ...(drill ? { drillDesk: true as const } : {}) })
   const handle = vi.spyOn(api, 'handleSosEvent').mockResolvedValue(handled)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/xiaonuan/sos' + search]}>
@@ -31,6 +31,28 @@ function setup(role: 'admin' | 'operator', search = '', rows: SosRecord[] = [pen
 afterEach(() => vi.restoreAllMocks())
 
 describe('SOS management', () => {
+  it('keeps drill identity and location out of the ordinary list and loads them only on demand', async () => {
+    const desk = vi.spyOn(api, 'drillDesk').mockResolvedValue({
+      deviceId: pending.deviceId, assetCode: 'LAB-ONLY', available: true,
+      binding: { elderId: 'demo-01', expiresAt: Date.now() + 60000 },
+      rows: [{ receiptId: pending.receiptId, elderId: 'demo-01', receivedAt: Date.now(), stage: 'received',
+        position: null, acceptedAt: null, acceptedBy: null, closedBy: null, closedAt: null, outcome: null }],
+    })
+    setup('admin', '', [], true)
+    // The capability arrives with the first list response. Wait for the header
+    // before asking jsdom to compute roles across the full Ant Design table.
+    const label = await screen.findByText('TEST 演练席', {}, { timeout: 10000 })
+    const open = within(label.closest('header')!).getByRole('button', { name: 'TEST 演练席' })
+    expect(desk).not.toHaveBeenCalled()
+    fireEvent.click(open)
+    await screen.findByText('LAB-ONLY', {}, { timeout: 10000 })
+    expect(screen.getAllByText('演练老人 01')).toHaveLength(2)
+    expect(screen.getByText('无可用位置')).toBeTruthy()
+    const drawer = within(screen.getByRole('dialog'))
+    expect(drawer.getByRole('button', { name: '确认接警' })).toBeTruthy()
+    expect(drawer.queryByRole('button', { name: '演练完成' })).toBeNull()
+  })
+
   it('shows the initial empty state without a phantom date filter', async () => {
     setup('operator', '', [])
     expect(await screen.findByText('暂无数据')).toBeTruthy()
