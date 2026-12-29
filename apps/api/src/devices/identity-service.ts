@@ -1,6 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { and, eq, isNull, lt, sql } from 'drizzle-orm'
-import { auditEventSchema, type ServerErrorCode, type AuditAction, type Identity } from '@starter/contracts'
+import {
+  auditEventSchema, type ServerErrorCode, type AuditAction, type Identity,
+  type DeviceEnrollInput, type MiniEnrollInput, type MiniPairingInput, type MiniPairingStatus,
+} from '@starter/contracts'
 import { devices, devicePairingCodes, deviceCredentials, deviceEnrollLimits, auditEvents } from '../db/schema.js'
 import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
@@ -13,6 +16,9 @@ const ok = <T>(value: T) => ({ ok: true, value } as const)
 const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const codeHash = (key: string, code: string) => createHmac('sha256', Buffer.from(key, 'hex')).update(code).digest('hex')
+// Keep the digest unique across *all* targets and deadlines. The signed-off
+// deadline is matched separately, so editing it cannot reissue a used challenge.
+const miniDigest = (key: string, challenge: string) => codeHash(key, 'mini:v1:' + challenge)
 const generateCode = () => Array.from(randomBytes(12), b => alphabet[b & 31]).join('')
 const pending = (id: string) => and(eq(devicePairingCodes.deviceId, id), isNull(devicePairingCodes.consumedAt), isNull(devicePairingCodes.invalidatedAt))
 const active = (id: string) => and(eq(deviceCredentials.deviceId, id), isNull(deviceCredentials.revokedAt))
@@ -28,15 +34,20 @@ async function bump(tx: Tx, id: string, now: number) {
   const changed = await tx.update(devices).set({revision: sql`${devices.revision}+1`,updatedAt:sql`max(${devices.updatedAt},${now})`}).where(and(eq(devices.id,id),lt(devices.revision,Number.MAX_SAFE_INTEGER))).returning({id:devices.id})
   if(changed.length!==1) throw new Error('Device revision exhausted or missing')
 }
-export async function issuePairing(db: Database, key: string, actor: VerifiedSession, id: string, requestId: string): Promise<Result<{pairingCode:string;expiresAt:number}>> {
+export async function issuePairing(db: Database, key: string, actor: VerifiedSession, id: string, requestId: string, mini?: MiniPairingInput): Promise<Result<{pairingCode?:string;expiresAt:number}>> {
   return db.transaction(async tx => {
     if(!await authorize(tx,actor)) return deny('forbidden')
     const device=await tx.query.devices.findFirst({where:eq(devices.id,id)})
     if(!device) return deny('not_found')
     if(device.status!=='enabled'||await tx.query.deviceCredentials.findFirst({where:active(id)})) return deny('conflict')
-    const now=Date.now(),expiresAt=now+600000
-    let code=generateCode(),digest=codeHash(key,code)
+    if (mini && device.terminalType !== 'esp32') return deny('conflict')
+    const now = Date.now()
+    const expiresAt = mini ? mini.expires * 1000 : now + 600000
+    if (mini && (expiresAt <= now || expiresAt > now + 120000)) return deny('invalid_input')
+    let code = mini ? '' : generateCode()
+    let digest = mini ? miniDigest(key, mini.challenge) : codeHash(key, code)
     for(let i=0;await tx.query.devicePairingCodes.findFirst({where:eq(devicePairingCodes.codeHash,digest)});i++){
+      if (mini) return deny('conflict')
       if(i>=8) throw new Error('Pairing entropy collision')
       code=generateCode();digest=codeHash(key,code)
     }
@@ -44,7 +55,7 @@ export async function issuePairing(db: Database, key: string, actor: VerifiedSes
     await tx.insert(devicePairingCodes).values({id:randomUUID(),deviceId:id,codeHash:digest,issuedAt:now,expiresAt})
     await bump(tx,id,now)
     await audit(tx,'device.pairing_code',id,requestId,now,actor.user)
-    return ok({pairingCode:code.match(/.{4}/g)!.join('-'),expiresAt})
+    return ok(mini ? { expiresAt } : { pairingCode: code.match(/.{4}/g)!.join('-'), expiresAt })
   }, { behavior:'immediate' })
 }
 export async function revokePairing(db:Database,actor:VerifiedSession,id:string,requestId:string):Promise<Result<null>> {
@@ -58,7 +69,28 @@ export async function revokePairing(db:Database,actor:VerifiedSession,id:string,
     return ok(null)
   },{behavior:'immediate'})
 }
-export async function enrollLimit(db:Database,source:string) {
+// Only the credential linked to this exact approval may report success.
+export async function miniPairingStatus(db: Database, key: string, input: MiniPairingInput, deviceId?: string): Promise<MiniPairingStatus | null> {
+  const codes = devicePairingCodes
+  const [row] = await db.select({
+    issuedAt: codes.issuedAt, expiresAt: codes.expiresAt, invalidatedAt: codes.invalidatedAt,
+    consumedAt: codes.consumedAt, credential: deviceCredentials.pairingCodeId,
+    type: devices.terminalType, status: devices.status,
+  }).from(codes)
+    .innerJoin(devices, eq(devices.id, codes.deviceId))
+    .leftJoin(deviceCredentials, and(eq(deviceCredentials.pairingCodeId, codes.id),
+      eq(deviceCredentials.deviceId, codes.deviceId), isNull(deviceCredentials.revokedAt)))
+    .where(and(eq(codes.codeHash, miniDigest(key, input.challenge)),
+      eq(codes.expiresAt, input.expires * 1000), deviceId ? eq(codes.deviceId, deviceId) : undefined))
+    .limit(1)
+  if (!row) return null
+  if (row.invalidatedAt !== null || row.status !== 'enabled' || row.type !== 'esp32') return { state: 'replaced' }
+  if (row.consumedAt !== null) return { state: row.credential ? 'paired' : 'replaced' }
+  const now = Date.now()
+  return { state: now < row.issuedAt || now >= row.expiresAt ? 'expired' : 'waiting' }
+}
+
+export async function enrollLimit(db: Database, source: string, bucket: 'enroll' | 'mini-check' | 'mini-status' = 'enroll') {
   return db.transaction(async tx=>{
     const now=Date.now(),window=Math.floor(now/60000)
     await tx.delete(deviceEnrollLimits).where(lt(deviceEnrollLimits.window,window-1))
@@ -66,17 +98,25 @@ export async function enrollLimit(db:Database,source:string) {
       const [row]=await tx.insert(deviceEnrollLimits).values({key,window,attempts:1}).onConflictDoUpdate({target:deviceEnrollLimits.key,set:{window,attempts:sql`case when ${deviceEnrollLimits.window}=${window} then min(${deviceEnrollLimits.attempts}+1,121) else 1 end`}}).returning({attempts:deviceEnrollLimits.attempts})
       return row?.attempts??121
     }
-    const allowed=await attempt('global')<=120&&await attempt('source:'+hash(source))<=10
+    const prefix = bucket === 'enroll' ? '' : bucket + ':'
+    const allowed = await attempt(prefix + 'global') <= 120 &&
+      await attempt(prefix + 'source:' + hash(source)) <= (bucket === 'enroll' ? 10 : 30)
     return allowed?null:Math.max(1,Math.ceil(((window+1)*60000-now)/1000))
   },{behavior:'immediate'})
 }
-export async function enroll(db:Database, config:NonNullable<Config['deviceBinding']>,key:string,code:string,installationId:string,requestId:string) {
+export async function enroll(db: Database, config: NonNullable<Config['deviceBinding']>, key: string, input: DeviceEnrollInput | MiniEnrollInput, requestId: string) {
+  const mini = 'miniProof' in input
+  if (mini && config.environment !== 'TEST') return deny('not_found')
+  const digest = mini ? miniDigest(key, hash(input.miniProof)) : codeHash(key, input.pairingCode)
+  const { installationId } = input
   return db.transaction(async tx=>{
     const now=Date.now()
-    const row=await tx.query.devicePairingCodes.findFirst({where:eq(devicePairingCodes.codeHash,codeHash(key,code))})
+    const row=await tx.query.devicePairingCodes.findFirst({where:eq(devicePairingCodes.codeHash,digest)})
     if(!row||row.consumedAt!==null||row.invalidatedAt!==null||now<row.issuedAt||now>=row.expiresAt)return deny('pairing_code_invalid')
+    if (mini && row.expiresAt !== input.expires * 1000) return deny('pairing_code_invalid')
     const device=await tx.query.devices.findFirst({where:eq(devices.id,row.deviceId)})
     if(!device||device.status!=='enabled'||await tx.query.deviceCredentials.findFirst({where:active(device.id)}))return deny('pairing_code_invalid')
+    if (mini && device.terminalType !== 'esp32') return deny('pairing_code_invalid')
     const token=randomBytes(32).toString('base64url')
     const changed=await tx.update(devicePairingCodes).set({consumedAt:now}).where(and(eq(devicePairingCodes.id,row.id),pending(device.id))).returning({id:devicePairingCodes.id})
     if(changed.length!==1)return deny('pairing_code_invalid')

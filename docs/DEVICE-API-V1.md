@@ -76,6 +76,17 @@
 
 只有可信 origin 的、HTTP 状态与已定义错误码一致、符合 JSON envelope 的前四类响应可确定本次未消费；服务端必须确保这些拒绝发生在事务提交前。其他错误即使看起来像 4xx 也不得擅自推断配对结果。不得重放返回旧 token。
 
+### Mini 扫码授权（仅 TEST）
+
+此流程保留 §2 的 HTTPS、环境头、禁止重定向与 no-store 约束。只建立设备身份，不分配个人账号、发放租约或开通语音。原 12 位码仍可使用。两种方式共用一台设备至多一份待用授权的约束，签发新授权会使旧授权失效。
+
+1. 设备联网并校时后取 32 字节安全随机数，编码成 64 个小写十六进制字符 `miniProof`，只保留在设备内存。对这段 ASCII 文本做 SHA-256，结果转小写 hex 得到 `challenge`。生成时 Unix 整秒加 120 得到 `expires`。二维码为 `https://bcm-admin.proto.3cgroup.cn/mini#<challenge>.<expires>`，不包含证明、设备凭证或 Wi-Fi 密码。手机和设备均以 challenge 末四位大写作为人工核对标记。
+2. 由已登录的管理员核实标记、选择已登记启用且尚无有效凭证的实体小暖后显式确认。见 §6。服务端只保存独立命名空间的 HMAC 摘要及本次授权的截止时间。摘要按挑战唯一，修改时限、换一台设备或撤销后都不能重新签发同一个挑战。手机不会取得设备凭证。
+3. 设备对 `POST /api/device/v1/enroll` 发送严格对象 `{miniCheck, expires}`，其中 miniCheck 等于 challenge。200 只返回 `{ready: boolean}`。仅本次挑战与有效期精确匹配、尚未消费且仍允许配对时返回 true。检查不消费授权、不变更设备信息。
+4. 就绪后向同一路径发送一次严格对象 `{miniProof, expires, installationId}`，installationId 为 UUIDv4。服务端重算挑战，校验截至时间和设备资格，在原配对事务内消费授权。201 响应和未知结果恢复均沿用上面的 enroll 契约。超时、断线或存储失败不得重放证明。管理员核实后按需撤销，再由设备生成全新的证明。
+
+设备和手机的两种状态查询独立计数，均建议每 4 秒一次。设备检查按直连来源、手机检查按管理员限 30 次/分钟，各自全局 120 次/分钟。领取和传统注册仍共用 §3 的原有限流，429 需遵守 Retry-After。轮询至截止时间或明确终态即停止。设备不在日志、URL 和非易失存储中记录证明。保留的配对审计以管理员签发和设备领取分开记录。
+
 ### GET /api/device/v1/admission
 
 Authorization: Bearer <deviceToken>。不得在 query/body 传凭证。200：
@@ -147,6 +158,8 @@ X-Request-Id 与 envelope requestId 一致；字段错误仅针对已知字段�
 | PUT /api/devices/:id | 01A 已实现：displayName；200 基础 DTO |
 | PUT /api/devices/:id/status | 01A 已实现：{status:"enabled"/"disabled"}；200；01C 必须同步原子撤销凭证/码 |
 | POST /api/devices/:id/pairing-code | 01C：启用且无有效凭证；201 {pairingCode,expiresAt}；仅此次显示，no-store |
+| POST /api/devices/:id/mini-pairing | 仅 TEST 管理员，同源及 CSRF 校验。请求 {challenge, expires}，服务器仅允许未来 120 秒内的期限。成功 201 {expiresAt}，单位毫秒。过期或时间超限返回 400，重复挑战、设备不合资格或已有凭证返回 409。 |
+| POST /api/devices/:id/mini-pairing/status | 同上鉴权与请求对象，仅查询。200 {state}，waiting 等待领取，paired 为由此授权签发的凭证仍有效，expired 为未领取且已过期，replaced 为已被替代、停用、撤销或不再符合条件。目标、挑战或期限不匹配返回 404。 |
 | POST /api/devices/:id/revoke | 01C：撤销有效凭证和未使用配对码，204，重复安全 |
 
 01B 不伪造配对或租赁字段；01C 后 Admin DTO 额外返回 pairingAvailable（本部署是否配置配对服务），只用于后台操作可达性，不是设备 wire 字段。01C 扩展共享 schema，列表/详情及基础写响应一致返回真实 paired（当前是否有有效凭证）、pairedAt（当前有效凭证签发时间，无则 null）、lastPairedAt、lastRevokedAt（最近实际配对/撤销或重置时间，未发生 null）；详情可通过审计追溯 requestId、配对码有效期（无可用码为 null）。字段须由真实数据库导出，不能用状态推断。真实租约接入时再按 RENT-01 扩展 accessState/leaseExpiresAt；01C 准入在无租约情况下返回真实 NOT_RENTED，但不在 01B UI 提前假装存在租赁模块。

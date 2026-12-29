@@ -1,11 +1,12 @@
 import { Hono, type MiddlewareHandler } from 'hono'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { deviceEnvironmentSchema, deviceEnrollInputSchema, deviceEnrollSchema, deviceAdmissionSchema, deviceTokenSchema, deviceLicenseSchema, deviceLicenseNonceSchema } from '@starter/contracts'
+import { miniCheckInputSchema, miniCheckSchema, miniEnrollInputSchema } from '@starter/contracts'
 import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { issueDeviceLicense } from './lease-license.js'
-import { admission, enroll, enrollLimit } from './identity-service.js'
+import { admission, enroll, enrollLimit, miniPairingStatus } from './identity-service.js'
 
 export function deviceEnvironmentGuard(config:Config): MiddlewareHandler<Env> {
   return async(c,next)=>{
@@ -27,11 +28,19 @@ export function deviceIdentityRoutes(db:Database,config:Config){
     // is a shared conservative bucket until a trusted proxy contract is deployed.
     let source='unknown'
     try{source=getConnInfo(c).remote.address??source}catch{/* In-process integration tests share one conservative bucket. */}
-    const retry=await enrollLimit(db,source)
+    const body = await jsonInput(c)
+    const check = miniCheckInputSchema.safeParse(body)
+    const proof = miniEnrollInputSchema.safeParse(body)
+    if ((check.success || proof.success) && binding.environment !== 'TEST') return fail(c, 'not_found')
+    const retry=await enrollLimit(db, source, check.success ? 'mini-check' : 'enroll')
     if(retry!==null){c.header('Retry-After',String(retry));return fail(c,'rate_limited')}
-    const input=deviceEnrollInputSchema.safeParse(await jsonInput(c))
+    if (check.success) {
+      const status = await miniPairingStatus(db, key, { challenge: check.data.miniCheck, expires: check.data.expires })
+      return c.json(miniCheckSchema.parse({ ready: status?.state === 'waiting' }))
+    }
+    const input = proof.success ? proof : deviceEnrollInputSchema.safeParse(body)
     if(!input.success)return invalidInput(c,input.error.issues)
-    const result=await enroll(db,binding,key,input.data.pairingCode,input.data.installationId,c.get('requestId'))
+    const result=await enroll(db,binding,key,input.data,c.get('requestId'))
     return result.ok?c.json(deviceEnrollSchema.parse(result.value),201):fail(c,result.code)
   })
   routes.get('/admission',async c=>{
