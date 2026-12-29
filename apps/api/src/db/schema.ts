@@ -1,5 +1,6 @@
 import { sqliteTable, text, integer, index, uniqueIndex, primaryKey, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { sql } from 'drizzle-orm'
+import type { DrillProgressAction } from '@starter/contracts'
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -338,13 +339,26 @@ export const miniDrills = sqliteTable('mini_drills', {
   bindingId: text('binding_id').notNull(), eventId: text('event_id').notNull(),
   elderId: text('elder_id', { enum: ['demo-01', 'demo-02'] }).notNull(),
   receivedAt: integer('received_at').notNull(), simulatedAt: integer('simulated_at'),
+  wifiAt: integer('wifi_at'), cellularAt: integer('cellular_at'),
   acceptedBy: text('accepted_by'), acceptedAt: integer('accepted_at'),
+  ownerId: text('owner_id').references(() => users.id),
+  handoffPending: integer('handoff_pending', { mode: 'boolean' }).notNull().default(false),
+  version: integer('version').notNull().default(0),
   closedBy: text('closed_by'), closedAt: integer('closed_at'),
   outcome: text('outcome', { enum: ['confirmed', 'cancelled'] }),
 }, table => [
   uniqueIndex('mini_drill_event').on(table.deviceId, table.eventId),
   index('mini_drill_received').on(table.deviceId, table.receivedAt),
 ])
+
+export const miniDrillSteps = sqliteTable('mini_drill_steps', {
+  receiptId: text('receipt_id').notNull().references(() => miniDrills.receiptId),
+  version: integer('version').notNull(),
+  action: text('action').$type<DrillProgressAction>().notNull(),
+  actorId: text('actor_id').notNull().references(() => users.id),
+  actorUsername: text('actor_username').notNull(),
+  occurredAt: integer('occurred_at').notNull(),
+}, table => [primaryKey({ columns: [table.receiptId, table.version] })])
 
 export const llmModels = sqliteTable('llm_models', {
   id: text('id').primaryKey(),

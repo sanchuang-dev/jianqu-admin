@@ -366,6 +366,9 @@ POST /api/device/v1/voice/turn 和 POST /api/device/v1/voice/transcribe 可带 X
 
 ## Mini TEST 演练
 
-仅在 TEST 已显式放行时，复用 POST /api/device/v1/sos 的 HTTPS 入口，独立 Authorization 方案 `MiniDrill <限时中继码>`，不接受普通 bearer 作为演练授权。沿用 X-Jianqu-Environment、禁止重定向与请求上限。普通 SOS 的请求、处理及响应无变化。仅允许在受控演练时启用，签名帧没有可信时钟，无法证明事件实时发生；禁用于实际救助。
+两条路径仅供 TEST 演练，要求同一有效设备配对、演练许可、虚构使用人绑定和签名事件。撤销绑定会同时停止两条路径。手机不在身边时，授权仍有效的工牌可以独立上报。演练许可与语音开通、租约互相独立。
 
-请求与回执的字段见 [共享契约](../packages/contracts/src/mini-drill.ts)。submit 携带固定 cellular 标签、工牌原始签名事件的十六进制编码及可选位置。手机每次确认后附报一次，不连续追踪，拒绝、超时或异常均可省略。按设备及事件号去重，绑定变更后不可读取旧回执。入库成功才返回 201（重传 200）及同事件签名回执。status 携带 receiptId，仅查询当前绑定内事件，返回 received、accepted、closed 及处置结果，不含签名回执、人员或位置。详见[演练席位](XIAONUAN-ADMIN.md#mini-受控接警演练125126)。
+- 工牌专用 POST /api/device/v1/sos?drill=mini。沿用已登记设备的 Bearer 凭证，提交 action=submit、transport=wifi 和签名 frame，不传位置。复用既有精确 POST 路径。查询标记只分流，不授予权限。未启用演练时拒绝带标记的请求，禁止退回普通队列。设备凭证与许可不一致会拒绝。
+- 手机复用 POST /api/device/v1/sos 的 HTTPS 入口，独立 Authorization 方案 `MiniDrill <限时中继码>`，不接受普通 bearer 作为演练授权。沿用 X-Jianqu-Environment、禁止重定向与请求上限。普通 SOS 的请求、处理及响应无变化。仅允许在受控演练时启用，签名帧没有可信时钟，无法证明事件实时发生；禁用于实际救助。
+
+请求与回执的字段见 [共享契约](../packages/contracts/src/mini-drill.ts)。手机 submit 携带固定 cellular 标签、工牌原始签名事件的十六进制编码及可选位置。手机每次确认后附报一次，不连续追踪，拒绝、超时或异常均可省略。Wi-Fi 先收件时，仅允许首次手机请求在收件后 60 秒内为未结单补充有效位置。重复请求不更新或延长保留期。按设备及事件号去重，绑定变更后不可读取旧回执。入库成功才返回 201（重传 200）及同事件签名回执。status 携带 receiptId，仅查询当前绑定内事件，返回 received、accepted、closed 及处置结果，不含签名回执、人员或位置。详见[演练席位](XIAONUAN-ADMIN.md#mini-受控接警演练125126)。
