@@ -17,6 +17,20 @@ export const deviceEnvironmentSchema = z.enum(['TEST','PROD'])
 const pairingCode = z.string().max(64).transform(s=>s.replace(/[\s-]/g,'').toUpperCase()).pipe(z.string().regex(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/))
 export const deviceTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const deviceEnrollInputSchema = z.object({pairingCode,installationId:z.uuidv4()}).strict()
+// Mini QR fragments carry the UTC deadline in seconds. API response times stay in milliseconds.
+const miniHex = z.string().regex(/^[0-9a-f]{64}$/)
+const miniDeadline = z.int().min(1_000_000_000).max(9_999_999_999)
+export const miniPairingInputSchema = z.strictObject({ challenge: miniHex, expires: miniDeadline })
+export const miniPairingSchema = z.strictObject({ expiresAt: epoch })
+export const miniPairingStatusSchema = z.strictObject({ state: z.enum(['waiting', 'paired', 'expired', 'replaced']) })
+export const miniCheckInputSchema = z.strictObject({ miniCheck: miniHex, expires: miniDeadline })
+export const miniCheckSchema = z.strictObject({ ready: z.boolean() })
+export const miniEnrollInputSchema = z.strictObject({ miniProof: miniHex, expires: miniDeadline, installationId: z.uuidv4() })
+export type MiniPairingInput = z.infer<typeof miniPairingInputSchema>
+export type MiniPairing = z.infer<typeof miniPairingSchema>
+export type MiniPairingStatus = z.infer<typeof miniPairingStatusSchema>
+export type MiniEnrollInput = z.infer<typeof miniEnrollInputSchema>
+export type DeviceEnrollInput = z.infer<typeof deviceEnrollInputSchema>
 export const deviceEnrollSchema = z.object({deviceId:z.uuid(),deviceToken:deviceTokenSchema,environment:deviceEnvironmentSchema,serverTime:epoch}).strict()
 export const xiaonuanVoicePath = '/api/device/v1/xiaonuan/ws'
 export const xiaonuanConfigSchema = deviceEnrollSchema.omit({ deviceToken: true }).extend({

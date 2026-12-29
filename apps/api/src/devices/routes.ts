@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { and, count, desc, eq, or, sql, getTableColumns } from 'drizzle-orm'
 import { z } from 'zod'
 import { deviceSchema, deviceCreateSchema, deviceEditSchema, deviceStatusInputSchema, deviceListQuerySchema, deviceListSchema, devicePairingSchema } from '@starter/contracts'
+import { miniPairingInputSchema, miniPairingSchema, miniPairingStatusSchema } from '@starter/contracts'
 import { actorGuard, readSession, validWrite } from '../auth/session.js'
 import { devices } from '../db/schema.js'
 import type { Database } from '../db/client.js'
 import type { Config } from '../config.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 import { auditFailures, auditSuccess } from '../audit/service.js'
-import { issuePairing, revokePairing } from './identity-service.js'
+import { enrollLimit, issuePairing, miniPairingStatus, revokePairing } from './identity-service.js'
 
 const projection = {
   ...getTableColumns(devices),
@@ -37,6 +38,7 @@ export function deviceRoutes(db: Database, config: Config) {
   routes.put('/:id', auditFailures(db, 'device.edit', 'device', 'param'))
   routes.put('/:id/status', auditFailures(db, 'device.status', 'device', 'param'))
   routes.post('/:id/pairing-code', auditFailures(db,'device.pairing_code','device','param'))
+  routes.post('/:id/mini-pairing', auditFailures(db,'device.pairing_code','device','param'))
   routes.post('/:id/revoke', auditFailures(db,'device.revoke','device','param'))
   routes.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
@@ -124,6 +126,35 @@ export function deviceRoutes(db: Database, config: Config) {
     if(!id.success)return fail(c,'invalid_input')
     const result=await issuePairing(db,config.devicePairingKey,actor,id.data,c.get('requestId'))
     return result.ok?c.json(devicePairingSchema.parse(result.value),201):fail(c,result.code)
+  })
+  routes.post('/:id/mini-pairing', async c => {
+    const actor = await readSession(c, db)
+    if (!actor) return fail(c, 'unauthenticated')
+    if (actor.user.role !== 'admin') return fail(c, 'forbidden')
+    if (config.deviceBinding?.environment !== 'TEST' || !config.devicePairingKey) return fail(c, 'not_found')
+    const id = uuid.safeParse(c.req.param('id'))
+    if (!id.success) return fail(c, 'invalid_input')
+    const input = miniPairingInputSchema.safeParse(await jsonInput(c))
+    if (!input.success) return invalidInput(c, input.error.issues)
+    const result = await issuePairing(db, config.devicePairingKey, actor, id.data, c.get('requestId'), input.data)
+    return result.ok ? c.json(miniPairingSchema.parse(result.value), 201) : fail(c, result.code)
+  })
+  routes.post('/:id/mini-pairing/status', async c => {
+    const actor = await readSession(c, db)
+    if (!actor) return fail(c, 'unauthenticated')
+    if (actor.user.role !== 'admin') return fail(c, 'forbidden')
+    if (config.deviceBinding?.environment !== 'TEST' || !config.devicePairingKey) return fail(c, 'not_found')
+    const id = uuid.safeParse(c.req.param('id'))
+    if (!id.success) return fail(c, 'invalid_input')
+    const retry = await enrollLimit(db, actor.user.id, 'mini-status')
+    if (retry !== null) {
+      c.header('Retry-After', String(retry))
+      return fail(c, 'rate_limited')
+    }
+    const input = miniPairingInputSchema.safeParse(await jsonInput(c))
+    if (!input.success) return invalidInput(c, input.error.issues)
+    const result = await miniPairingStatus(db, config.devicePairingKey, input.data, id.data)
+    return result ? c.json(miniPairingStatusSchema.parse(result)) : fail(c, 'not_found')
   })
   routes.post('/:id/revoke',async c=>{
     const actor=await readSession(c,db)
