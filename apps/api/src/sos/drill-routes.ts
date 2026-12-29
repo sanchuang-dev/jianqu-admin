@@ -16,7 +16,10 @@ import { activeBinding, allowedDevice, deskRow, forgetFix, hashAccess, readDrill
 
 export function drillDeviceRoutes(db: Database, config: Config) {
   const routes = new Hono<Env>()
-  routes.post('/sos/mini-drill', async c => {
+  routes.post('/sos', async (c, next) => {
+    // The marker only selects a handler. It conveys no authority.
+    if (c.req.query('drill') === undefined) return next()
+    if (new URL(c.req.url).search !== '?drill=mini') return fail(c, 'invalid_input')
     if (config.deviceBinding?.environment !== 'TEST') return fail(c, 'not_found')
     const token = deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization') ?? '')?.[1])
     if (!token.success) return fail(c, 'device_credential_invalid')

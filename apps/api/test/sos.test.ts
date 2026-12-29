@@ -61,7 +61,8 @@ async function setup(drill = false) {
     const { deviceToken } = deviceEnrollSchema.parse(await enrollment.json())
     const headers = { ...env, Authorization: 'Bearer ' + deviceToken }
     return { deviceId,
-      wifi: (event: object, extra = {}) => instance.post('/device/v1/sos/mini-drill', { ...headers, ...extra }, event),
+      wifi: (event: object, extra = {}, query = '?drill=mini') =>
+        instance.post('/device/v1/sos' + query, { ...headers, ...extra }, event),
       send: (event: object, extra = {}) => instance.post('/device/v1/sos', { ...headers, ...extra }, event),
       revoke: () => instance.post(path + '/revoke', admin),
       disable: () => instance.post(path + '/status', admin, { status: 'disabled' }, 'PUT') }
@@ -328,6 +329,9 @@ it('deduplicates both channels and allows exactly one timely fix, without trusti
   expect((await wifi(lab.direct, { 'X-Jianqu-Environment': 'PROD' })).status).toBe(409)
   expect((await wifi({ ...lab.direct, position })).status).toBe(400)
   expect((await wifi(lab.event)).status).toBe(400)
+  expect((await wifi(lab.direct, {}, '?drill=mini&drill=other')).status).toBe(400)
+  expect((await wifi({ eventId: randomUUID(), source: 'button' })).status).toBe(400)
+  expect((await lab.device.send(lab.direct)).status).toBe(400)
   expect((await lab.send(lab.direct)).status).toBe(400)
   expect((await wifi({ ...lab.direct, frame: '5853' + '0'.repeat(36) })).status).toBe(401)
   // Lose the first HTTP response. Both senders retry the same event.
@@ -428,3 +432,10 @@ it('allows explicit recovery only while the original owner has lost desk access'
   expect(recovered).toMatchObject({ owner: 'sos-admin', acceptedBy: 'sos-test', history: [{ action: 'takeover' }] })
   expect((await lab.post(path + '/close', relief, { outcome: 'confirmed', version: 2 })).status).toBe(409)
 }, 20000)
+
+it('cannot fall through to ordinary SOS when the drill handler is disabled', async () => {
+  const lab = await setup()
+  const badge = await lab.enroll()
+  expect((await badge.wifi({ eventId: randomUUID(), source: 'button' })).status).toBe(404)
+  expect(await lab.count()).toBe(0)
+}, 15000)

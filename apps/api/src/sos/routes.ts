@@ -11,6 +11,8 @@ import { fail, invalidInput, jsonInput, type Env } from '../http.js'
 export function sosRoutes(db: Database, config: Config) {
   const routes = new Hono<Env>()
   routes.post('/sos', async c => {
+    // A marked exercise must never enter the regular queue if the TEST module is absent.
+    if (c.req.query('drill') !== undefined) return fail(c, 'not_found')
     const environment = config.deviceBinding?.environment
     if (!environment) return fail(c, 'not_found')
     const token = deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization') ?? '')?.[1])

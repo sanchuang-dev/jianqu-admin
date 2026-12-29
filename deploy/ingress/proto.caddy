@@ -181,7 +181,7 @@ bcm-api.proto.3cgroup.cn {
   }
   @sos {
     method POST
-    path /api/device/v1/sos /api/device/v1/sos/mini-drill
+    path /api/device/v1/sos
   }
   @rentalCreate {
     method POST

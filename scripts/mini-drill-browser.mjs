@@ -68,7 +68,7 @@ try {
   const relay = data => post('/device/v1/sos', { ...env, Authorization: 'MiniDrill ' + code }, data)
   const body = Buffer.concat([Buffer.from('XS'), randomBytes(8)])
   const frame = Buffer.concat([body, createHmac('sha256', key).update(body).digest().subarray(0, 10)]).toString('hex')
-  const direct = await post('/device/v1/sos/mini-drill', { ...env, Authorization: 'Bearer ' + deviceToken },
+  const direct = await post('/device/v1/sos?drill=mini', { ...env, Authorization: 'Bearer ' + deviceToken },
     { action: 'submit', transport: 'wifi', frame })
   const { receiptId, ack } = await relay({ action: 'submit', frame, transport: 'cellular',
     position: { source: 'simulation', latitude: 23.13, longitude: 113.26, accuracyM: 50, sampledAt: Date.now() } })
