@@ -363,3 +363,9 @@ POST /api/device/v1/voice/turn 和 POST /api/device/v1/voice/transcribe 可带 X
 仅已启用常驻计算的专用 TEST 环境可按[单台授权](XIAONUAN-ADMIN.md#单台-mini-试点)将 §10、§11 和 §12 指向同一指定计算节点，不新增客户端参数。节点须同时声明识别和对话合成能力。设备身份、当前安装、凭证签发时间、登记类型和有效语音权益在各请求重新核对。授权工牌即使不带额外请求头也只使用指定节点，不得自行指定其他目标。
 
 节点未就绪或该设备已重新配对且授权未更新时，§12 保留校时并返回 voice.enabled 为 false，§10、§11 返回 503 voice_unavailable。未授权设备维持原有策略。凭证、终端和语音权益错误沿用 §10 规则。单台授权变动不修改语音设置版本，连接前应重新读取配置。
+
+## Mini TEST 演练
+
+仅在 TEST 已显式放行时，复用 POST /api/device/v1/sos 的 HTTPS 入口，独立 Authorization 方案 `MiniDrill <限时中继码>`，不接受普通 bearer 作为演练授权。沿用 X-Jianqu-Environment、禁止重定向与请求上限。普通 SOS 的请求、处理及响应无变化。仅允许在受控演练时启用，签名帧没有可信时钟，无法证明事件实时发生；禁用于实际救助。
+
+请求与回执的字段见 [共享契约](../packages/contracts/src/mini-drill.ts)。submit 携带固定 cellular 标签、工牌原始签名事件的十六进制编码及可选位置。手机每次确认后附报一次，不连续追踪，拒绝、超时或异常均可省略。按设备及事件号去重，绑定变更后不可读取旧回执。入库成功才返回 201（重传 200）及同事件签名回执。status 携带 receiptId，仅查询当前绑定内事件，返回 received、accepted、closed 及处置结果，不含签名回执、人员或位置。详见[演练席位](XIAONUAN-ADMIN.md#mini-受控接警演练125126)。

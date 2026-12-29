@@ -324,6 +324,28 @@ export const sosHandling = sqliteTable('sos_handling', {
   handledAt: integer('handled_at').notNull(),
 })
 
+export const miniDrillBindings = sqliteTable('mini_drill_bindings', {
+  deviceId: text('device_id').primaryKey().references(() => devices.id),
+  installationId: text('installation_id').notNull(), issuedAt: integer('issued_at').notNull(),
+  elderId: text('elder_id', { enum: ['demo-01', 'demo-02'] }).notNull(),
+  tokenHash: text('token_hash').notNull(), expiresAt: integer('expires_at').notNull(),
+  bindingId: text('binding_id').notNull().unique(),
+})
+
+export const miniDrills = sqliteTable('mini_drills', {
+  receiptId: text('receipt_id').primaryKey(),
+  deviceId: text('device_id').notNull().references(() => devices.id),
+  bindingId: text('binding_id').notNull(), eventId: text('event_id').notNull(),
+  elderId: text('elder_id', { enum: ['demo-01', 'demo-02'] }).notNull(),
+  receivedAt: integer('received_at').notNull(), simulatedAt: integer('simulated_at'),
+  acceptedBy: text('accepted_by'), acceptedAt: integer('accepted_at'),
+  closedBy: text('closed_by'), closedAt: integer('closed_at'),
+  outcome: text('outcome', { enum: ['confirmed', 'cancelled'] }),
+}, table => [
+  uniqueIndex('mini_drill_event').on(table.deviceId, table.eventId),
+  index('mini_drill_received').on(table.deviceId, table.receivedAt),
+])
+
 export const llmModels = sqliteTable('llm_models', {
   id: text('id').primaryKey(),
   label: text('label').notNull().unique(),
