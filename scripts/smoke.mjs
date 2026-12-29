@@ -202,6 +202,8 @@ try {
       await page.getByRole('button',{name:'登录',exact:true}).click()
       await expect(page.getByRole('heading',{name:'设备管理'})).toBeVisible()
       await checkPairingBrowser(page,origin)
+      const { checkMiniBrowser } = await import('./mini-browser.mjs')
+      await checkMiniBrowser(browser, origin, password)
     } finally {await browser.close()}
   } else if (process.argv.includes('--browser')) {
     const { checkAdminBrowser } = await import('./admin-browser.mjs')

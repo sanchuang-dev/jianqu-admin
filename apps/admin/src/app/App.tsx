@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Result, Spin } from 'antd'
-import { Navigate, Route, Routes } from 'react-router'
+import { Navigate, Route, Routes, useMatch } from 'react-router'
 import type { Session } from '@starter/contracts'
-import { LoginPage } from '../pages/LoginPage'
+import { LoginPage, type LoginPageProps } from '../pages/LoginPage'
 import { readSession, login, logout } from '../features/auth/api'
 import { sessionKey } from './query'
 import { AppShell } from './shell/AppShell'
@@ -20,6 +20,7 @@ const LlmPage = lazy(() => import('../features/llm/LlmPage').then(module => ({ d
 const VoiceSettingsPage = lazy(() => import('../features/voice-settings/VoiceSettingsPage').then(module => ({ default: module.VoiceSettingsPage })))
 const VoiceUsagePage = lazy(() => import('../features/voice-usage/VoiceUsagePage').then(module => ({ default: module.VoiceUsagePage })))
 const SosPage = lazy(() => import('../features/sos/SosPage').then(module => ({ default: module.SosPage })))
+const MiniPairingPage = lazy(() => import('../features/mini/MiniPairingPage').then(module => ({ default: module.MiniPairingPage })))
 const DevicesPage = lazy(() => import('../features/devices/DevicesPage').then(module => ({ default: module.DevicesPage })))
 const ComputePage = lazy(() => import('../features/compute/ComputePage').then(module => ({ default: module.ComputePage })))
 const AccountsPage = lazy(() => import('../features/accounts/AccountsPage').then(module => ({ default: module.AccountsPage })))
@@ -36,6 +37,7 @@ const AppAssetsPage = lazy(() => import('../features/app-ops/AppAssetsPage').the
 const DeviceOpsPage = lazy(() => import('../features/app-ops/DeviceOpsPage').then(m => ({ default: m.DeviceOpsPage })))
 
 export function App() {
+  const mini = useMatch('/mini')
   const client = useQueryClient()
   const session = useQuery({ queryKey: sessionKey, queryFn: ({ signal }) => readSession(signal) })
   const previousIdentity = useRef<string | undefined>(undefined)
@@ -61,7 +63,14 @@ export function App() {
   } })
   if (session.isPending) return <div className="page-loading"><Spin size="large" /></div>
   if (session.isError) return <RequestPageError title="无法读取登录状态" error={session.error} onRetry={() => void session.refetch()} />
-  if (!session.data) return <LoginPage busy={signIn.isPending} error={signIn.error} onLogin={async values => { await signIn.mutateAsync(values).catch(() => undefined) }} />
+  const loginProps: LoginPageProps = {
+    busy: signIn.isPending, error: signIn.error,
+    onLogin: async values => { await signIn.mutateAsync(values).catch(() => undefined) },
+  }
+  if (mini) return <Suspense fallback={<div className="page-loading"><Spin /></div>}>
+    <MiniPairingPage session={session.data} login={loginProps} />
+  </Suspense>
+  if (!session.data) return <LoginPage {...loginProps} />
   const value = session.data
   return <AdminAuthProvider value={{ session: value, busy: signOut.isPending, error: shouldPresentError(signOut.error) ? errorMessage(signOut.error) : null, onLogout: async () => { await signOut.mutateAsync(value.csrfToken).catch(() => undefined) } }}>
     <Routes><Route element={<AppShell key={value.user.id} />}>
