@@ -12,7 +12,7 @@ const operator: Session = {
 }
 const admin: Session = { user: { ...operator.user, role: 'admin' }, csrfToken: operator.csrfToken }
 const row: Device = {
-  deviceId: '10000000-0000-4000-8000-000000000001', assetCode: 'SAMPLE1', displayName: '工牌',
+  deviceId: '10000000-0000-4000-8000-000000000001', assetCode: 'SAMPLE1', displayName: '小暖',
   terminalType: 'esp32', status: 'enabled', revision: 1, createdAt: 1, updatedAt: 2,
   paired: false, pairedAt: null, lastPairedAt: null, lastRevokedAt: null, pairingCodeExpiresAt: null, pairingAvailable: true,
 }
@@ -54,7 +54,7 @@ it('requires explicit selection and matching, and distinguishes authorization fr
   await waitFor(() => expect(status).toHaveBeenCalledTimes(1))
   expect(approve).toHaveBeenCalledWith(row.deviceId, input, admin.csrfToken)
   expect(status).toHaveBeenCalledWith(row.deviceId, input, admin.csrfToken, expect.any(AbortSignal))
-  expect(screen.getByText('等待工牌领取')).toBeTruthy()
+  expect(screen.getByText('等待设备领取')).toBeTruthy()
   expect(screen.queryByText('绑定成功')).toBeNull()
 })
 
@@ -89,6 +89,6 @@ it.each([
 
 it('rejects invalid QR payloads before reading admin resources', async () => {
   open(admin, 60, 'TEST', 'short')
-  expect(await screen.findByText('重新扫描工牌')).toBeTruthy()
+  expect(await screen.findByText('重新扫描绑定码')).toBeTruthy()
   expect(api.runtime).not.toHaveBeenCalled()
 })

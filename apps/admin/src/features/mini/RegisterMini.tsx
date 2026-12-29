@@ -35,9 +35,9 @@ export function RegisterMini({ session, onRegistered }: { session: Session; onRe
     <Modal title="登记实体小暖" open={open} okText="确认登记" cancelText="返回"
       confirmLoading={busy} okButtonProps={{ disabled: busy || uncertain }} cancelButtonProps={{ disabled: busy }}
       onOk={() => form.submit()} onCancel={() => { if (!busy) setOpen(false) }}>
-      <p>仅限未登记的工牌。编号可以修改，登记后仍需选择设备并确认绑定。</p>
+      <p>仅限未登记的小暖。编号可以修改，登记后仍需选择设备并确认绑定。</p>
       <Form form={form} layout="vertical" disabled={busy || uncertain} onFinish={register}
-        initialValues={{ assetCode: code, displayName: '小暖 Mini' }}>
+        initialValues={{ assetCode: code, displayName: '小暖' }}>
         <Form.Item name="assetCode" label="运营编号" rules={[{ validator: (_, value) => deviceAssetCodeSchema.safeParse(value).success
           ? Promise.resolve() : Promise.reject(new Error('请用字母或数字开头，可包含点、横线和下划线')) }]}>
           <Input autoComplete="off" maxLength={64} size="large" />

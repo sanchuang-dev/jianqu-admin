@@ -42,6 +42,7 @@ export async function checkMiniBrowser(browser, origin, password) {
     expect(registrations).toBe(0)
     await register.click()
     const dialog = mobile.getByRole('dialog', { name: '登记实体小暖' })
+    await expect(dialog.getByLabel('设备名称')).toHaveValue('小暖')
     const code = await dialog.getByLabel('运营编号').inputValue()
     await dialog.getByRole('button', { name: '确认登记' }).click()
     const device = mobile.getByRole('radio', { name: new RegExp(code) })
@@ -54,7 +55,7 @@ export async function checkMiniBrowser(browser, origin, password) {
     expect(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect(approvals).toBe(0)
     await approve.click()
-    await expect(mobile.getByRole('heading', { name: '等待工牌领取' })).toBeVisible()
+    await expect(mobile.getByRole('heading', { name: '等待设备领取' })).toBeVisible()
     const enroll = data => mobile.request.post(origin + '/api/device/v1/enroll', {
       headers: { 'X-Jianqu-Environment': 'TEST' }, data,
     })
