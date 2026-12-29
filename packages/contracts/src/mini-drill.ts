@@ -8,6 +8,15 @@ export const drillBindingSchema = z.strictObject({ deviceId: z.uuid(), elderId: 
 export const drillAccessSchema = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{16}$/), expiresAt: time })
 export const drillOutcome = z.enum(['confirmed', 'cancelled'])
 export const drillActions = z.enum(['accept', 'confirmed', 'cancelled'])
+export const drillCloseSchema = z.strictObject({ outcome: drillOutcome })
+export const drillProgressAction = z.enum([
+  'elder_no_answer', 'elder_reached', 'family_no_answer', 'family_reached',
+  'helper_no_answer', 'helper_agreed', 'helper_en_route', 'helper_arrived', 'escalated',
+  'handoff', 'cancel_handoff', 'takeover',
+])
+const version = z.int().nonnegative()
+export const drillProgressSchema = z.strictObject({ action: drillProgressAction, version })
+const step = z.strictObject({ action: drillProgressAction, by: z.string(), at: time })
 const stage = z.enum(['received', 'accepted', 'closed'])
 export const drillPositionSchema = z.discriminatedUnion('source', [
   z.strictObject({ source: z.literal('simulation'), latitude: z.literal(23.13), longitude: z.literal(113.26),
@@ -15,9 +24,11 @@ export const drillPositionSchema = z.discriminatedUnion('source', [
   z.strictObject({ source: z.literal('phone'), latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180), accuracyM: z.number().positive().max(100000), sampledAt: time }),
 ])
+export const drillWifiSchema = z.strictObject({
+  action: z.literal('submit'), frame: z.string().regex(/^5853[0-9a-f]{36}$/), transport: z.literal('wifi'),
+})
 export const drillRelaySchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('submit'), frame: z.string().regex(/^5853[0-9a-f]{36}$/),
-    transport: z.literal('cellular'), position: z.unknown().optional() }),
+  drillWifiSchema.extend({ transport: z.literal('cellular'), position: z.unknown().optional() }),
   z.strictObject({ action: z.literal('status'), receiptId: z.uuid() }),
 ])
 export const drillReplySchema = z.strictObject({
@@ -27,7 +38,9 @@ export const drillReplySchema = z.strictObject({
 })
 export const drillRowSchema = z.strictObject({
   receiptId: z.uuid(), elderId: elder, receivedAt: time, stage,
+  wifiAt: time.nullable(), cellularAt: time.nullable(),
   acceptedBy: z.string().nullable(), acceptedAt: time.nullable(),
+  owner: z.string().nullable(), handoffPending: z.boolean(), version, history: z.array(step),
   closedBy: z.string().nullable(), closedAt: time.nullable(), outcome: drillOutcome.nullable(),
   position: drillPositionSchema.nullable(),
 })
@@ -39,4 +52,12 @@ export const drillDeskSchema = z.strictObject({
 export type DrillDesk = z.infer<typeof drillDeskSchema>
 export type DrillRow = z.infer<typeof drillRowSchema>
 export type DrillAction = z.infer<typeof drillActions>
+export type DrillProgressAction = z.infer<typeof drillProgressAction>
+export type DrillProgress = z.infer<typeof drillProgressSchema>
 export type DrillBinding = z.infer<typeof drillBindingSchema>
+
+// An unanswered call, an escalation or a promise to travel does not verify the outcome.
+export const drillVerificationActions: readonly DrillProgressAction[] = ['elder_reached', 'helper_arrived']
+export function drillHasVerification(history: DrillRow['history']): boolean {
+  return history.some(step => drillVerificationActions.includes(step.action))
+}

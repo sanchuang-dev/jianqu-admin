@@ -4,9 +4,10 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import { z } from 'zod'
-import { drillPositionSchema, drillReplySchema, type drillRelaySchema } from '@starter/contracts'
+import { drillPositionSchema, drillReplySchema, type drillRelaySchema, type drillWifiSchema, type DrillRow } from '@starter/contracts'
+import { authenticatedDevice } from '../devices/identity-service.js'
 import type { Database } from '../db/client.js'
-import { deviceCredentials, devices, miniDrillBindings as bindings, miniDrills as cases } from '../db/schema.js'
+import { deviceCredentials, devices, miniDrillBindings as bindings, miniDrills as cases, miniDrillSteps as steps } from '../db/schema.js'
 
 const grantSchema = z.strictObject({
   deviceId: z.uuid(), installationId: z.uuidv4(), credentialIssuedAt: z.int().positive(),
@@ -48,59 +49,90 @@ export function stage(row: Row) {
 }
 // No phone coordinates in SQLite, backups, receipts or audit. A restart discards fixes.
 type Point = z.infer<typeof drillPositionSchema>
-const fixes = new Map<string, { point: Point, timer: NodeJS.Timeout }>()
-export function forgetFix(id: string) {
-  const fix = fixes.get(id)
+type Fix = { point: Point, timer: NodeJS.Timeout }
+const fixes = new WeakMap<Database, Map<string, Fix>>()
+export function forgetFix(db: Database, id: string) {
+  const store = fixes.get(db)
+  const fix = store?.get(id)
   if (fix) clearTimeout(fix.timer)
-  fixes.delete(id)
+  store?.delete(id)
 }
-function rememberFix(id: string, point: Point) {
-  if (fixes.size >= 32) forgetFix(fixes.keys().next().value!)
-  const timer = setTimeout(() => forgetFix(id), 10 * 60_000)
+function rememberFix(db: Database, id: string, point: Point) {
+  const store = fixes.get(db) ?? new Map<string, Fix>()
+  if (store.size >= 32) forgetFix(db, store.keys().next().value!)
+  const timer = setTimeout(() => forgetFix(db, id), 10 * 60_000)
   timer.unref()
-  fixes.set(id, { point, timer })
+  store.set(id, { point, timer })
+  fixes.set(db, store)
 }
-export function deskRow(row: Row) {
-  const { receiptId, elderId, receivedAt, acceptedBy, acceptedAt, closedBy, closedAt, outcome, simulatedAt } = row
-  return { receiptId, elderId, receivedAt, acceptedBy, acceptedAt, closedBy, closedAt, outcome, stage: stage(row),
-    position: closedAt ? null : simulatedAt ? { source: 'simulation', latitude: 23.13, longitude: 113.26, accuracyM: 50, sampledAt: simulatedAt } : fixes.get(receiptId)?.point ?? null }
+
+export function deskRow(db: Database, row: Row, stepsForRow: (typeof steps.$inferSelect)[]): DrillRow {
+  const { receiptId, elderId, receivedAt, wifiAt, cellularAt, acceptedBy, acceptedAt,
+    handoffPending, version, closedBy, closedAt, outcome, simulatedAt } = row
+  const history = stepsForRow.map(step => ({ action: step.action, by: step.actorUsername, at: step.occurredAt }))
+  const owner = history.reduce((name, step) => step.action === 'takeover' ? step.by : name, acceptedBy)
+  return { receiptId, elderId, receivedAt, wifiAt, cellularAt, acceptedBy, acceptedAt, owner,
+    handoffPending, version, history, closedBy, closedAt, outcome, stage: stage(row),
+    position: closedAt ? null : simulatedAt ? { source: 'simulation', latitude: 23.13, longitude: 113.26, accuracyM: 50, sampledAt: simulatedAt }
+      : fixes.get(db)?.get(receiptId)?.point ?? null }
 }
 
 function tag(grant: Grant, body: Buffer) {
   return createHmac('sha256', Buffer.from(grant.key, 'hex')).update(body).digest().subarray(0, 10)
 }
-export async function relay(db: Database, grant: Grant, code: string, input: z.infer<typeof drillRelaySchema>) {
+type Submission =
+  | { code: string, input: z.infer<typeof drillRelaySchema> }
+  | { token: string, input: z.infer<typeof drillWifiSchema> }
+
+export async function relay(db: Database, grant: Grant, submission: Submission) {
+  const { input } = submission
   const result = await db.transaction(async tx => {
     const now = Date.now()
     if (grant.expiresAt <= now) return null
+    if ('token' in submission) {
+      const device = await authenticatedDevice(tx, submission.token)
+      if (!device.ok || device.value.deviceId !== grant.deviceId) return null
+    }
     const [binding] = await tx.select({ id: bindings.bindingId, elder: bindings.elderId }).from(bindings)
       .innerJoin(devices, eq(devices.id, bindings.deviceId)).innerJoin(deviceCredentials, allowedDevice(grant))
-      .where(and(activeBinding(grant, now), eq(bindings.tokenHash, hashAccess(code)))).limit(1)
+      .where(and(activeBinding(grant, now),
+        'code' in submission ? eq(bindings.tokenHash, hashAccess(submission.code)) : undefined)).limit(1)
     if (!binding) return null
     const scope = and(eq(cases.deviceId, grant.deviceId), eq(cases.bindingId, binding.id))
     if (input.action === 'status') {
       const [row] = await tx.select().from(cases).where(and(scope, eq(cases.receiptId, input.receiptId)))
-      return row ? { row, created: false, body: null } : null
+      return row ? { row, created: false, body: null, fix: null } : null
     }
     const frame = Buffer.from(input.frame, 'hex')
     const body = frame.subarray(0, 10)
     if (!timingSafeEqual(tag(grant, body), frame.subarray(10))) return null
     const eventId = body.subarray(2).toString('hex')
-    const point = drillPositionSchema.safeParse(input.position)
-    const fix = point.success && point.data.sampledAt <= now + 5000 && point.data.sampledAt >= now - 60000
+    const wifi = input.transport === 'wifi'
+    const point = !wifi && drillPositionSchema.safeParse(input.position)
+    const fix = point && point.success && point.data.sampledAt <= now + 5000 && point.data.sampledAt >= now - 60000
       ? point.data : null
-    const simulatedAt = fix?.source === 'simulation' ? fix.sampledAt : null
+    const channel = wifi ? { wifiAt: now } : { cellularAt: now, simulatedAt: fix?.source === 'simulation' ? fix.sampledAt : null }
     const [fresh] = await tx.insert(cases).values({
       receiptId: randomUUID(), deviceId: grant.deviceId, bindingId: binding.id, elderId: binding.elder,
-      eventId, receivedAt: now, simulatedAt,
+      eventId, receivedAt: now, ...channel,
     }).onConflictDoNothing({ target: [cases.deviceId, cases.eventId] }).returning()
-    const row = fresh ?? (await tx.select().from(cases).where(and(scope, eq(cases.eventId, eventId))))[0]
-    return row ? { row, body, fix, created: !!fresh } : null
+    if (fresh) return { row: fresh, body, fix, created: true }
+
+    // One arrival per channel. A retry cannot replace a fix or restart its lifetime.
+    // A previous binding's event can never be claimed under a new elder's identity.
+    const sameEvent = and(scope, eq(cases.eventId, eventId))
+    const [row] = await tx.select().from(cases).where(sameEvent)
+    if (!row) return null
+    const attach = !wifi && row.cellularAt === null && !row.closedAt && now <= row.receivedAt + 60000
+    if (!row.closedAt && (wifi ? row.wifiAt : row.cellularAt) === null) {
+      await tx.update(cases).set(wifi || attach ? channel : { cellularAt: now }).where(sameEvent)
+    }
+    return { row, body, fix: attach ? fix : null, created: false }
   })
   if (!result) return null
   // No signed device acknowledgement until the transaction has committed.
   const { row, body, created } = result
-  if (created && result.fix?.source === 'phone') rememberFix(row.receiptId, result.fix)
+  if (result.fix?.source === 'phone') rememberFix(db, row.receiptId, result.fix)
   if (body) body[0] = 0x41
   return { created, reply: drillReplySchema.parse({
     environment: 'TEST', drill: true, receiptId: row.receiptId, stage: stage(row),
