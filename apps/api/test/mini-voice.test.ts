@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdtempSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { deviceEnrollSchema, devicePairingSchema, deviceSchema, maxTranscriptionBytes, xiaonuanConfigSchema } from '@starter/contracts'
+import { voiceGrantSchema, deviceEnrollSchema, devicePairingSchema, deviceSchema, maxTranscriptionBytes, xiaonuanConfigSchema } from '@starter/contracts'
 import type { Call } from '../src/compute/transport.js'
 import { withInference } from '../src/voice/inference.js'
 import { voiceFixture } from './fixtures/voice-http.js'
@@ -65,7 +65,7 @@ async function fixture(call: Call, fallback?: Call) {
   }
 }
 
-it('pins all three operations to the authorized Mini and records usage without changing service selection', async () => {
+it.each(['lease', 'grant'])('pins all three operations to the authorized Mini via %s without changing service selection', async source => {
   const routes: string[] = []
   const f = await fixture(async (route, method, options) => {
     routes.push(route)
@@ -92,7 +92,21 @@ it('pins all three operations to the authorized Mini and records usage without c
     expect((await f.submit({ 'X-Jianqu-Environment': 'PROD' }, undefined, pcm.subarray(0, 2))).status).toBe(409)
     expect((await f.submit()).status).toBe(403)
     expect((await f.turn()).status).toBe(403)
-    await f.rent()
+    const url = f.base + '/devices/' + f.identity.deviceId + '/voice-grant'
+    const manage = async (action: string) => {
+      const { deviceId, deviceRevision, revision } = voiceGrantSchema.parse(await (await fetch(url, { headers: f.staff })).json())
+      const response = await fetch(url, { method: 'PUT', headers: { ...f.staff, 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceId, deviceRevision, revision, action }) })
+      expect(response.status).toBe(200)
+    }
+    if (source === 'lease') await f.rent()
+    else await manage('permanent')
+    expect(await f.config()).toBe(true)
+    await manage('pause')
+    expect(await f.config()).toBe(false)
+    expect((await f.submit()).status).toBe(403)
+    expect((await f.turn()).status).toBe(403)
+    await manage('resume')
     expect(await f.config()).toBe(true)
     expect(routes).toEqual([])
     expect((await f.submit({ 'X-Jianqu-Require-Inference': 'other' })).status).toBe(503)

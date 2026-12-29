@@ -7,6 +7,7 @@ import { DataPanel, type PanelColumn, type PanelFilter } from '../../shared/comp
 import { PageHeader } from '../../components/PageHeader'
 import { api, ApiError, errorMessage, isSessionExpired } from '../../shared/api'
 import { RequestAlert, RequestPageError, fieldErrorsFor, hasOnlyFieldErrors, requestFailureTitle, shouldPresentError, useOperationFeedback, useSubmitGuard } from '../../shared/feedback'
+import { VoiceGrantDialog } from './VoiceGrantDialog'
 import { deviceSearchParams, initialDeviceFilters, initialDeviceQuery, readDeviceQuery, toDeviceRequest, type DeviceFilters } from './device-query'
 
 const fields = ['assetCode', 'displayName', 'terminalType'] as const
@@ -46,6 +47,7 @@ export function DevicesPage({ session }: { session: Session }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [issuedCode,setIssuedCode]=useState<{pairingCode:string;expiresAt:number}|null>(null)
+  const [voiceDevice, setVoiceDevice] = useState<Device | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [form] = Form.useForm<DeviceCreate>()
   const key = ['account', session.user.id, 'devices'] as const
@@ -151,6 +153,9 @@ export function DevicesPage({ session }: { session: Session }) {
         rowActions={row => [
           { key: 'detail', label: '详情', onClick: () => setDetailId(row.deviceId) },
           { key: 'edit', label: '编辑', disabled: editorBusy || status.isPending, onClick: () => open(row) },
+          ...(admin && row.paired && row.status === 'enabled' ? [{
+            key: 'voice', label: '语音授权', primary: false, onClick: () => setVoiceDevice(row),
+          }] : []),
           ...(admin ? [{ key: 'status', label: labels[row.status === 'enabled' ? 'disabled' : 'enabled'], danger: row.status === 'enabled', primary: false, disabled: editorBusy || status.isPending, onClick: () => changeStatus(row) }] : []),
         ]} />}
     <Modal title={editor === 'new' ? '登记设备' : '编辑设备'} open={editorOpen}
@@ -187,7 +192,10 @@ export function DevicesPage({ session }: { session: Session }) {
         </Form.Item>}
       </Form>
     </Modal>
-    <Modal title="设备详情" open={detailId !== null} onCancel={() => setDetailId(null)} footer={<Space>
+    {admin && voiceDevice && <VoiceGrantDialog device={voiceDevice} session={session} onClose={() => setVoiceDevice(null)} />}
+    <Modal title="设备详情" open={detailId !== null} onCancel={() => setDetailId(null)} footer={<Space wrap>
+      {admin && detail.data?.paired && detail.data.status === 'enabled' &&
+        <Button type="primary" onClick={() => { setDetailId(null); setVoiceDevice(detail.data!) }}>语音授权</Button>}
       {detail.data && <Button onClick={()=>{setDetailId(null);navigate('/device-ops?deviceId='+encodeURIComponent(detail.data!.deviceId))}}>设备运维</Button>}
       {admin && detail.data?.pairingAvailable && detail.data.status==='enabled' && !detail.data.paired && <Button onClick={()=>pairingAction(detail.data!,false)}>签发配对码</Button>}
       {admin && detail.data?.pairingAvailable && (detail.data.paired || detail.data.pairingCodeExpiresAt!==null) && <Button danger onClick={()=>pairingAction(detail.data!,true)}>撤销配对</Button>}

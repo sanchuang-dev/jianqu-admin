@@ -59,6 +59,7 @@ describe('device registry on real SQLite and HTTP', () => {
       await initial.execute({ sql: "INSERT INTO audit_events (id,occurred_at,action,resource_type,resource_id,outcome,request_id) VALUES (?,1,'record.create','record',?,'success',?)", args: [randomUUID(), historicId, historicRequest] })
     } finally { initial.close() }
     let port = await start()
+    expect((await client!.execute('SELECT count(*) AS n FROM voice_grants')).rows[0]?.n).toBe(0)
     const request = (path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) => fetch('http://127.0.0.1:' + port + path, {
       method, headers: { origin: config.trustedOrigins[0]!, connection: 'close', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

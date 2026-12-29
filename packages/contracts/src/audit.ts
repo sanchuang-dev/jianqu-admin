@@ -1,11 +1,12 @@
 import { z } from 'zod'
 import { terminalTypeSchema } from './devices.js'
+import { voiceGrantActionSchema } from './voice-grant.js'
 import { roleSchema } from './identity.js'
 
 export const auditActionSchema = z.enum([
   'compute.create', 'compute.action', 'compute.approve', 'compute.pause', 'compute.resume', 'compute.revoke',
   'llm.create', 'llm.trial', 'llm.delete',
-  'voice.settings_save', 'voice.probe',
+  'device.voice_grant', 'voice.settings_save', 'voice.probe',
   'sos.handle', 'sos.drill_bind', 'sos.drill_revoke', 'sos.drill_accept', 'sos.drill_close',
   'account.create', 'account.edit', 'account.status', 'account.password_reset',
   'record.create', 'record.update', 'record.delete', 'profile.update', 'profile.password_change',
@@ -20,6 +21,7 @@ export const auditActionLabels = {
   'compute.create': '登记计算节点', 'compute.action': '变更计算节点', 'compute.approve': '审批计算节点',
   'compute.pause': '暂停计算节点', 'compute.resume': '恢复计算节点', 'compute.revoke': '撤销计算节点',
   'llm.create': '新增对话模型', 'llm.trial': '模型试聊', 'llm.delete': '删除对话模型',
+  'device.voice_grant': '变更语音授权',
   'voice.settings_save': '保存语音服务选择', 'voice.probe': '检测语音服务连通性',
   'sos.drill_bind': '绑定演练老人', 'sos.drill_revoke': '撤销演练绑定',
   'sos.drill_accept': '演练接警', 'sos.drill_close': '演练办结',
@@ -48,6 +50,8 @@ export const auditDetailsSchema = z.object({
   terminalType: terminalTypeSchema.nullable().optional(),
   listed: z.boolean().optional(),
   revision: z.int().positive().optional(),
+  voiceAction: voiceGrantActionSchema.optional(),
+  voiceExpiresAt: z.int().positive().optional(),
   kind: z.enum(['chat', 'speech', 'transcription']).optional(),
   reachable: z.boolean().optional(),
   versionStatus: z.enum(['STAGED', 'APPROVED', 'WITHDRAWN']).optional(),
