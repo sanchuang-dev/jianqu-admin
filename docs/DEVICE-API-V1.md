@@ -356,4 +356,10 @@ node scripts/test.mjs apps/api/test/xiaonuan-config.test.ts packages/api-client/
 
 ### Proto TEST 节点限定（#103、#104）
 
-POST /api/device/v1/voice/turn 可带 X-Jianqu-Require-Inference 值 compute-v1。该条件仅收窄管理员已选服务。未选择计算节点对话或请求发声但未选择节点合成时返回 503 voice_unavailable，不改路由、不降级。未带此头的客户端行为不变。独立体验包须另行注册、配对并有有效租约。
+POST /api/device/v1/voice/turn 和 POST /api/device/v1/voice/transcribe 可带 X-Jianqu-Require-Inference 值 compute-v1。该条件仅收窄已选服务。对话、请求发声时的合成或独立识别未选择计算节点时，对应请求返回 503 voice_unavailable，不改路由、不降级。独立体验包须另行注册、配对并有有效租约。
+
+### Proto TEST 单台 Mini 试点
+
+仅已启用常驻计算的专用 TEST 环境可按[单台授权](XIAONUAN-ADMIN.md#单台-mini-试点)将 §10、§11 和 §12 指向同一指定计算节点，不新增客户端参数。节点须同时声明识别和对话合成能力。设备身份、当前安装、凭证签发时间、登记类型和有效租约在各请求重新核对。授权工牌即使不带额外请求头也只使用指定节点，不得自行指定其他目标。
+
+节点未就绪或该设备已重新配对且授权未更新时，§12 保留校时并返回 voice.enabled 为 false，§10、§11 返回 503 voice_unavailable。未授权设备维持原有策略。凭证、终端和租约错误沿用原规则。单台授权变动不修改语音设置版本，连接前应重新读取配置。

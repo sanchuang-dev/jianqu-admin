@@ -109,6 +109,7 @@ export async function startResident(client: Client, home: '/srv/bcm/compute/clie
     console.info('compute.started')
     return {
       inference,
+      miniInference: (nodeId: string) => pool.miniInference(nodeId),
       admin: { ports, ready: (id: string) => pool.ready(id), drop: (id: string) => pool.drop(id),
         diagnostics: () => ({ queueReady: !!queue?.ready(), certificateUntil: current.until }) },
       stop,

@@ -2,16 +2,17 @@ import { createHash, createHmac, randomBytes, X509Certificate } from 'node:crypt
 import { request } from 'node:https'
 import { Readable } from 'node:stream'
 import { checkServerIdentity } from 'node:tls'
-import { computeProbe } from '@starter/contracts'
+import { computeProbe, maxTranscriptionBytes } from '@starter/contracts'
 import type { computeNodes } from '../db/compute-schema.js'
 import { Capacity, type CapacityReport, type Mode } from './capacity.js'
-import { nodeChannel, type NodeChannel, type Assignment } from './transport.js'
+import { nodeChannel, type NodeChannel, type Assignment, type Call } from './transport.js'
 
 export type Registered = typeof computeNodes.$inferSelect
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 type TLS = { cert: string, key: string }
 type Lease = {
   inference?: boolean
+  transcription?: boolean
   bootId?: string
   id: string, generation: number, port: number, proxyName: string, permitHash: string,
   expires: number, seen: number, phase: 'issued' | 'login' | 'mapped', successes: number,
@@ -23,7 +24,9 @@ function channel(row: Registered, tls: TLS, token: string, stop: AbortSignal): N
   return (route, method, options) => new Promise<Response>((resolve, reject) => {
     const body = typeof options?.body === 'string' ? Buffer.from(options.body)
       : options?.body ? Buffer.from(options.body) : undefined
-    const signals = [stop, AbortSignal.timeout(route.startsWith('inference/') ? 13_000 : 5000)]
+    const transcription = route === 'inference/transcribe'
+    const timeout = transcription ? 8000 : route.startsWith('inference/') ? 13_000 : 5000
+    const signals = [stop, AbortSignal.timeout(timeout)]
     if (options?.signal) signals.push(options.signal)
     const req = request({
       ...tls, ca: row.certificate!, host: '127.0.0.1', port: row.port, agent: false,
@@ -31,11 +34,14 @@ function channel(row: Registered, tls: TLS, token: string, stop: AbortSignal): N
       checkServerIdentity: (host, peer) => peer.fingerprint256 === row.fingerprint
         ? checkServerIdentity(host, peer) : new Error('Unregistered node certificate'),
       headers: { Authorization: 'Bearer ' + token, ...(options?.media && { 'Content-Type': options.media }),
+        ...(transcription && { 'X-Sample-Rate': '16000', Accept: 'application/json',
+          'Accept-Encoding': 'identity', 'Cache-Control': 'no-store' }),
         ...(body && { 'Content-Length': body.length }) },
     }, res => {
       const status = res.statusCode ?? 502
       const headers = new Headers()
-      for (const name of ['content-type', 'content-length', 'x-sample-rate', 'x-compute-inference']) {
+      for (const name of ['content-type', 'content-length', 'content-encoding', 'x-sample-rate',
+        'x-compute-inference', 'x-compute-transcription']) {
         const value = res.headers[name]
         if (typeof value === 'string') headers.set(name, value)
       }
@@ -128,6 +134,7 @@ export class NodePool {
       if (!response.ok) { await response.body?.cancel(); throw new Error('Probe rejected') }
       if (computeProbe.parse(await response.json()).nodeId !== lease.id) throw new Error('Node mismatch')
       lease.inference = response.headers.get('x-compute-inference') === 'v1'
+      lease.transcription = response.headers.get('x-compute-transcription') === 'v1'
       lease.successes = Math.min(2, lease.successes + 1)
     } catch (e) {
       console.warn('compute.probe_failed', (e as NodeJS.ErrnoException).code)
@@ -192,8 +199,36 @@ export class NodePool {
     return [...this.leases.values()].some(l => l.inference && this.ready(l.id))
   }
 
-  private assign(mode: Mode, inference = false): Assignment | undefined {
-    const hold = this.capacity.reserve(mode, id => this.ready(id) && (!inference || !!this.leases.get(id)?.inference))
+  // This capability is only handed to the dedicated TEST policy. Re-check the live
+  // lease for every operation, without ever falling back to a different node.
+  miniInference(nodeId: string) {
+    const ready = () => {
+      const lease = this.leases.get(nodeId)
+      return this.resident && !!lease?.inference && !!lease.transcription && this.ready(nodeId) &&
+        this.capacity.supports(nodeId, 'stream', 'sync')
+    }
+    const call: Call = async (route, method, options) => {
+      options?.signal?.throwIfAborted()
+      if (method !== 'POST') throw new Error('Expected inference POST')
+      if (route === 'inference/transcribe') {
+        const pcm = options?.body
+        if (options?.media !== 'application/octet-stream' || !(pcm instanceof ArrayBuffer) ||
+            !pcm.byteLength || pcm.byteLength % 2 || pcm.byteLength > maxTranscriptionBytes) {
+          return new Response(null, { status: 400 })
+        }
+      } else if (route !== 'inference/chat' && route !== 'inference/speech') {
+        throw new Error('Unsupported inference operation')
+      }
+      if (!ready()) return new Response(null, { status: 503 })
+      const slot = this.assign(route === 'inference/chat' ? 'stream' : 'sync', id => id === nodeId)
+      if (!slot) return new Response(null, { status: 429 })
+      return this.send(slot, route, method, options)
+    }
+    return { ready, call }
+  }
+
+  private assign(mode: Mode, eligible?: (id: string) => boolean): Assignment | undefined {
+    const hold = this.capacity.reserve(mode, id => this.ready(id) && (!eligible || eligible(id)))
     if (!hold) return
     const lease = this.leases.get(hold.id)!
     const worker = this.worker(lease)
@@ -210,8 +245,6 @@ export class NodePool {
     return { owner: worker.owner()!, worker, release: () => end('release'), uncertain: () => end('uncertain') }
   }
 
-  // A stream occupies its slot until EOF. On cancellation or a broken response
-  // the next authenticated idle report is required before admitting a replacement.
   private readonly dispatch: NodeChannel['call'] = async (route, method, options) => {
     if (route === 'probe') {
       const lease = this.current()
@@ -220,8 +253,15 @@ export class NodePool {
     }
     const inference = route === 'inference/chat' || route === 'inference/speech'
     if (!inference && route !== 'invoke' && route !== 'stream') throw new Error('Job requires a bound worker')
-    const slot = this.assign(route === 'invoke' || route === 'inference/speech' ? 'sync' : 'stream', inference)
+    const slot = this.assign(route === 'invoke' || route === 'inference/speech' ? 'sync' : 'stream',
+      id => !inference || !!this.leases.get(id)?.inference)
     if (!slot) return new Response(null, { status: this.current() ? 429 : 503 })
+    return this.send(slot, route, method, options)
+  }
+
+  // A stream occupies its slot until EOF. On cancellation or a broken response
+  // the next authenticated idle report is required before admitting a replacement.
+  private async send(slot: Assignment, ...[route, method, options]: Parameters<Call>) {
     try {
       const res = await slot.worker.call(route, method, options)
       if (!res.body || !res.ok) {
