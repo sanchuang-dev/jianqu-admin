@@ -1,6 +1,7 @@
 import { readVoiceStream, type VoiceProgress } from './voice.js'
 import {
   computeOverviewSchema, computeCreatedSchema, computeNodeSchema, type ComputeCreate, type ComputeAction,
+  drillAccessSchema, drillBindingSchema, drillDeskSchema, drillRowSchema, drillActions, type DrillAction, type DrillBinding,
   sosListSchema, handledSosRecordSchema, type SosListQuery,
   llmListSchema, llmWrittenSchema, llmResultSchema, type LlmCreate,
   voiceSettingsSchema, voiceProbeResultSchema, type VoiceSettingsInput, type VoiceProbeInput,
@@ -304,6 +305,16 @@ export function createApiClient(transport: Transport, timeoutMs = 15000) {
     getRentalOrder: (id: string, signal?: AbortSignal) => request('/rental/orders/' + encodeURIComponent(id), rentalOrderSchema, { signal }),
     reconcileNativeOrder: (id: string, close: boolean, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/reconcile', rentalOrderSchema, { method: 'POST', csrf, body: { close } }),
     closeRentalOrder: (id: string, csrf: string) => request('/rental/orders/' + encodeURIComponent(id) + '/close', rentalOrderSchema, { method: 'POST', csrf }),
+    drillDesk: (signal?: AbortSignal) => request('/sos/drill', drillDeskSchema, { signal }),
+    bindDrill: (input: DrillBinding, csrf: string) => request('/sos/drill/bind', drillAccessSchema,
+      { method: 'POST', csrf, body: drillBindingSchema.parse(input) }),
+    revokeDrill: (deviceId: string, csrf: string) => request('/sos/drill/revoke', null,
+      { method: 'POST', csrf, body: { deviceId: drillBindingSchema.shape.deviceId.parse(deviceId) } }),
+    handleDrill: (id: string, state: DrillAction, csrf: string) => {
+      const path = '/sos/drill/' + drillRowSchema.shape.receiptId.parse(id)
+      return drillActions.parse(state) === 'accept' ? request(path + '/accept', drillRowSchema, { method: 'POST', csrf })
+        : request(path + '/close', drillRowSchema, { method: 'POST', csrf, body: { outcome: state } })
+    },
     listSosEvents: (query: SosListQuery, signal?: AbortSignal) => request('/sos?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), sosListSchema, { signal }),
     handleSosEvent: (receiptId: string, csrf: string) => request('/sos/' + encodeURIComponent(receiptId) + '/handle', handledSosRecordSchema, { method: 'POST', csrf }),
     listRentalLeases: (query: RentalLeaseListQuery, signal?: AbortSignal) => request('/rental/leases?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString(), rentalLeaseListSchema, { signal }),

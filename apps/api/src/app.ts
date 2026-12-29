@@ -8,6 +8,7 @@ import { databaseFor } from './db/client.js'
 import { connectionGate } from './db/connection-gate.js'
 import { authRoutes } from './auth/routes.js'
 import { sosAdminRoutes } from './sos/admin-routes.js'
+import { drillAdminRoutes, drillDeviceRoutes } from './sos/drill-routes.js'
 import { sosRoutes } from './sos/routes.js'
 import { recordRoutes } from './records/routes.js'
 import { systemRoutes } from './system/routes.js'
@@ -93,6 +94,10 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     } catch { return fail(c, 'database_unavailable') }
   })
   app.route('/auth', authRoutes(db, config))
+  if (config.deviceBinding?.environment === 'TEST' && config.computeHome) {
+    app.route('/device/v1', drillDeviceRoutes(db, config))
+    app.route('/sos/drill', drillAdminRoutes(db, config))
+  }
   app.route('/device/v1', sosRoutes(db, config))
   app.route('/sos', sosAdminRoutes(db, config))
   app.route('/records', recordRoutes(db, config))

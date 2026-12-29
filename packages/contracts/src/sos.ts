@@ -37,4 +37,4 @@ export const sosRecordSchema = z.discriminatedUnion('status', [
   handledSosRecordSchema,
 ])
 export type SosRecord = z.infer<typeof sosRecordSchema>
-export const sosListSchema = z.strictObject({ rows: z.array(sosRecordSchema), total: z.int().nonnegative() })
+export const sosListSchema = z.strictObject({ rows: z.array(sosRecordSchema), total: z.int().nonnegative(), drillDesk: z.literal(true).optional() })

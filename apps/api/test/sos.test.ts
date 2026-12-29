@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +13,7 @@ import { loadConfig } from '../src/config.js'
 import { bootstrapAdmin } from '../src/auth/bootstrap.js'
 import { databaseFor, openDatabase } from '../src/db/client.js'
 
-async function setup() {
+async function setup(drill = false) {
   const root = process.env.STARTER_TEST_DIR
   if (!root) throw new Error('Use the isolated test runner')
   const config = loadConfig({
@@ -21,6 +21,8 @@ async function setup() {
     DEVICE_PAIRING_KEY: randomBytes(32).toString('hex'),
     DATABASE_PATH: join(mkdtempSync(join(root, 'sos-')), 'sos.sqlite'),
   })
+  const home = mkdtempSync(join(root, 'mini-drill-'))
+  if (drill) config.computeHome = home
   async function start() {
     const db = await openDatabase(config)
     const app = createApp(db, config)
@@ -50,7 +52,7 @@ async function setup() {
   const admin = { origin, cookie: res.headers.get('set-cookie')!.split(';')[0]!,
     'x-csrf-token': sessionSchema.parse(await res.json()).csrfToken }
   async function enroll() {
-    const device = await instance.post('/devices', admin, { assetCode: randomUUID(), displayName: '求助隔离测试' })
+    const device = await instance.post('/devices', admin, { assetCode: randomUUID(), displayName: '求助隔离测试', ...(drill ? { terminalType: 'esp32' } : {}) })
     const { deviceId } = await device.json() as { deviceId: string }
     const path = '/devices/' + deviceId
     const { pairingCode } = devicePairingSchema.parse(await (await instance.post(path + '/pairing-code', admin)).json())
@@ -70,7 +72,9 @@ async function setup() {
     return { origin, cookie: response.headers.get('set-cookie')!.split(';')[0]!,
       'x-csrf-token': sessionSchema.parse(await response.json()).csrfToken }
   }
-  return { enroll, admin, staff,
+  return { enroll, admin, staff, home,
+    post: (path: string, headers: Record<string,string>, body?: object, method: 'GET'|'POST' = 'POST') =>
+      instance.post(path, headers, body, method),
     list: (headers: Record<string, string>, query = '') => instance.post('/sos' + query, headers, undefined, 'GET'),
     mark: (headers: Record<string, string>, id: string) => instance.post('/sos/' + id + '/handle', headers),
     sql: (query: string) => instance.db.execute(query),
@@ -219,3 +223,85 @@ it('preserves unhandled receipts and audit history across the 0018 upgrade', asy
     expect((await db.execute('select id,resource_id from audit_events')).rows).toEqual([{ id: auditId, resource_id: deviceId }])
   } finally { db.close() }
 })
+
+async function drillLab() {
+  const lab = await setup(true)
+  const device = await lab.enroll()
+  const key = randomBytes(32)
+  const row = (await lab.sql('SELECT issued_at, installation_id FROM device_credentials')).rows[0]!
+  const grant = { deviceId: device.deviceId, installationId: row.installation_id,
+    credentialIssuedAt: row.issued_at, key: key.toString('hex'), expiresAt: Date.now() + 3600000 }
+  const file = join(lab.home, 'mini-drill.json')
+  const bind = { deviceId: device.deviceId, elderId: 'demo-01' }
+  const root = '/sos/drill'
+  const desk = () => lab.post(root, lab.admin, undefined, 'GET')
+  expect((await desk()).status).toBe(404)
+  writeFileSync(file, JSON.stringify(grant), { mode: 0o600 })
+  const access = await lab.post(root + '/bind', lab.admin, bind)
+  expect(access.status).toBe(200)
+  const { code } = await access.json() as { code: string }
+  const headers = { 'X-Jianqu-Environment': 'TEST', Authorization: 'MiniDrill ' + code }
+  const send = (data: object, extra = {}) => lab.post('/device/v1/sos', { ...headers, ...extra }, data)
+  const sign = (data: Buffer) => Buffer.concat([data, createHmac('sha256', key).update(data).digest().subarray(0, 10)]).toString('hex')
+  const nonce = randomBytes(8)
+  const event = { action: 'submit', transport: 'cellular', frame: sign(Buffer.concat([Buffer.from('XS'), nonce])) }
+  return { ...lab, desk, send, event, device, root, bind, code, grant, file,
+    ack: sign(Buffer.concat([Buffer.from('AS'), nonce])) }
+}
+
+it('keeps signed drills separate, acknowledges only a committed event, and purges the ephemeral fix on close', async () => {
+  const lab = await drillLab()
+  expect((await lab.post(lab.root + '/bind', await lab.staff('operator'), lab.bind)).status).toBe(403)
+  expect((await lab.post(lab.root + '/bind', { ...lab.admin, origin: 'https://invalid.test' }, lab.bind)).status).toBe(403)
+  expect((await lab.post(lab.root + '/bind', lab.admin, { ...lab.bind, deviceId: randomUUID() })).status).toBe(400)
+  const position = { source: 'phone', latitude: 1.2345, longitude: 5.4321, accuracyM: 42, sampledAt: Date.now() }
+  const event = { ...lab.event, position }
+  const burst = await Promise.all([lab.send(event), lab.send(event)])
+  expect(burst.map(x => x.status).sort()).toEqual([200, 201])
+  const receipt = await burst[0]!.json() as { receiptId: string }
+  expect(await burst[1]!.json()).toEqual(receipt)
+  expect(receipt).toMatchObject({ drill: true, stage: 'received', ack: lab.ack })
+  expect(await lab.count()).toBe(0)
+  expect(await (await lab.desk()).json()).toMatchObject({ rows: [{ position, elderId: 'demo-01' }] })
+  expect((await lab.post(lab.root + '/bind', lab.admin, lab.bind)).status).toBe(409)
+  const path = lab.root + '/' + receipt.receiptId
+  const close = () => lab.post(path + '/close', lab.admin, { outcome: 'confirmed' })
+  expect((await close()).status).toBe(409)
+  const accept = () => lab.post(path + '/accept', lab.admin)
+  expect((await Promise.all([accept(), accept()])).map(x => x.status).sort()).toEqual([200,409])
+  const status = () => lab.send({ action: 'status', receiptId: receipt.receiptId })
+  expect(await (await status()).json()).toMatchObject({ stage: 'accepted' })
+  expect((await close()).status).toBe(200)
+  expect((await close()).status).toBe(409)
+  expect((await lab.send(event)).status).toBe(200)
+  expect(await (await lab.desk()).json()).toMatchObject({ rows: [{ position: null, outcome: 'confirmed', acceptedBy: 'sos-test' }] })
+  await lab.restart()
+  expect(await (await status()).json()).toMatchObject({ stage: 'closed', outcome: 'confirmed' })
+  const audit = (await lab.sql("SELECT * FROM audit_events WHERE resource_type='sos' AND outcome='success'")).rows
+  expect(audit).toHaveLength(3)
+  expect(JSON.stringify(audit)).not.toContain(lab.code)
+  expect(JSON.stringify((await lab.sql('SELECT * FROM mini_drills')).rows)).not.toContain('1.2345')
+  expect((await lab.post(lab.root + '/revoke', lab.admin, { deviceId: lab.device.deviceId })).status).toBe(204)
+  expect((await status()).status).toBe(401)
+}, 20000)
+
+it('ignores stale positions and denies invalid frames, wrong scope, expired grants and revoked devices', async () => {
+  const lab = await drillLab()
+  const event = { ...lab.event, position: { source: 'phone', latitude: 1, longitude: 2, accuracyM: 1, sampledAt: 1 } }
+  expect((await lab.send(event, { 'X-Jianqu-Environment': 'PROD' })).status).toBe(409)
+  expect((await lab.send(event, { Authorization: 'MiniDrill ' + randomBytes(12).toString('base64url') })).status).toBe(401)
+  expect((await lab.send({ ...event, frame: '5853' + '0'.repeat(36) })).status).toBe(401)
+  expect((await lab.send({ ...event, frame: '5843' + '0'.repeat(36) })).status).toBe(400)
+  writeFileSync(lab.file, JSON.stringify({ ...lab.grant, expiresAt: 1 }))
+  expect((await lab.send(event)).status).toBe(401)
+  writeFileSync(lab.file, JSON.stringify(lab.grant))
+  expect((await lab.send(event)).status).toBe(201)
+  expect(await (await lab.desk()).json()).toMatchObject({ rows: [{ position: null }] })
+  await lab.device.revoke()
+  expect((await lab.send(event)).status).toBe(401)
+}, 15000)
+it('does not acknowledge a failed drill insert', async () => {
+  const lab = await drillLab()
+  await lab.makeReadOnly()
+  expect((await lab.send(lab.event)).status).toBe(500)
+}, 15000)
