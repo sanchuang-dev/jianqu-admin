@@ -1,7 +1,7 @@
 import type { Call } from '../compute/transport.js'
 import type { VoiceConfig, VoiceEndpoint } from './config.js'
 
-type Inference = { call: Call, ready(): boolean }
+export type Inference = { call: Call, ready(): boolean }
 
 // These endpoints are created in process only. File configuration remains HTTPS-only.
 export function withInference(existing: VoiceConfig | null, node?: Inference): VoiceConfig {

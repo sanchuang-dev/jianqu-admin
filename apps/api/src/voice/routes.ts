@@ -5,9 +5,10 @@ import type { Config } from '../config.js'
 import type { Database } from '../db/client.js'
 import type { connectionGate } from '../db/connection-gate.js'
 import { voiceUsage } from '../db/schema.js'
-import { admission } from '../devices/identity-service.js'
+import { admissionSnapshot } from '../devices/identity-service.js'
 import { fail, invalidInput, jsonInput, type Env } from '../http.js'
-import { deviceSelection } from './selection.js'
+import { voicePolicy, type MiniVoice } from './mini.js'
+import { withInference } from './inference.js'
 import { transcribe } from './transcribe.js'
 import { resolveChat } from '../llm/catalog.js'
 import { transcriptionById } from './catalog.js'
@@ -17,21 +18,22 @@ function deviceToken(c: Context<Env>) {
   return deviceTokenSchema.safeParse(/^Bearer ([A-Za-z0-9_-]+)$/i.exec(c.req.header('Authorization') ?? '')?.[1])
 }
 
-export function xiaonuanRoutes(db: Database, config: Config) {
+export function xiaonuanRoutes(db: Database, config: Config, runtime?: MiniVoice) {
   const routes = new Hono<Env>()
   routes.get('/config', async c => {
     if (!config.deviceBinding) return fail(c, 'not_found')
     const token = deviceToken(c)
     if (!token.success) return fail(c, 'device_credential_invalid')
-    const access = await admission(db, config.deviceBinding, token.data)
+    const access = await admissionSnapshot(db, config.deviceBinding, token.data)
     if (!access.ok) return fail(c, access.code)
-    const { deviceId, environment, serverTime, accessState } = access.value
-    const { terminalType, selected } = await deviceSelection(db, deviceId)
+    const { deviceId, environment, serverTime, accessState } = access.value.snapshot
+    const { terminalType, selected, mini } = await voicePolicy(db, access.value, runtime)
     if (terminalType !== 'esp32') return fail(c, 'forbidden')
 
     // Configuration is a hint for the next connection, never a lease or a health check.
-    const voice = await resolveChat(db, config, selected)
-    const enabled = accessState === 'ACTIVE' && !!voice?.speech && !!transcriptionById(config.voice, selected?.transcriptionId)
+    const enabled = accessState === 'ACTIVE' && (mini === undefined
+      ? !!(await resolveChat(db, config, selected))?.speech && !!transcriptionById(config.voice, selected?.transcriptionId)
+      : !!mini)
     return c.json(xiaonuanConfigSchema.parse({
       deviceId, environment, serverTime, revision: selected?.revision ?? 0,
       voice: { enabled, path: xiaonuanVoicePath },
@@ -40,7 +42,7 @@ export function xiaonuanRoutes(db: Database, config: Config) {
   return routes
 }
 
-export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>) {
+export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof connectionGate>, runtime?: MiniVoice) {
   const routes = new Hono<Env>()
   const { deviceBinding: binding } = config
   const active = new Set<string>()
@@ -54,12 +56,13 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
 
   async function accessFor(bound: NonNullable<Config['deviceBinding']>, token: string) {
     return run(false, async () => {
-      const access = await admission(db, bound, token)
+      const access = await admissionSnapshot(db, bound, token)
       if (!access.ok) return access
-      const { deviceId, accessState, leaseExpiresAt } = access.value
+      const { accessState, leaseExpiresAt } = access.value.snapshot
       if (accessState !== 'ACTIVE' || !leaseExpiresAt) return { ok: false, code: 'voice_lease_required' } as const
-      const selected = (await deviceSelection(db, deviceId)).selected
-      return { ok: true, value: { ...access.value, leaseExpiresAt, selected } } as const
+      const { selected, mini } = await voicePolicy(db, access.value, runtime)
+      if (mini === null) return { ok: false, code: 'voice_unavailable' } as const
+      return { ok: true, value: { ...access.value.snapshot, leaseExpiresAt, selected, mini } } as const
     })
   }
 
@@ -75,8 +78,10 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     if (!pcm.byteLength || pcm.byteLength % 2) return fail(c, 'invalid_input')
     const access = await accessFor(binding, token.data)
     if (!access.ok) return fail(c, access.code)
-    const { deviceId, selected, serverTime, leaseExpiresAt } = access.value
-    const upstream = transcriptionById(config.voice, selected?.transcriptionId)
+    const { deviceId, selected, serverTime, leaseExpiresAt, mini } = access.value
+    const required = c.req.header('X-Jianqu-Require-Inference')
+    if (required !== undefined && (required !== 'compute-v1' || !mini)) return fail(c, 'voice_unavailable')
+    const upstream = mini ?? transcriptionById(config.voice, selected?.transcriptionId)
     if (!upstream) return fail(c, 'voice_unavailable')
     if (recognizing.has(deviceId)) {
       c.header('Retry-After', '1')
@@ -116,9 +121,9 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
     if (!input.success) return invalidInput(c, input.error.issues)
     const access = await accessFor(binding, token.data)
     if (!access.ok) return fail(c, access.code)
-    const { deviceId, environment, serverTime, leaseExpiresAt, selected } = access.value
+    const { deviceId, environment, serverTime, leaseExpiresAt, selected, mini } = access.value
     // Hold one resolved pair for the whole stream, including every synthesis segment.
-    const voice = await run(false, () => resolveChat(db, config, selected))
+    const voice = mini ? withInference(null, mini) : await run(false, () => resolveChat(db, config, selected))
     if (!voice || (input.data.speak && !voice.speech)) return fail(c, 'voice_unavailable')
     // A client may restrict its request to the managed node, never override admin policy.
     const required = c.req.header('X-Jianqu-Require-Inference')
@@ -147,7 +152,7 @@ export function voiceRoutes(db: Database, config: Config, run: ReturnType<typeof
         await output.writeln(JSON.stringify(voiceEventSchema.parse(event)))
       }
       const tokensUsed: Pick<typeof voiceUsage.$inferInsert, 'inputTokens' | 'outputTokens'> = {}
-      const usage = { ttsCalls: 0, ttsCompleted: 0, ttsChars: 0, pcmBytes: 0, chatId: selected?.chatId ?? 'default' }
+      const usage = { ttsCalls: 0, ttsCompleted: 0, ttsChars: 0, pcmBytes: 0, chatId: mini ? 'compute-chat' : selected?.chatId ?? 'default' }
       let outcome: typeof voiceUsage.$inferInsert.outcome = 'failed'
       const log = { event: 'voice.turn', requestId, provider: voice.provider, model: voice.model }
       try {

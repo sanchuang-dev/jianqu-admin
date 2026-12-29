@@ -13,7 +13,9 @@ const resident = config.computeHome ? await startResident(database, config.compu
 }) : undefined
 // computeHome is restricted to the dedicated Proto TEST binding in loadConfig.
 if (config.computeHome && config.devicePairingKey) config.voice = withInference(config.voice, resident?.inference)
-const app = createApp(database, config, fetch, resident?.admin)
+const mini = config.computeHome && config.devicePairingKey
+  ? { home: config.computeHome, node: resident?.miniInference } : undefined
+const app = createApp(database, config, fetch, resident?.admin, mini)
 let closing = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let activeSweep: Promise<void> = Promise.resolve()

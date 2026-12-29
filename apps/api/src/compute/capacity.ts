@@ -116,6 +116,14 @@ export class Capacity {
     for (const hold of worker.holds.values()) hold.unknown = true
   }
 
+  // Capability is distinct from free capacity. A busy executor may serve the next turn.
+  supports(id: string, ...required: Mode[]) {
+    const worker = this.workers.get(id)
+    if (!worker || this.draining.has(id) || this.now() - worker.seen >= 6000) return false
+    const services = worker.report.services
+    return !services || required.every(mode => services.includes(mode))
+  }
+
   // Require a fresh, authenticated idle report after stopping admission.
   // Keep this barrier across reconnects and process changes until released.
   drain(id: string) {
