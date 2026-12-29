@@ -23,3 +23,15 @@ it('validates staff SOS queries, handled responses and CSRF writes independently
     method: 'POST', url: '/api/sos/' + receiptId + '/handle', headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf' }),
   }))
 })
+
+it('posts only typed, versioned drill actions and rejects an unverified response', async () => {
+  const transport = vi.fn<Transport>()
+  const api = createApiClient(transport)
+  const id = '10000000-0000-4000-8000-000000000001'
+  expect(() => api.progressDrill(id, { action: 'handoff', version: -1 }, 'csrf')).toThrow()
+  expect(transport).not.toHaveBeenCalled()
+  transport.mockResolvedValueOnce({ status: 200, body: {} })
+  await expect(api.progressDrill(id, { action: 'handoff', version: 3 }, 'csrf')).rejects.toMatchObject({ code: 'invalid_response' })
+  expect(transport).toHaveBeenCalledWith(expect.objectContaining({ method: 'POST', url: '/api/sos/drill/' + id + '/progress',
+    headers: expect.objectContaining({ 'X-CSRF-Token': 'csrf' }) }))
+})

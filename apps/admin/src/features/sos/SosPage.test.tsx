@@ -36,6 +36,7 @@ describe('SOS management', () => {
       deviceId: pending.deviceId, assetCode: 'LAB-ONLY', available: true,
       binding: { elderId: 'demo-01', expiresAt: Date.now() + 60000 },
       rows: [{ receiptId: pending.receiptId, elderId: 'demo-01', receivedAt: Date.now(), stage: 'received',
+        wifiAt: Date.now(), cellularAt: null, owner: null, handoffPending: false, history: [], version: 0,
         position: null, acceptedAt: null, acceptedBy: null, closedBy: null, closedAt: null, outcome: null }],
     })
     setup('admin', '', [], true)

@@ -77,7 +77,8 @@ export function createApp(database: Client, config: Config = loadConfig({}), nat
     // Native routes gate each database phase themselves, never the external I/O.
     if (c.req.path.startsWith('/app-ops/') || c.req.path.startsWith('/device/v1/app-ops/') || /^\/devices\/[^/]+\/app-ops(?:\/distribution)?$/.test(c.req.path) || c.req.path === '/rental/payment-channel/runtime' || c.req.path === '/rental/payment-channel/diagnosis' || c.req.path === '/device/v1/rental-orders' || c.req.path.startsWith('/device/v1/rental-orders/') || c.req.path === '/payments/wechat/notify' || /^\/rental\/orders\/[^/]+\/reconcile$/.test(c.req.path)) return next()
     const devicePairing = /^\/devices\/[^/]+\/(?:pairing-code|mini-pairing(?:\/status)?|revoke)$/.test(c.req.path)
-    const exclusive = c.req.method === 'POST' && (c.req.path.startsWith('/compute/') || c.req.path === '/device/v1/sos' || c.req.path === '/device/v1/enroll' ||
+    const exclusive = c.req.method === 'POST' && (c.req.path.startsWith('/compute/') || c.req.path === '/device/v1/sos' ||
+      c.req.path === '/device/v1/sos/mini-drill' || c.req.path === '/device/v1/enroll' ||
       devicePairing ||
       c.req.path.startsWith('/device/v1/payment-intents/') || c.req.path.startsWith('/rental/orders/'))
     await run(exclusive,next)
