@@ -39,14 +39,18 @@ describe('SOS management', () => {
         position: null, acceptedAt: null, acceptedBy: null, closedBy: null, closedAt: null, outcome: null }],
     })
     setup('admin', '', [], true)
-    const open = await screen.findByRole('button', { name: 'TEST 演练席' })
+    // The capability arrives with the first list response. Wait for the header
+    // before asking jsdom to compute roles across the full Ant Design table.
+    const label = await screen.findByText('TEST 演练席', {}, { timeout: 10000 })
+    const open = within(label.closest('header')!).getByRole('button', { name: 'TEST 演练席' })
     expect(desk).not.toHaveBeenCalled()
     fireEvent.click(open)
-    await screen.findByText('LAB-ONLY')
+    await screen.findByText('LAB-ONLY', {}, { timeout: 10000 })
     expect(screen.getAllByText('演练老人 01')).toHaveLength(2)
     expect(screen.getByText('无可用位置')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '确认接警' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '演练完成' })).toBeNull()
+    const drawer = within(screen.getByRole('dialog'))
+    expect(drawer.getByRole('button', { name: '确认接警' })).toBeTruthy()
+    expect(drawer.queryByRole('button', { name: '演练完成' })).toBeNull()
   })
 
   it('shows the initial empty state without a phantom date filter', async () => {
