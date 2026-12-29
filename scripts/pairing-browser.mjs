@@ -1,3 +1,4 @@
+import { checkVoiceGrantBrowser } from './voice-grant-browser.mjs'
 import { expect } from '@playwright/test'
 
 // Ant Design may insert spacing between two Chinese characters in buttons.
@@ -39,6 +40,7 @@ export async function checkPairingBrowser(page, origin) {
   await expect(row.getByText('已配对',{exact:true})).toBeVisible()
   await row.getByRole('button',{name: /^详\s*情$/}).click()
   await expect(detail.getByRole('button',{name:'签发配对码'})).toHaveCount(0)
+  await checkVoiceGrantBrowser(page, origin, detail, row, bearer)
   await detail.getByRole('button',{name:'撤销配对',exact:true}).click()
   const revoke=page.getByRole('dialog',{name:'撤销设备配对？'})
   await revoke.getByRole('button',{name: /^撤\s*销$/}).click()

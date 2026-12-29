@@ -306,7 +306,7 @@ SUCCEEDED 安装/更新必须同包目标 versionCode 并有真实系统成功/�
 
 ## 10. 小暖单轮语音对话
 
-`POST /api/device/v1/voice/turn`，继承 §2 环境、TLS、同源绑定、设备 bearer、禁止跳转、no-store 和 15 秒总时限。设备先完成现有 enroll，每次调用依据 admission 的同一在线快照校验设备和 ACTIVE 租约。离线许可证不用于联网 API。未租或到期返回 voice_lease_required，网络及模型错误不改变 HOME 准入。配置缺失返回 voice_unavailable。单设备同一时刻仅允许一轮，过载返回 429，不自动重放。
+`POST /api/device/v1/voice/turn`，继承 §2 环境、TLS、同源绑定、设备 bearer、禁止跳转、no-store 和 15 秒总时限。设备先完成现有 enroll，每次调用校验设备身份并判定[语音权益](XIAONUAN-ADMIN.md#单台语音授权)。当前配对未暂停且有有效独立授权或有效租约时可用。离线许可证不用于联网 API。无语音权益或已暂停时沿用 voice_lease_required，网络及模型错误不改变 HOME 准入。配置缺失返回 voice_unavailable。单设备同一时刻仅允许一轮，过载返回 429，不自动重放。
 
 请求为 JSON，对应 [voiceTurnSchema](../packages/contracts/src/voice.ts)。text 为本轮识别文本（可由端侧识别或 §11 返回），history 最多 4 对已完成的 user / assistant，按时间正序，端侧会话结束或换人清空。speak 选择是否同步合成，speed 默认 1。禁止设备传系统指令字段、上游、模型、密钥或其他设备 ID。服务端不留存原文、录音、答案或音频。
 
@@ -316,11 +316,11 @@ done.stats 的 firstTextMs、firstAudioMs、totalMs 从服务端接收本轮计�
 
 ## 11. 小暖独立语音识别
 
-`POST /api/device/v1/voice/transcribe` 继承 §2 的环境、TLS 和设备凭证要求。服务端按已绑定设备和有效租约准入，从设备登记的终端类型解析识别服务。独立于 §10 文本对话。设备不得传入服务地址、密钥或终端类型。
+`POST /api/device/v1/voice/transcribe` 继承 §2 的环境、TLS 和设备凭证要求。服务端按 §10 的身份和语音权益准入，从设备登记的终端类型解析识别服务。独立于 §10 文本对话。设备不得传入服务地址、密钥或终端类型。
 
 - 请求头为 `Content-Type: application/octet-stream` 和 `X-Sample-Rate: 16000`。请求体是单声道 16 kHz PCM16LE 原始采样，非空、偶数字节，最多 512,000 字节（16 秒）。不含 WAV 头，不压缩。仅此路由放宽原有语音 JSON 请求体限制。
 - 成功返回 HTTP 200 和 [transcriptionResultSchema](../packages/contracts/src/voice.ts) 定义的 JSON 对象，`text` 为去除首尾空白后的 1 至 300 字符。共享客户端提供 `transcribeVoice(transport, identity, pcm, signal?)`，只返回识别文本。接口不会自动发起对话。需要回复时由客户端将本轮识别结果交给 §10。
-- 保留设备和环境通用错误。无有效租约返回 403，格式不符返回 400，超限返回 413，同一设备已有识别在途返回 429。未选择或找不到服务时返回 503。独立识别调用失败为 502，超时为 504。上游等待最多 8 秒，受本轮剩余租期限制。断开请求会取消上游，不重试。
+- 保留设备和环境通用错误。无语音权益返回 403，格式不符返回 400，超限返回 413，同一设备已有识别在途返回 429。未选择或找不到服务时返回 503。独立识别调用失败为 502，超时为 504。上游等待最多 8 秒，受本轮剩余语音权益期限限制。断开请求会取消上游，不重试。
 - 仅对通过准入并开始识别的调用记录输入字节数与结果。录音及识别结果不入库。未迁移的桥接层可继续独立识别并调用 §10，此类识别时长在 BCM 不可见。求助上报不依赖本接口。
 
 ## 12. 实体小暖在线配置
@@ -339,8 +339,8 @@ HTTP 200 返回 [xiaonuanConfigSchema](../packages/contracts/src/devices.ts) 定
 }
 ```
 
-- `serverTime` 使用 Unix 毫秒。未租、租约到期、语音服务关闭或缺失时仍可校时，`voice.enabled` 为 false。
-- `revision` 为 BCM 语音配置的非负安全整数版本，尚未保存时为 0。租期和设备分类可独立变化，每次都应读取 `enabled`。仅当租约有效且按实体终端策略解析出的识别、对话、合成均有可用配置时，该字段为 true。读取配置不会请求外部模型或产生语音用量。
+- `serverTime` 使用 Unix 毫秒。无语音权益、语音服务关闭或缺失时仍可校时，`voice.enabled` 为 false。
+- `revision` 为 BCM 语音配置的非负安全整数版本，尚未保存时为 0。语音权限、租期和设备分类可独立变化，每次都应读取 `enabled`。仅当 §10 的语音权益有效且按实体终端策略解析出的识别、对话、合成均有可用配置时，该字段为 true。读取配置不会请求外部模型或产生语音用量。
 - `voice.path` 为固定同源相对路径。配置接口只给出连接提示，不能用作租赁授权、WebSocket 已上线或上游服务健康的证明。设备求助不依赖该接口。
 - 缺失或非法环境头返回 400，环境不符返回 409，无效设备凭证返回 401。已撤销、设备被停用、未分类或 Android 设备返回 403。设备身份服务未开放时返回 404。
 
@@ -356,10 +356,10 @@ node scripts/test.mjs apps/api/test/xiaonuan-config.test.ts packages/api-client/
 
 ### Proto TEST 节点限定（#103、#104）
 
-POST /api/device/v1/voice/turn 和 POST /api/device/v1/voice/transcribe 可带 X-Jianqu-Require-Inference 值 compute-v1。该条件仅收窄已选服务。对话、请求发声时的合成或独立识别未选择计算节点时，对应请求返回 503 voice_unavailable，不改路由、不降级。独立体验包须另行注册、配对并有有效租约。
+POST /api/device/v1/voice/turn 和 POST /api/device/v1/voice/transcribe 可带 X-Jianqu-Require-Inference 值 compute-v1。该条件仅收窄已选服务。对话、请求发声时的合成或独立识别未选择计算节点时，对应请求返回 503 voice_unavailable，不改路由、不降级。独立体验包须另行注册、配对并有有效语音权益。
 
 ### Proto TEST 单台 Mini 试点
 
-仅已启用常驻计算的专用 TEST 环境可按[单台授权](XIAONUAN-ADMIN.md#单台-mini-试点)将 §10、§11 和 §12 指向同一指定计算节点，不新增客户端参数。节点须同时声明识别和对话合成能力。设备身份、当前安装、凭证签发时间、登记类型和有效租约在各请求重新核对。授权工牌即使不带额外请求头也只使用指定节点，不得自行指定其他目标。
+仅已启用常驻计算的专用 TEST 环境可按[单台授权](XIAONUAN-ADMIN.md#单台-mini-试点)将 §10、§11 和 §12 指向同一指定计算节点，不新增客户端参数。节点须同时声明识别和对话合成能力。设备身份、当前安装、凭证签发时间、登记类型和有效语音权益在各请求重新核对。授权工牌即使不带额外请求头也只使用指定节点，不得自行指定其他目标。
 
-节点未就绪或该设备已重新配对且授权未更新时，§12 保留校时并返回 voice.enabled 为 false，§10、§11 返回 503 voice_unavailable。未授权设备维持原有策略。凭证、终端和租约错误沿用原规则。单台授权变动不修改语音设置版本，连接前应重新读取配置。
+节点未就绪或该设备已重新配对且授权未更新时，§12 保留校时并返回 voice.enabled 为 false，§10、§11 返回 503 voice_unavailable。未授权设备维持原有策略。凭证、终端和语音权益错误沿用 §10 规则。单台授权变动不修改语音设置版本，连接前应重新读取配置。
